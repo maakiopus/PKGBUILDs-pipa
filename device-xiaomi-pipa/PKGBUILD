@@ -1,7 +1,7 @@
 pkgname=device-xiaomi-pipa
 pkgdesc="Package containing configurations for Xiaomi Pad 6"
 pkgver=3
-pkgrel=10
+pkgrel=11
 url="https://postmarketos.org"
 license=('MIT')
 arch=('aarch64')
@@ -22,6 +22,12 @@ source=(
 	'hifi.conf'
 	'wireplumber.conf'
 	'hexagonrpcd.confd'
+	'60-pipa-sensor-claims.rules'
+	'system-iio-sensor-proxy.service.d-hexagonrpcd.conf'
+	'pipa-sensor-bridge'
+	'pipa-sensors-suspend.service'
+	'pipa-sensors-resume.service'
+	'pipa-sensor-restart'
 )
 sha512sums=(
 	'2c16ba75e0077b2b1eaefa4c73b287475505a1aeb291ec29316d41cc094277320f9d2aaabfd91eb1dc0f488ab2d61a94faef16e7afe0f1e226779113761b9a37'
@@ -29,6 +35,12 @@ sha512sums=(
 	'afdaf3490c7dc8300e0bfbcf156379a8043df48cf3bc2401340d9ae2455d9e2a3e150815535e72ed5338aab124dbf3ae2844cf0fad8104f3549a1d69f400a10c'
 	'9b82d7e005250f391c715d40917b5225927be135bec74af06f36072bf5b155e756d85a3026f6d3bad02cd6d6caebcce6eb0155bf5c4a4c8205defd24de3f0a15'
 	'7db4a5c9f9b9b03ec0448d1999fa990fc2b1d9f0245801539c53e3d0265c04cf4b91166385930f43fee5fc99cbaf70c90d564f5be3e7950caebf9974f3869144'
+	'ff55521cd9e382e0d40d882004881c2f4168d4276a76a566366e31ecbd9583898e3e40ed3cad05df05145b19ba8fccbf58a8a711cdef3243d5a239a0db4992a2'
+	'a2b9f3153f9004f50f3338fe6db9139654c9dfa4c938681803cb7d25032b7fc8f7206731b41463c0c7ed34a3f710922599a68f2b04459d405fefed3cdc0468d5'
+	'8d74696f3e4f1ca652f71b05fd161ebbb59408eebbeb054dbfc537319e65619973ff202fe78dba7aec1332d8b4b39d3fa7d61d26575090ea33cab4be29ea2e71'
+	'cbfdd09178ff21718bb097458138117a54e9429a01149bb991393648fd60d38678009d4887180a1173e7f8268d6d729b526569600b283e4d7507fc6efb9dae1e'
+	'3a94070fc23b4cc97d0c97601e9e1c50f8fb659e47c08d4ad07bfd2057f599b7dafeaad574ec4c4c411a66b10b9d66970dac7070de752e0013c1fedf297a197e'
+	'a4e581c2c025146369f5d9c4bec4aa8c18a05241c99d4f75d2c20cbe604bb02121db4a5f56a02b483596f6619525e83f13bbf5bf3994646b053a9ac2e3621f46'
 )
 
 package() {
@@ -39,7 +51,29 @@ package() {
 	install -Dm644 "$srcdir"/hexagonrpcd.confd "$pkgdir"/etc/conf.d/hexagonrpcd-sdsp
 	install -Dm644 "$srcdir"/hexagonrpcd.confd "$pkgdir"/etc/conf.d/hexagonrpcd-adsp-rootpd
 	install -Dm644 "$srcdir"/hexagonrpcd.confd "$pkgdir"/etc/conf.d/hexagonrpcd-adsp-sensorpd
-		
+
+	# Sensor stack: only the SDSP bridge can serve SSC sensors on pipa
+	install -Dm644 "$srcdir"/system-iio-sensor-proxy.service.d-hexagonrpcd.conf \
+		"$pkgdir"/usr/lib/systemd/system/iio-sensor-proxy.service.d/hexagonrpcd.conf
+	install -Dm644 "$srcdir"/60-pipa-sensor-claims.rules \
+		"$pkgdir"/usr/share/polkit-1/rules.d/60-pipa-sensor-claims.rules
+
+	# Restart the live sensor bridge around suspend, then re-probe the proxy
+	install -Dm755 "$srcdir"/pipa-sensor-bridge "$pkgdir"/usr/bin/pipa-sensor-bridge
+	install -Dm755 "$srcdir"/pipa-sensor-restart \
+		"$pkgdir"/usr/lib/systemd/system-sleep/pipa-sensor-restart
+	install -Dm644 "$srcdir"/pipa-sensors-suspend.service \
+		"$pkgdir"/usr/lib/systemd/system/pipa-sensors-suspend.service
+	install -Dm644 "$srcdir"/pipa-sensors-resume.service \
+		"$pkgdir"/usr/lib/systemd/system/pipa-sensors-resume.service
+	for target in suspend hibernate hybrid-sleep suspend-then-hibernate; do
+		install -d "$pkgdir"/etc/systemd/system/$target.target.wants
+		ln -sf /usr/lib/systemd/system/pipa-sensors-suspend.service \
+			"$pkgdir"/etc/systemd/system/$target.target.wants/pipa-sensors-suspend.service
+		ln -sf /usr/lib/systemd/system/pipa-sensors-resume.service \
+			"$pkgdir"/etc/systemd/system/$target.target.wants/pipa-sensors-resume.service
+	done
+
 	# Install ALSA UCM configuration for Xiaomi Pad 6
 	# /usr/share/alsa/ucm2/conf.d/sm8250/Xiaomi Pad 6.conf
 	mkdir -p "${pkgdir}/usr/share/alsa/ucm2/conf.d/sm8250/"
@@ -54,7 +88,5 @@ package() {
 
 	# /usr/share/wireplumber.conf.d/51-pipa.conf
 	mkdir -p "${pkgdir}/usr/share/wireplumber/wireplumber.conf.d"
-	install -Dm644 "${srcdir}/wireplumber.conf" "${pkgdir}/usr/share/wireplumber/wireplumber.conf.d/51-pipa.conf"	
+	install -Dm644 "${srcdir}/wireplumber.conf" "${pkgdir}/usr/share/wireplumber/wireplumber.conf.d/51-pipa.conf"
 }
-
-

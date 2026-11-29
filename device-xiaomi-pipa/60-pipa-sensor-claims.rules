@@ -1,0 +1,13 @@
+// Allow the active local session to claim iio-sensor-proxy sensors.
+//
+// The shipped policy grants active sessions, but polkit refuses a claim it
+// cannot map to an active local seat (for example right after autologin).
+// Remote and inactive sessions still follow the stock policy.
+// See https://github.com/FisiFla/nabu-cachyos/issues/36.
+
+polkit.addRule(function(action, subject) {
+    if (action.id === "net.hadess.SensorProxy.claim-sensor" &&
+        subject.local && subject.active) {
+        return polkit.Result.YES;
+    }
+});

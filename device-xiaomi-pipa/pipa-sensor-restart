@@ -1,0 +1,9 @@
+#!/bin/bash
+# Stop iio-sensor-proxy before suspend: its cached SSC discovery goes stale
+# once the sensor PD restarts. The resume unit starts it again after the
+# bridge is back up, outside the suspend.target transaction.
+case "${1:-}" in
+    pre) systemctl stop iio-sensor-proxy.service 2>/dev/null || true ;;
+    *)   : ;;
+esac
+exit 0
