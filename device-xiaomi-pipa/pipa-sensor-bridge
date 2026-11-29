@@ -1,0 +1,37 @@
+#!/bin/bash
+# Start or stop the live hexagonrpcd sensor bridge around suspend/resume.
+#
+# pipa has two topologies, only one of which is live at a time:
+#   /dev/fastrpc-sdsp present -> hexagonrpcd-sdsp.service serves the sensors PD
+#   otherwise                 -> the ADSP rootpd + sensorspd pair is used
+#
+# Driving the ADSP pair on the SDSP topology makes those units exit
+# status=4/NOPERMISSION and trip their start limit. Pick the topology first.
+# See https://github.com/FisiFla/nabu-cachyos/issues/40.
+set -u
+
+if [ -e /dev/fastrpc-sdsp ]; then
+    units=(hexagonrpcd-sdsp.service)
+else
+    units=(hexagonrpcd-adsp-rootpd.service hexagonrpcd-adsp-sensorspd.service)
+fi
+
+case "${1:-}" in
+    stop)
+        systemctl stop "${units[@]}" || true
+        ;;
+    start)
+        # Clear stale trips left by a different boot topology, then start in
+        # dependency order (rootpd before sensorspd on the ADSP topology).
+        systemctl reset-failed "${units[@]}" \
+            hexagonrpcd-adsp-rootpd.service hexagonrpcd-adsp-sensorspd.service \
+            2>/dev/null || true
+        for unit in "${units[@]}"; do
+            systemctl start "$unit" || true
+        done
+        ;;
+    *)
+        echo "usage: pipa-sensor-bridge stop|start" >&2
+        exit 2
+        ;;
+esac

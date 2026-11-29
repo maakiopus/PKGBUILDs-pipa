@@ -3,7 +3,7 @@
 pkgname=(hexagonrpcd)
 pkgdesc="Qualcomm HexagonFS daemon"
 pkgver=0.5.0.r20.gda7a374
-pkgrel=5
+pkgrel=6
 arch=(any)
 license=(GPL-3.0-or-later)
 url="https://github.com/linux-msm/hexagonrpc"
@@ -23,10 +23,10 @@ source=(
 )
 sha256sums=(
     SKIP
-    41dfc4e8c4fd88f461a5a6e4a4e86849eb302f8bcb2b5ce2efa9690f5415d52d
-    f16a9e63d78e34ddb713c848efa03d4710ee0ae9bc05778918a04cbfd98a4dec
-    b18795b9d6fafc8acf5915c6c13557237832b364cb3c6c6ec6fc0c4113a63959
-    9a7ee65073b41a9576dc09a1572bfe4057c0c6844450dd806dc84b826f15e60a
+    459a9979ae93a4c04151428e76a517ce61fdf38147452b04e3fa9557ad57de4d
+    05cae2eb46b92617b37ea6bada32a292a38ff74f9760ba417b031dfa5b724f64
+    a25775dccf15de4667f80f64137f5fcf24e44d01f35a8d196281a8af79603ad6
+    f78b5b1add35744e0746c8b6e86cd17d876a424a92d14d8478da0b86e59f9f9e
 )
 
 pkgver() {

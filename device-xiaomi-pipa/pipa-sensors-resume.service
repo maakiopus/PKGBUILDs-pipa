@@ -1,0 +1,17 @@
+[Unit]
+Description=Restart the live hexagonrpcd sensor bridge after resume
+After=suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
+DefaultDependencies=no
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/pipa-sensor-bridge start
+# iio-sensor-proxy must be started here, not from the sleep hook: the hook
+# runs inside the suspend.target transaction, where starting a unit that
+# Wants= the bridge is rejected as a destructive transaction.
+ExecStart=/usr/bin/systemctl start iio-sensor-proxy.service
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target

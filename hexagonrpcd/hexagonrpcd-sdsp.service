@@ -5,13 +5,16 @@ After=dev-fastrpc\x2dsdsp.device
 Before=iio-sensor-proxy.service
 # Sensors crash after suspend when this daemon is stopped by sleep.target.
 Conflicts=sleep.target
+ConditionPathExists=/dev/fastrpc-sdsp
+StartLimitIntervalSec=60s
+StartLimitBurst=3
 
 [Service]
 User=fastrpc
 Group=fastrpc
 EnvironmentFile=/etc/conf.d/hexagonrpcd-sdsp
 ExecStart=/usr/bin/hexagonrpcd -f /dev/fastrpc-sdsp -s -R ${hexagonrpcd_fw_dir}
-Restart=always
+Restart=on-failure
 RestartSec=2s
 
 [Install]

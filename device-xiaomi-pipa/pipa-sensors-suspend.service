@@ -1,0 +1,15 @@
+[Unit]
+Description=Stop the live hexagonrpcd sensor bridge before suspend
+# sleep.target is ordered before every systemd-sleep service, so this is
+# guaranteed to run before the DSP is suspended (suspend.target alone is not).
+Before=sleep.target
+DefaultDependencies=no
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/pipa-sensor-bridge stop
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target

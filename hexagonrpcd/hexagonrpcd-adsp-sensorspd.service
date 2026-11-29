@@ -1,17 +1,22 @@
 [Unit]
 Description=Hexagonrpcd ADSP SensorPD Daemon to support Qualcomm Hexagon ADSP virtual filesystem for SensorPD
 Requires=dev-fastrpc\x2dadsp.device
-After=dev-fastrpc\x2dadsp.device
+After=dev-fastrpc\x2dadsp.device dev-fastrpc\x2dsdsp.device
 Before=iio-sensor-proxy.service
-# ADSP breaks audio after suspend on pipa when SDSP is present.
+# This unit attaches to the ADSP sensors PD (INIT_ATTACH_SNS) and can only
+# work when no SDSP serves the sensors. The SDSP node must be ordered before
+# the condition is checked: conditions are not re-evaluated on restart.
+ConditionPathExists=/dev/fastrpc-adsp
 ConditionPathExists=!/dev/fastrpc-sdsp
+StartLimitIntervalSec=60s
+StartLimitBurst=3
 
 [Service]
 User=fastrpc
 Group=fastrpc
 EnvironmentFile=/etc/conf.d/hexagonrpcd-adsp-sensorpd
 ExecStart=/usr/bin/hexagonrpcd -f /dev/fastrpc-adsp -s -R ${hexagonrpcd_fw_dir}
-Restart=always
+Restart=on-failure
 RestartSec=2s
 
 [Install]
