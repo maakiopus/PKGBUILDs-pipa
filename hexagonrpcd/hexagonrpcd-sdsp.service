@@ -3,6 +3,8 @@ Description=Hexagonrpcd SDSP Daemon to support Qualcomm Hexagon SDSP virtual fil
 Requires=dev-fastrpc\x2dsdsp.device
 After=dev-fastrpc\x2dsdsp.device
 Before=iio-sensor-proxy.service
+# Sensors crash after suspend when this daemon is stopped by sleep.target.
+Conflicts=sleep.target
 
 [Service]
 User=fastrpc

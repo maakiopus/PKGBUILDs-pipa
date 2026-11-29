@@ -41,9 +41,10 @@ package() {
 	install -Dm644 "$srcdir"/hexagonrpcd.confd "$pkgdir"/etc/conf.d/hexagonrpcd-adsp-sensorpd
 		
 	# Install ALSA UCM configuration for Xiaomi Pad 6
-	# /usr/share/alsa/ucm2/conf.d/sm8250/Xiaomi Pad 6.conf  
-	mkdir -p "${pkgdir} /usr/share/alsa/ucm2/conf.d/sm8250/"
+	# /usr/share/alsa/ucm2/conf.d/sm8250/Xiaomi Pad 6.conf
+	mkdir -p "${pkgdir}/usr/share/alsa/ucm2/conf.d/sm8250/"
 	install -Dm644 "${srcdir}/xiaomi-pipa.conf" "${pkgdir}/usr/share/alsa/ucm2/conf.d/sm8250/Xiaomi Pad 6.conf"
+	install -Dm644 "${srcdir}/xiaomi-pipa.conf" "${pkgdir}/usr/share/alsa/ucm2/conf.d/sm8250/Xiaomi-Pad6-pipa-M82.conf"
 
 	# /usr/share/alsa/ucm2/Qualcomm/sm8250/HiFi_pipa.conf
 	mkdir -p "${pkgdir}/usr/share/alsa/ucm2/Qualcomm/sm8250/"

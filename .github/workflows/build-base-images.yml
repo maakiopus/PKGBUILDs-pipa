@@ -1,0 +1,155 @@
+name: Build base images
+
+on:
+  workflow_run:
+    workflows: ['Update packages']
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: '42 5 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: pipa-base-images
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build-images:
+    if: >-
+      ${{ github.event_name != 'workflow_run' ||
+          github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-24.04-arm
+    container:
+      image: menci/archlinuxarm:base-devel
+    env:
+      SRC_DIR: ${{ github.workspace }}/src
+      SEED_DIR: ${{ github.workspace }}/seed
+      ROOTFS_DIR: ${{ github.workspace }}/rootfs
+      OUT_DIR: ${{ github.workspace }}/out
+      REPO_DIR: ${{ github.workspace }}/seed/repo
+      REPO_NAME: pipa-alarm
+      ALARM_TARBALL: ${{ github.workspace }}/alarm.tar.gz
+      TRIGGER: ${{ github.event_name }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      BASE_SHA: ${{ github.event.workflow_run.head_commit.parents[0].sha || '' }}
+      RELEASE_NOTES: ${{ github.workspace }}/out/RELEASE_NOTES.md
+      HAS_TOKEN: ${{ secrets.PIPA_ALARM_TOKEN != '' }}
+
+    steps:
+      - name: Bootstrap container tooling
+        run: |
+          pacman-key --init >/dev/null
+          pacman-key --populate archlinuxarm >/dev/null
+          pacman -Syu --noconfirm --needed --disable-sandbox git curl tar python
+
+      - name: Checkout PKGBUILDs
+        uses: actions/checkout@v4
+        with:
+          path: src
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Checkout published package repo
+        uses: actions/checkout@v4
+        with:
+          repository: maakiopus/pipa-alarm
+          token: ${{ secrets.PIPA_ALARM_TOKEN || github.token }}
+          path: seed
+          fetch-depth: 1
+
+      - name: Check for base package changes
+        id: base_check
+        working-directory: ${{ env.SRC_DIR }}
+        env:
+          TRIGGER: ${{ env.TRIGGER }}
+          HEAD_SHA: ${{ env.HEAD_SHA }}
+          BASE_SHA: ${{ env.BASE_SHA }}
+          RELEASE_NOTES: ${{ env.RELEASE_NOTES }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$OUT_DIR"
+          python3 scripts/base-image-changed.py
+
+      - name: Install image tooling
+        if: steps.base_check.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          cat >> /etc/pacman.conf <<EOF
+
+          [pipa-alarm]
+          SigLevel = Optional TrustAll
+          Server = file://$REPO_DIR
+
+          [options]
+          DisableSandbox
+          EOF
+          pacman -Syu --noconfirm --needed --disable-sandbox \
+            mkinitcpio gptfdisk zstd github-cli mkbootimg-pipa
+
+      - name: Build rootfs, boot and combined images
+        if: steps.base_check.outputs.changed == 'true'
+        working-directory: ${{ env.SRC_DIR }}
+        run: |
+          set -euo pipefail
+          bash scripts/build-rootfs.sh
+          bash scripts/build-bootimg.sh
+          bash scripts/build-combined.sh
+
+      - name: Verify and compress images
+        if: steps.base_check.outputs.changed == 'true'
+        working-directory: ${{ env.OUT_DIR }}
+        run: |
+          set -euo pipefail
+          for f in boot.img rootfs.img base.img; do
+            [[ -s "$f" ]] || { echo "missing $f" >&2; exit 1; }
+            sha256sum "$f"
+          done
+          zstd -T0 -q -f -o rootfs.img.zst rootfs.img
+          zstd -T0 -q -f -o base.img.zst base.img
+          sha256sum rootfs.img.zst base.img.zst boot.img > SHA256SUMS
+          grep -E 'LABEL|boot|rootfs' "$ROOTFS_DIR/etc/fstab" || true
+          cat SHA256SUMS
+
+      - name: Upload base images
+        if: steps.base_check.outputs.changed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pipa-base-images-${{ github.run_number }}
+          path: |
+            ${{ env.OUT_DIR }}/boot.img
+            ${{ env.OUT_DIR }}/rootfs.img.zst
+            ${{ env.OUT_DIR }}/base.img.zst
+            ${{ env.OUT_DIR }}/SHA256SUMS
+          if-no-files-found: error
+
+      - name: Publish release
+        if: env.HAS_TOKEN == 'true' && steps.base_check.outputs.changed == 'true'
+        working-directory: ${{ env.OUT_DIR }}
+        env:
+          GH_TOKEN: ${{ secrets.PIPA_ALARM_TOKEN }}
+          GH_REPO: maakiopus/pipa-alarm
+        run: |
+          set -euo pipefail
+          tag="base-$(date -u +%Y%m%d-%H%M%S)-${{ github.run_number }}"
+          notes_file="$RELEASE_NOTES"
+          [[ -s "$notes_file" ]] || notes_file=/dev/null
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" boot.img rootfs.img.zst base.img.zst SHA256SUMS --clobber
+          else
+            gh release create "$tag" \
+              --title "Pipa base images — ${{ steps.base_check.outputs.summary }}" \
+              --notes-file "$notes_file" \
+              boot.img rootfs.img.zst base.img.zst SHA256SUMS
+          fi
+
+      - name: Report skipped base image build
+        if: steps.base_check.outputs.changed != 'true'
+        run: echo "::notice::No base packages changed; base image build skipped."
+
+      - name: Warn when token is missing
+        if: env.HAS_TOKEN != 'true'
+        run: echo '::warning::PIPA_ALARM_TOKEN is unset; images were built but not released.'

@@ -1,8 +1,8 @@
 pkgname=wine-aarch64
-pkgver=hangover.11.0.r0.gf6816331a2c
+pkgver=hangover.11.16.r0.g628d1ae
 pkgrel=1
 source=(
-  "git+https://github.com/AndreRH/wine.git"
+  "git+https://github.com/AndreRH/wine.git#commit=628d1aeb09803d3fa9170023e7203060e955bfe8"
   30-win32-aliases.conf
   wine-binfmt.conf
 )

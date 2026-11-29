@@ -1,0 +1,112 @@
+name: Update packages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '*/PKGBUILD'
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: pipa-update-packages
+  cancel-in-progress: false
+
+# The PAT is passed only to checkout/push steps, never as a job env var.
+permissions:
+  contents: read
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-24.04-arm
+    container:
+      image: menci/archlinuxarm:base-devel
+    env:
+      SRC_DIR: ${{ github.workspace }}/src
+      SEED_DIR: ${{ github.workspace }}/seed
+      OUT_DIR: ${{ github.workspace }}/out
+      REPO_DIR: ${{ github.workspace }}/seed/repo
+      REPO_NAME: pipa-alarm
+      BASE_SHA: ${{ github.event.before }}
+      HAS_TOKEN: ${{ secrets.PIPA_ALARM_TOKEN != '' }}
+
+    steps:
+      - name: Bootstrap container tooling
+        run: |
+          pacman-key --init >/dev/null
+          pacman-key --populate archlinuxarm >/dev/null
+          pacman -Syu --noconfirm --needed --disable-sandbox git curl tar
+
+      - name: Checkout PKGBUILDs
+        uses: actions/checkout@v4
+        with:
+          path: src
+          fetch-depth: 0
+
+      - name: Checkout published package repo
+        uses: actions/checkout@v4
+        with:
+          repository: maakiopus/pipa-alarm
+          token: ${{ secrets.PIPA_ALARM_TOKEN || github.token }}
+          path: seed
+          fetch-depth: 1
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: ccache-${{ runner.arch }}-
+
+      - name: Build packages
+        working-directory: ${{ env.SRC_DIR }}
+        run: bash scripts/build-packages.sh
+
+      - name: Stage artifacts into the package repo
+        working-directory: ${{ env.SEED_DIR }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$REPO_DIR"
+          cp -a "$OUT_DIR"/*.pkg.tar.xz "$REPO_DIR"/
+          for ext in db db.tar.gz files files.tar.gz; do
+            if [[ -e "$OUT_DIR/$REPO_NAME.$ext" ]]; then
+              cp -a "$OUT_DIR/$REPO_NAME.$ext" "$REPO_DIR"/
+            fi
+          done
+          paccache -r -k 2 -c "$REPO_DIR" || true
+
+      - name: Prepare upload-safe artifacts
+        run: |
+          set -euo pipefail
+          # GitHub artifact paths reject ':' (package epochs like 1:5.86...).
+          mkdir -p "$OUT_DIR/upload"
+          find "$OUT_DIR" -maxdepth 1 -type f \
+            \( -name '*.pkg.tar.xz' -o -name "$REPO_NAME.db.tar.gz" \
+               -o -name "$REPO_NAME.files.tar.gz" \) -print0 |
+            while IFS= read -r -d '' f; do
+              cp -a "$f" "$OUT_DIR/upload/$(basename "$f" | tr ':' '_')"
+            done
+
+      - name: Upload staged packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: pipa-packages-${{ github.run_number }}
+          path: ${{ env.OUT_DIR }}/upload/*
+          if-no-files-found: error
+
+      - name: Commit and push package repo
+        if: env.HAS_TOKEN == 'true'
+        working-directory: ${{ env.SEED_DIR }}
+        run: |
+          set -euo pipefail
+          git config user.name 'pipa-ci[bot]'
+          git config user.email 'pipa-ci@users.noreply.github.com'
+          git add -A repo
+          git diff --cached --quiet && { echo 'No package changes'; exit 0; }
+          git commit -m "ci: update packages from ${GITHUB_REPOSITORY}@${GITHUB_SHA:0:12} [skip ci]"
+          git push origin HEAD:main
+
+      - name: Warn when token is missing
+        if: env.HAS_TOKEN != 'true'
+        run: echo '::warning::PIPA_ALARM_TOKEN is unset; packages were built but not published.'
