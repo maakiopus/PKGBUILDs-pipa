@@ -1,0 +1,27 @@
+pkgname=pipa-camera
+pkgdesc="Camera udev permissions and simple IPA configs for Xiaomi Pad 6"
+pkgver=1
+pkgrel=1
+url="https://github.com/greed0802/pipa-fedora-builder-43"
+license=('MIT' 'CC0-1.0')
+arch=('aarch64')
+source=(
+	'80-pipa-camera.rules'
+	'hi846.yaml'
+	'ov13b10.yaml'
+)
+sha512sums=(
+	'fed4c209d9ffdffe8d9600592cde89ee6d11ba115e3af39a031d76cb1a3bb69fd4a132005de86e6502752b193ba0e7aa9b31e1932a534255908363693286d6c3'
+	'1f6a0f8a14f8e0b818bfabdb9c8e0fa89947ee28967d3561103547a636d9af656bd477aa6cdce59e172294a9e9b2b14944a939e8d3c97f7eb3ea6c60e59eb780'
+	'41cc79ae3d6130d06aee427d667ff43b90a34bf642e7a88cf431f2b4299067db84034dc4b68b76159a1279bd89f2a1c69571a22c3d23aed852e28aefc1494b13'
+)
+
+package() {
+	install -Dm644 "${srcdir}/80-pipa-camera.rules" \
+		"${pkgdir}/usr/lib/udev/rules.d/80-pipa-camera.rules"
+
+	install -Dm644 "${srcdir}/hi846.yaml" \
+		"${pkgdir}/usr/share/libcamera/ipa/simple/hi846.yaml"
+	install -Dm644 "${srcdir}/ov13b10.yaml" \
+		"${pkgdir}/usr/share/libcamera/ipa/simple/ov13b10.yaml"
+}

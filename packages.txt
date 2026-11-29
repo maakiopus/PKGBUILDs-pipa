@@ -10,6 +10,7 @@
 
 firmware-xiaomi-pipa
 linux-pipa                    # requires: firmware-xiaomi-pipa
+pipa-camera
 linux-pipa-dev                # requires: firmware-xiaomi-pipa
 mkbootimg-pipa
 qbootctl
