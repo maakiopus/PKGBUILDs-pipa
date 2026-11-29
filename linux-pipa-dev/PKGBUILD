@@ -1,44 +1,44 @@
 buildarch=8
 
 pkgbase=linux-pipa-dev
-_srcname="linux-vipaoL-dev"
+_branch="pipa/7.4-rc3"
+_commit="d0cd2c556f0b9d108b70c58f9b0951f859304aff"
+_srcname="linux-${_commit}-${_commit}"
 _kernelname=${pkgbase#linux}
-_desc="Kernel for Xiaomi Pad 6 (pipa) built from vipaol's dev branch + misc additions"
-pkgver=6.15.8
-pkgrel=3
+_desc="Kernel for Xiaomi Pad 6 (pipa) built from rmuxnet's pipa dev branch"
+pkgver=7.4.0.rc3
+pkgrel=1
 arch=('aarch64')
-url="https://github.com/pipa-mainline/linux"
+url="https://gitlab.com/rmuxnet/linux"
 license=('GPL2')
 makedepends=('xmlto' 'docbook-xsl' 'kmod' 'inetutils' 'bc' 'git' 'uboot-tools' 'dtc')
 options=('!strip')
 _config="config-qcom-sm8250-pipa.aarch64"
-source=("$url/archive/refs/heads/vipaoL/dev.tar.gz"
+# Pinned GitLab archive; API endpoint extracts to linux-<sha>-<sha>.
+source=("linux-${_commit}.tar.gz::https://gitlab.com/api/v4/projects/rmuxnet%2Flinux/repository/archive.tar.gz?sha=${_commit}"
         'config-qcom-sm8250-pipa.aarch64'
         'linux-pipa.preset'
-        'cmdline.txt')
+        'cmdline.txt'
+        '0013-optimize_harder_O3.patch')
 
 sha512sums=('SKIP'
-		 '7f891d3932f008539e26c262ce454abb27b750d128ff9d0f49a7fb9f70824c342738e92051d3bd07f23db7d4d4ed782a7c82d8a28946d0caf38ede3f10334fc3'
+		 'f697dfd142937018462629c2f72d4061279c67a21664984df30ab9512a20d3b6c1089580a29c521ee177c31cb744f1a265112818d35031cf37cdca83838635ef'
          '78e5f43b582438e1e1c30948a099f751f91c756d0b35414f734587680e09f7c1b6ff5c137b2027526818f6a26278981d77d2ed45f9a4f198a14d5e68f6beab2d'
-         'ce27b573ede22f7a5a4b974f038e16f7fcc171e6dc801ac22aabb55d0e4ba736de0e8f7496fbde66276d1f5711f1dd70e114e47fb15536aa0ad3f5067c9cb73d')
+         'ce27b573ede22f7a5a4b974f038e16f7fcc171e6dc801ac22aabb55d0e4ba736de0e8f7496fbde66276d1f5711f1dd70e114e47fb15536aa0ad3f5067c9cb73d'
+         '176cecfe2899e1ab22ca2663f608bee9a08c543d07b4760befd6620f6bc791df90e2e4dbc7b8894dd708a49d674e1352b966a80caf664b672cefc5e0ce6e914c')
 
-for p in *.patch; do
-  [[ -f "$p" ]] || continue
-  source+=( "$p" )
-  sha512sums+=( "SKIP" )
-done
+# 7.4-rc3 is a new base. Only the O3 patch was verified to apply; the old
+# 6.x BORE/glitched patch set was dropped. Rebase patches here only after
+# dry-running them against this branch.
 
 prepare() {
   cd $_srcname
 
-  for p in ../*.patch; do
-    [[ -f "$p" ]] || continue
-    echo "Applying patch: $p"
-    patch -Np1 -i "$p"
-  done
   echo "Setting version..."
   echo "-$pkgrel" > localversion.10-pkgrel
   echo "${pkgbase#linux}" > localversion.20-pkgname
+
+  patch -p1 -i "${srcdir}/0013-optimize_harder_O3.patch"
 
   cat "${srcdir}/$_config" > ./.config
 }

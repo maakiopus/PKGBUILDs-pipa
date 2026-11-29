@@ -14,6 +14,7 @@
 #   ORDER_FILE  dependency-first build list             (default $SRC_DIR/packages.txt)
 #   BASE_SHA    push base commit; empty means build all  (from workflow)
 #   BUILD_USER  unprivileged makepkg user               (default builder)
+#   CCACHE_DIR  persistent ccache directory             (default /work/ccache)
 
 set -euo pipefail
 
@@ -24,6 +25,7 @@ REPO_NAME="${REPO_NAME:-pipa-alarm}"
 ORDER_FILE="${ORDER_FILE:-$SRC_DIR/packages.txt}"
 BASE_SHA="${BASE_SHA:-}"
 BUILD_USER="${BUILD_USER:-builder}"
+CCACHE_DIR="${CCACHE_DIR:-/work/ccache}"
 
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export LANG=C.UTF-8
@@ -186,7 +188,7 @@ pacman-key --populate archlinuxarm >/dev/null
 pacman -Syu --noconfirm --needed --disable-sandbox \
     base-devel git meson ninja cmake python python-mako glslang \
     wayland-protocols xmlto docbook-xsl kmod inetutils bc uboot-tools dtc \
-    squashfs-tools sudo zstd pacman-contrib >/dev/null
+    squashfs-tools sudo zstd pacman-contrib ccache >/dev/null
 
 cat > "$PACMAN_WRAPPER" <<'EOF'
 #!/bin/sh
@@ -263,7 +265,8 @@ chmod 440 /etc/sudoers.d/"$BUILD_USER"
 
 rm -rf "$BUILD_ROOT"
 mkdir -p "$BUILD_ROOT"
-chown -R "$BUILD_USER":"$BUILD_USER" "$BUILD_ROOT" "$OUT_DIR"
+mkdir -p "$CCACHE_DIR"
+chown -R "$BUILD_USER":"$BUILD_USER" "$BUILD_ROOT" "$OUT_DIR" "$CCACHE_DIR"
 
 declare -A FAILED=()
 built=0 failed=0 skipped=0
@@ -298,6 +301,7 @@ for name in "${PACKAGES[@]}"; do
         PKGEXT="$PKGEXT" \
         SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
         MAKEFLAGS="-j$(nproc)" \
+        CCACHE_DIR="$CCACHE_DIR" \
         bash -c "cd '$pkgdir' && makepkg --config '$CONFIG_FILE' -s --noconfirm --skippgpcheck --nocheck"; then
         for artifact in "$pkgdir"/*.pkg.tar.*; do
             [[ -e "$artifact" ]] || continue
