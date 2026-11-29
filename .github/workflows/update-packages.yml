@@ -29,6 +29,7 @@ jobs:
       REPO_DIR: ${{ github.workspace }}/seed/repo
       REPO_NAME: pipa-alarm
       BASE_SHA: ${{ github.event.before }}
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
       HAS_TOKEN: ${{ secrets.PIPA_ALARM_TOKEN != '' }}
 
     steps:
