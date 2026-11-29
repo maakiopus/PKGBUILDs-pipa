@@ -2,7 +2,7 @@
 
 pkgname=swclock-offset
 pkgver=0.3.0
-pkgrel=2
+pkgrel=3
 pkgdesc="Keep system time at an offset to a non-writable RTC"
 arch=('any')
 url="https://gitlab.postmarketos.org/postmarketOS/swclock-offset"
