@@ -1,0 +1,26 @@
+# pipa-alarm build order — dependency-first (topological) order.
+#
+# A package is listed AFTER everything it needs, so building this file top to
+# bottom never hits an unsatisfied dependency or a circular dependency.
+# Optional "# requires: ..." annotations are validated by scripts/build-packages.sh:
+# every listed dependency must appear on an earlier line.
+#
+# Format: <directory name under this repo> [# requires: <pkg> <pkg> ...]
+# Blank lines and lines starting with # are ignored.
+
+firmware-xiaomi-pipa
+libssc
+linux-pipa                    # requires: firmware-xiaomi-pipa
+linux-pipa-dev                # requires: firmware-xiaomi-pipa
+bluez-git
+mkbootimg-pipa
+qbootctl
+swclock-offset
+hexagonrpcd                   # requires: linux-pipa
+bootmac                       # requires: bluez-git
+pipa-kernel-hooks             # requires: linux-pipa mkbootimg-pipa qbootctl firmware-xiaomi-pipa
+device-xiaomi-pipa            # requires: bootmac hexagonrpcd pipa-kernel-hooks qbootctl
+box64
+mangohud-git
+widevine
+wine-aarch64

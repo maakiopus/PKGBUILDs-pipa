@@ -1,13 +1,13 @@
 pkgname="qbootctl"
 pkgdesc="Qualcomm bootctl HAL for Linux"
-pkgver=0.2.2
+pkgver=0.2.2.r2.g39a6e6d
 pkgrel=1
 arch=("aarch64")
 url="https://github.com/linux-msm/qbootctl"
 license=("GPL3")
 depends=("glibc" "zlib" "gcc-libs")
 makedepends=("git" "meson" "gcc")
-source=("git+https://github.com/linux-msm/qbootctl.git"
+source=("git+https://github.com/linux-msm/qbootctl.git#commit=39a6e6daaf029fb0a083777679a15ea2c18f72de"
 		"qbootctl.service")
 sha256sums=("SKIP"
 			"d90da17a08af1dc0bc141b802431dd74e38e93adda3ac29edb9f7fffe3254bab")

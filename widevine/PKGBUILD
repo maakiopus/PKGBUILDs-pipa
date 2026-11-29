@@ -1,6 +1,8 @@
 # Maintainer: Bart De Vries <bart at mogwai dot be>
 
-# list of versions can be retrieved from https://dl.google.com/widevine-cdm/versions.txt
+# NOTE: dl.google.com/widevine-cdm no longer serves versions.txt or the x64 CDM
+# zips (all 404). The aarch64/armv7h Lacros sources below still resolve;
+# x86_64 builds are currently broken until a replacement source is chosen.
 # ARM lacros versions from: https://chromiumdash.appspot.com/fetch_releases?channel=Stable&platform=Lacros&num=1
 _x86_64_pkgver=4.10.2830.0
 
@@ -12,7 +14,7 @@ _lacros_version=128.0.6613.137
 pkgname=widevine
 pkgdesc='A browser plugin designed for the viewing of premium video content.  System-wide installation with automated registering for chromium and firefox.'
 pkgver=4.10.2710.0
-pkgrel=8
+pkgrel=9
 arch=('x86_64' 'aarch64' 'armv7h')
 url='https://www.widevine.com/'
 license=('custom')

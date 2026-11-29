@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Decide whether a base image rebuild is needed and describe the change.
+
+The base image is only rebuilt when a package that is actually installed into
+it changes. Everything else (e.g. gamescope) is irrelevant to the image.
+
+Outputs (GITHUB_OUTPUT):
+  changed   true/false
+  packages  comma-separated changed base packages
+  summary   one-line overview used in release notes
+"""
+
+import os
+import subprocess
+import sys
+from datetime import datetime, timezone
+
+# Top-level PKGBUILD directories that contribute packages listed in
+# scripts/base-image-packages.txt. firmware-xiaomi-pipa provides all
+# linux-firmware-pipa-* split packages; iio-sensor-proxy comes from ALARM extra
+# and is refreshed by the full pacman -Syu on every image build.
+BASE_DIRS = {
+    "linux-pipa",
+    "firmware-xiaomi-pipa",
+    "hexagonrpcd",
+    "libssc",
+    "mkbootimg-pipa",
+    "qbootctl",
+    "pipa-kernel-hooks",
+    "device-xiaomi-pipa",
+    "bootmac",
+    "bluez-git",
+    "swclock-offset",
+}
+
+
+def git(*args: str) -> str:
+    return subprocess.check_output(
+        ("git", *args), text=True, stderr=subprocess.DEVNULL
+    ).strip()
+
+
+def main() -> int:
+    trigger = os.environ.get("TRIGGER", "workflow_dispatch")
+    head = os.environ.get("HEAD_SHA") or git("rev-parse", "HEAD")
+    base = os.environ.get("BASE_SHA") or git("rev-parse", f"{head}~1")
+
+    changed: set[str] = set()
+    try:
+        paths = git("diff", "--name-only", base, head, "--", "*/PKGBUILD")
+        for path in paths.splitlines():
+            directory = path.split("/", 1)[0]
+            if directory in BASE_DIRS:
+                changed.add(directory)
+    except subprocess.CalledProcessError:
+        # No usable base commit: treat as a full refresh.
+        trigger = "workflow_dispatch"
+
+    if trigger != "workflow_run":
+        summary = (
+            f"Full base refresh ({trigger}) — all base packages reinstalled "
+            "with pacman -Syu; caches pruned."
+        )
+        changed = set(BASE_DIRS)
+    elif not changed:
+        summary = (
+            f"No base packages changed in {head[:12]}; image build skipped."
+        )
+    else:
+        names = ", ".join(sorted(changed))
+        summary = (
+            f"Base packages changed in {head[:12]}: {names}. "
+            "Full pacman -Syu applied; caches pruned."
+        )
+
+    out = os.environ.get("GITHUB_OUTPUT")
+    if out:
+        with open(out, "a", encoding="utf-8") as fh:
+            fh.write(f"changed={'false' if trigger == 'workflow_run' and not changed else 'true'}\n")
+            fh.write(f"packages={','.join(sorted(changed))}\n")
+            fh.write(f"summary={summary}\n")
+
+    notes = os.environ.get("RELEASE_NOTES")
+    if notes:
+        lines = [
+            "# Pipa base images",
+            "",
+            f"Generated: {datetime.now(timezone.utc):%Y-%m-%d %H:%M UTC}",
+            "",
+            summary,
+            "",
+            "## Included base packages",
+            "",
+        ]
+        lines += [f"- {name}" for name in sorted(changed)] or ["- (full refresh)"]
+        lines += [
+            "",
+            "## flashing",
+            "",
+            "Flash `boot.img` to the boot slot and `rootfs.img.zst` to the "
+            "root partition. Do not flash `base.img` to a running device.",
+            "",
+            "Default ALARM accounts are locked; provision a user before first login.",
+            "",
+        ]
+        with open(notes, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(lines))
+
+    print(summary)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

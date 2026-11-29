@@ -1,12 +1,12 @@
 buildarch=8
 
 pkgbase=linux-pipa
-_branch="pipa/6.15.11"
-_srcname="linux-pipa-6.15.11"
+_branch="pipa/6.18.28"
+_srcname="linux-pipa-6.18.28"
 _kernelname=${pkgbase#linux}
 _desc="Kernel for Xiaomi Pad 6 (pipa)"
-pkgver=6.15.11
-pkgrel=5
+pkgver=6.18.28
+pkgrel=1
 arch=('aarch64')
 url="https://github.com/pipa-mainline/linux"
 license=('GPL2')

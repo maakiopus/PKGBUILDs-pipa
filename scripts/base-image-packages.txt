@@ -1,0 +1,30 @@
+# Packages installed into the generated rootfs image, in pacman resolution order.
+# The staged pipa-alarm repo is added by scripts/lib/common.sh before this list
+# is used; dependencies are pulled in automatically by pacman.
+
+# Kernel and firmware (flashkernel.sh hooks are stripped, so nothing is flashed)
+linux-pipa
+linux-firmware-pipa-adreno
+linux-firmware-pipa-adsp
+linux-firmware-pipa-cdsp
+linux-firmware-pipa-awinic
+linux-firmware-pipa-nuvolta
+linux-firmware-pipa-novatek
+linux-firmware-pipa-hexagonfs
+linux-firmware-pipa-slpi
+linux-firmware-pipa-venus
+
+# DSP / sensor stack
+# Upstream iio-sensor-proxy 3.9 carries the SSC patches and depends on libssc.
+hexagonrpcd
+libssc
+iio-sensor-proxy
+
+# Boot, device config and runtime hooks
+mkbootimg-pipa
+qbootctl
+pipa-kernel-hooks
+device-xiaomi-pipa
+bootmac
+bluez-git
+swclock-offset

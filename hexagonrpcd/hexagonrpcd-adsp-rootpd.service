@@ -3,6 +3,8 @@ Description=Hexagonrpcd ADSP RootPD Daemon to support Qualcomm Hexagon ADSP virt
 Requires=dev-fastrpc\x2dadsp.device
 After=dev-fastrpc\x2dadsp.device
 Before=iio-sensor-proxy.service
+# ADSP breaks audio after suspend on pipa when SDSP is present.
+ConditionPathExists=!/dev/fastrpc-sdsp
 
 [Service]
 User=fastrpc

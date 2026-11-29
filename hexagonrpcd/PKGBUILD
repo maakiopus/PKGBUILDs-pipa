@@ -2,20 +2,20 @@
 
 pkgname=(hexagonrpcd)
 pkgdesc="Qualcomm HexagonFS daemon"
-pkgver=0.3.2.r0.gb7eff23
-pkgrel=2
+pkgver=0.5.0.r0.g435ed1c
+pkgrel=1
 arch=(any)
 license=(GPL-3.0-or-later)
-url="https://gitlab.com/sdm845-mainline/hexagonrpc/"
+url="https://github.com/linux-msm/hexagonrpc"
 depends=(glibc)
 makedepends=(
     linux-headers
     meson
     git
 )
-_commit=b7eff23db1b11541d11175bd3f42bd4c85214baf  # tags/0.3.2^0
+_commit=435ed1cd68e20f8a9fe4871233ed1f8ce7ccf9e8  # tags/v0.5.0^0
 source=(
-    "git+https://gitlab.com/sdm670-mainline/hexagonrpc.git#commit=$_commit"
+    "git+https://github.com/linux-msm/hexagonrpc.git#commit=$_commit"
     10-fastrpc.rules
     hexagonrpcd-adsp-rootpd.service
     hexagonrpcd-adsp-sensorspd.service
@@ -24,9 +24,9 @@ source=(
 sha256sums=(
     58ad8305f9cc06885dd2e589ed8637b1b8428f6930c7f36001b6b4570cfabd81
     41dfc4e8c4fd88f461a5a6e4a4e86849eb302f8bcb2b5ce2efa9690f5415d52d
-    571ac3582402e31db573177f711af094a3ff25e17c0e40872c79cff28acb13ac
-    c72195c102dde85ef0ed5361d7a88051680c2f05229a5fa3d5aa87bc89435288
-    922b03ae73967e7a7103623e2e888672312093bad86b8f3ca200234d660ef4be
+    f16a9e63d78e34ddb713c848efa03d4710ee0ae9bc05778918a04cbfd98a4dec
+    b18795b9d6fafc8acf5915c6c13557237832b364cb3c6c6ec6fc0c4113a63959
+    9a7ee65073b41a9576dc09a1572bfe4057c0c6844450dd806dc84b826f15e60a
 )
 
 pkgver() {
@@ -48,7 +48,8 @@ package() {
   # Allow access for FastRPC node for FastRPC user/group
   install -Dm 644 "$srcdir"/10-fastrpc.rules -t "$pkgdir"/usr/lib/udev/rules.d/
 
-  # Add Services
+  # Add Services. Upstream v0.5.0 installs its own units to the same paths;
+  # ours override them with the pipa-specific suspend/fastrpc ordering.
   install -Dm755 "$srcdir"/$pkgname-adsp-rootpd.service "$pkgdir"/usr/lib/systemd/system/$pkgname-adsp-rootpd.service
   install -Dm755 "$srcdir"/$pkgname-adsp-sensorspd.service "$pkgdir"/usr/lib/systemd/system/$pkgname-adsp-sensorspd.service
   install -Dm755 "$srcdir"/$pkgname-sdsp.service "$pkgdir"/usr/lib/systemd/system/$pkgname-sdsp.service

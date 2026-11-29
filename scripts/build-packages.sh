@@ -1,0 +1,344 @@
+#!/usr/bin/env bash
+# Build changed PKGBUILDs in this repository and stage a local pacman repository.
+# Unchanged packages are reused from the published pipa-alarm repo, so every
+# artifact is present in the staged database even when nothing is rebuilt.
+#
+# Runs as root inside an Arch Linux ARM container on a native aarch64 host
+# (GitHub ubuntu-24.04-arm + menci/archlinuxarm:base-devel). Never flashes a device.
+#
+# Environment:
+#   SRC_DIR     checkout of PKGBUILDs-pipa             (default /work/src)
+#   SEED_DIR    checkout of pipa-alarm (published repo) (default /work/seed)
+#   OUT_DIR     staged package output                   (default /work/out)
+#   REPO_NAME   pacman database name                    (default pipa-alarm)
+#   ORDER_FILE  dependency-first build list             (default $SRC_DIR/packages.txt)
+#   BASE_SHA    push base commit; empty means build all  (from workflow)
+#   BUILD_USER  unprivileged makepkg user               (default builder)
+
+set -euo pipefail
+
+SRC_DIR="${SRC_DIR:-/work/src}"
+SEED_DIR="${SEED_DIR:-/work/seed}"
+OUT_DIR="${OUT_DIR:-/work/out}"
+REPO_NAME="${REPO_NAME:-pipa-alarm}"
+ORDER_FILE="${ORDER_FILE:-$SRC_DIR/packages.txt}"
+BASE_SHA="${BASE_SHA:-}"
+BUILD_USER="${BUILD_USER:-builder}"
+
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export LANG=C.UTF-8
+
+die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+log() { printf '==> %s\n' "$*"; }
+
+[[ -d "$SRC_DIR" ]] || die "SRC_DIR does not exist: $SRC_DIR"
+[[ -f "$ORDER_FILE" ]] || die "order file not found: $ORDER_FILE"
+mkdir -p "$OUT_DIR" /usr/local/etc
+
+PACMAN_CONF=/usr/local/etc/pacman-ci.conf
+PACMAN_BASE_CONF=/usr/local/etc/pacman-base.conf
+PACMAN_WRAPPER=/usr/local/bin/pacman-ci
+CONFIG_FILE=/usr/local/etc/makepkg-build.conf
+BUILD_ROOT="${BUILD_ROOT:-/work/build}"
+
+# ---------------------------------------------------------------------------
+# Validate packages.txt. A dependency MUST be listed above its dependents.
+# Cycles cannot be expressed in a linear file, and the check fails early on a
+# bad edit instead of halfway through a CI build.
+# ---------------------------------------------------------------------------
+mapfile -t PACKAGES < <(
+    sed -E 's/#.*$//; s/^[[:space:]]+//; s/[[:space:]]+$//' "$ORDER_FILE" | grep -v '^$'
+)
+[[ ${#PACKAGES[@]} -gt 0 ]] || die "no packages listed in $ORDER_FILE"
+
+for name in "${PACKAGES[@]}"; do
+    [[ -f "$SRC_DIR/$name/PKGBUILD" ]] || die "$name is listed in $ORDER_FILE but has no PKGBUILD"
+done
+
+declare -A REQUIRES=()
+declare -A SEEN=()
+line_no=0
+while IFS= read -r raw; do
+    line_no=$((line_no + 1))
+    name="${raw%%#*}"
+    name="${name//[[:space:]]/}"
+    [[ -n "$name" ]] || continue
+
+    deps=""
+    [[ "$raw" == *"# requires:"* ]] && deps="${raw##*# requires:}"
+    REQUIRES["$name"]="$deps"
+    for dep in $deps; do
+        [[ -n "${SEEN[$dep]:-}" ]] || die "$ORDER_FILE:$line_no: '$dep' must be listed before '$name'"
+    done
+    SEEN["$name"]=1
+done < "$ORDER_FILE"
+log "Validated build order: ${PACKAGES[*]}"
+
+# ---------------------------------------------------------------------------
+# Select what to rebuild. Only changes under a listed package directory count;
+# CI/script edits do not rebuild packages. A package push rebuilds that package
+# and every dependent. Schedule/manual runs (no BASE_SHA) build everything.
+# ---------------------------------------------------------------------------
+have_base=0
+[[ -n "$BASE_SHA" ]] && git -C "$SRC_DIR" cat-file -e "$BASE_SHA^{commit}" 2>/dev/null && have_base=1
+
+declare -A REBUILD=()
+BUILD_ALL=0
+if [[ "$have_base" -eq 0 ]]; then
+    BUILD_ALL=1
+    log "No valid BASE_SHA; rebuilding all packages"
+else
+    while IFS= read -r path; do
+        top="${path%%/*}"
+        [[ -n "${SEEN[$top]:-}" ]] && REBUILD["$top"]=1
+    done < <(git -C "$SRC_DIR" diff --name-only "$BASE_SHA" HEAD --)
+
+    if [[ "$BUILD_ALL" -eq 0 ]]; then
+        # Dependents must be rebuilt when any dependency changes.
+        changed=1
+        while [[ "$changed" -eq 1 ]]; do
+            changed=0
+            for name in "${PACKAGES[@]}"; do
+                [[ -n "${REBUILD[$name]:-}" ]] && continue
+                for dep in ${REQUIRES["$name"]:-}; do
+                    if [[ -n "${REBUILD[$dep]:-}" ]]; then
+                        REBUILD["$name"]=1
+                        changed=1
+                        break
+                    fi
+                done
+            done
+        done
+    fi
+fi
+
+if [[ "$BUILD_ALL" -eq 1 ]]; then
+    for name in "${PACKAGES[@]}"; do REBUILD["$name"]=1; done
+fi
+
+selected=()
+for name in "${PACKAGES[@]}"; do
+    [[ -n "${REBUILD[$name]:-}" ]] && selected+=("$name")
+done
+log "Rebuilding ${#selected[@]}/${#PACKAGES[@]} packages: ${selected[*]:-none}"
+
+# ---------------------------------------------------------------------------
+# Reuse published artifacts so skipped packages remain in the staged database.
+# ---------------------------------------------------------------------------
+if [[ -d "$SEED_DIR/repo" ]]; then
+    cp -a "$SEED_DIR/repo"/*.pkg.tar.* "$OUT_DIR"/ 2>/dev/null || true
+fi
+
+# Never re-seed packages that were deleted in an earlier commit.
+if [[ -f "$SRC_DIR/scripts/deleted-packages.txt" ]]; then
+    while IFS= read -r old_name; do
+        [[ -n "$old_name" && "$old_name" != \#* ]] || continue
+        rm -f "$OUT_DIR/$old_name-"*.pkg.tar.*
+    done < "$SRC_DIR/scripts/deleted-packages.txt"
+fi
+
+# Drop package artifacts of packages deleted in this push. The database is
+# rebuilt from the remaining artifacts, so no repo-remove is needed here.
+if [[ "$have_base" -eq 1 ]]; then
+    while IFS= read -r dir; do
+        [[ -n "$dir" ]] || continue
+        [[ -z "${SEEN[$dir]:-}" ]] || continue
+        old_pkgbuild="$(git -C "$SRC_DIR" show "$BASE_SHA:$dir/PKGBUILD" 2>/dev/null || true)"
+        [[ -n "$old_pkgbuild" ]] || continue
+        mapfile -t old_names < <(printf '%s\n' "$old_pkgbuild" | sed -nE 's/^pkgname=(.*)/\1/p' | sed -E 's/^\(|\)$//g')
+        for old_name in "${old_names[@]}"; do
+            old_name="${old_name//[\" ]/}"
+            [[ -n "$old_name" ]] || continue
+            rm -f "$OUT_DIR/$old_name-"*.pkg.tar.*
+            log "Removed deleted package $old_name"
+        done
+    done < <(git -C "$SRC_DIR" diff --name-only --diff-filter=D "$BASE_SHA" HEAD -- | cut -d/ -f1 | sort -u)
+fi
+
+# Rebuild the database from scratch. Every artifact is in $OUT_DIR (seed copy
+# plus freshly built packages), so the old database must go first:
+# repo-add against an existing db warns "entry already existed" and can retain
+# stale entries. Drop the .old backups left by earlier repo-add runs too.
+for db_artifact in \
+    "$REPO_NAME.db" \
+    "$REPO_NAME.db.tar.gz" \
+    "$REPO_NAME.files" \
+    "$REPO_NAME.files.tar.gz" \
+    "$REPO_NAME.db.old" \
+    "$REPO_NAME.db.tar.gz.old" \
+    "$REPO_NAME.files.old" \
+    "$REPO_NAME.files.tar.gz.old"; do
+    rm -f "$OUT_DIR/$db_artifact"
+done
+
+# ---------------------------------------------------------------------------
+# Reproducible timestamps and native package format.
+# ---------------------------------------------------------------------------
+if [[ -z "${SOURCE_DATE_EPOCH:-}" ]] && git -C "$SRC_DIR" rev-parse --git-dir >/dev/null 2>&1; then
+    SOURCE_DATE_EPOCH="$(git -C "$SRC_DIR" log -1 --format=%ct)"
+fi
+SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-315532800}"
+export SOURCE_DATE_EPOCH
+export PKGEXT='.pkg.tar.xz'
+log "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH PKGEXT=$PKGEXT"
+
+# ---------------------------------------------------------------------------
+# Add pipa-alarm to every pacman config in the container before installing
+# anything, so makedepends shipped by our repo are always resolvable. The
+# unprivileged builder gets a restricted wrapper for its pacman calls.
+# ---------------------------------------------------------------------------
+cp /etc/pacman.conf "$PACMAN_BASE_CONF"
+{
+    cat "$PACMAN_BASE_CONF"
+    printf '\n[pipa-alarm]\nSigLevel = Optional TrustAll\nServer = file://%s/repo\n' "$SEED_DIR"
+} > /etc/pacman.conf
+{
+    cat "$PACMAN_BASE_CONF"
+    printf '\n[pipa-alarm]\nSigLevel = Optional TrustAll\nServer = file://%s/repo\n' "$SEED_DIR"
+} > "$PACMAN_CONF"
+
+pacman-key --init >/dev/null
+pacman-key --populate archlinuxarm >/dev/null
+
+pacman -Syu --noconfirm --needed --disable-sandbox \
+    base-devel git meson ninja cmake python python-mako glslang \
+    wayland-protocols xmlto docbook-xsl kmod inetutils bc uboot-tools dtc \
+    squashfs-tools sudo zstd pacman-contrib >/dev/null
+
+cat > "$PACMAN_WRAPPER" <<'EOF'
+#!/bin/sh
+# Root-only pacman entry point for makepkg. Explicit allowlist: nothing else.
+set -eu
+
+CONFIG=/usr/local/etc/pacman-ci.conf
+die() { printf 'pacman-ci: %s\n' "$*" >&2; exit 1; }
+
+safe_name() {
+    [ -n "$1" ] || return 1
+    # grep, not a case bracket: '<' and '>' cannot appear in POSIX sh bracket
+    # expressions on every /bin/sh implementation.
+    printf '%s' "$1" | LC_ALL=C grep -Eq '^[a-zA-Z0-9@._+><=~-]+$'
+}
+
+[ "$#" -ge 1 ] || die 'missing operation'
+
+# makepkg puts global flags before the operation:
+#   pacman-ci --noconfirm -S --asdeps <pkgs>
+# Locate the operation anywhere in argv; validate every token; preserve order.
+op=''
+for arg do
+    case "$arg" in
+        -Q|--query|-Qq|-Qi|--query-info|-Qe|-T|--deptest|-S|--sync)
+            [ -z "$op" ] || die 'multiple operations'
+            op="$arg"
+            ;;
+        --noconfirm|--asdeps|--needed|--noprogressbar|--quiet|-q|--disable-sandbox)
+            ;;
+        -*)
+            die "option not allowed: $arg"
+            ;;
+        *)
+            safe_name "$arg" || die "invalid package name: $arg"
+            ;;
+    esac
+done
+[ -n "$op" ] || die 'missing operation'
+
+case "$op" in
+    -S|--sync)
+        confirm=0 asdeps=0
+        for arg do
+            case "$arg" in
+                --noconfirm) confirm=1 ;;
+                --asdeps) asdeps=1 ;;
+            esac
+        done
+        [ "$confirm" -eq 1 ] && [ "$asdeps" -eq 1 ] || \
+            die '-S requires --noconfirm --asdeps'
+        ;;
+esac
+
+exec /usr/bin/pacman --config "$CONFIG" --disable-sandbox "$@"
+EOF
+chmod 755 "$PACMAN_WRAPPER"
+
+cp /etc/makepkg.conf "$CONFIG_FILE"
+cat >> "$CONFIG_FILE" <<EOF
+
+PACMAN="$PACMAN_WRAPPER"
+PACMAN_AUTH=sudo
+PKGEXT=".pkg.tar.xz"
+BUILDENV=(!distcc color ccache check !sign)
+CCACHE_DIR="$CCACHE_DIR"
+MAKEFLAGS="-j$(nproc)"
+EOF
+
+id -u "$BUILD_USER" >/dev/null 2>&1 || useradd -m -s /bin/bash "$BUILD_USER"
+install -d -m 755 /etc/sudoers.d
+printf '%s ALL=(root) NOPASSWD: %s\n' "$BUILD_USER" "$PACMAN_WRAPPER" > /etc/sudoers.d/"$BUILD_USER"
+chmod 440 /etc/sudoers.d/"$BUILD_USER"
+
+rm -rf "$BUILD_ROOT"
+mkdir -p "$BUILD_ROOT"
+chown -R "$BUILD_USER":"$BUILD_USER" "$BUILD_ROOT" "$OUT_DIR"
+
+declare -A FAILED=()
+built=0 failed=0 skipped=0
+
+for name in "${PACKAGES[@]}"; do
+    srcdir="$SRC_DIR/$name"
+    pkgdir="$BUILD_ROOT/$name"
+
+    if [[ -z "${REBUILD[$name]:-}" ]]; then
+        log "SKIP $name (unchanged)"
+        skipped=$((skipped + 1))
+        continue
+    fi
+
+    skip_dependency=""
+    for dep in ${REQUIRES["$name"]:-}; do
+        [[ -n "${FAILED[$dep]:-}" ]] && skip_dependency="$dep"
+    done
+    if [[ -n "$skip_dependency" ]]; then
+        log "SKIP $name (dependency $skip_dependency failed)"
+        FAILED["$name"]=1
+        failed=$((failed + 1))
+        continue
+    fi
+
+    log "Building $name"
+    cp -a "$srcdir" "$pkgdir"
+    chown -R "$BUILD_USER":"$BUILD_USER" "$pkgdir"
+
+    # -p selects an alternate PKGBUILD; --config selects makepkg.conf.
+    if runuser -u "$BUILD_USER" -- env \
+        PKGEXT="$PKGEXT" \
+        SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
+        MAKEFLAGS="-j$(nproc)" \
+        bash -c "cd '$pkgdir' && makepkg --config '$CONFIG_FILE' -s --noconfirm --skippgpcheck --nocheck"; then
+        for artifact in "$pkgdir"/*.pkg.tar.*; do
+            [[ -e "$artifact" ]] || continue
+            mv -f "$artifact" "$OUT_DIR"/
+            log "  -> $(basename "$artifact")"
+        done
+        built=$((built + 1))
+    else
+        log "FAILED $name" >&2
+        FAILED["$name"]=1
+        failed=$((failed + 1))
+    fi
+    rm -rf "$pkgdir"
+done
+
+# ---------------------------------------------------------------------------
+# Refresh the pacman database from the staged artifacts.
+# ---------------------------------------------------------------------------
+cd "$OUT_DIR"
+if compgen -G './*.pkg.tar.*' > /dev/null; then
+    repo-add "$REPO_NAME.db.tar.gz" ./*.pkg.tar.*
+    ln -sfn "$REPO_NAME.db.tar.gz" "$REPO_NAME.db"
+    [[ -f "$REPO_NAME.files.tar.gz" ]] && ln -sfn "$REPO_NAME.files.tar.gz" "$REPO_NAME.files"
+fi
+
+log "Built $built, skipped $skipped, failed $failed"
+[[ "$failed" -eq 0 ]] || exit 1
