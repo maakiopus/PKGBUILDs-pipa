@@ -142,6 +142,23 @@ else
         [[ -n "${SEEN[$top]:-}" ]] && REBUILD["$top"]=1
     done < <(git -C "$SRC_DIR" diff --name-only "$BASE_SHA" HEAD --)
 
+    # Self-healing: rebuild anything whose expected version is absent from the
+    # published repo. This covers skipped pushes, manual repo edits and any
+    # other source/published desync without a full rebuild.
+    if [[ -f "$SRC_DIR/scripts/package-versions.py" ]]; then
+        for name in "${PACKAGES[@]}"; do
+            [[ -n "${REBUILD[$name]:-}" ]] && continue
+            while IFS=' ' read -r pkg_name ver_rel; do
+                [[ -n "$pkg_name" ]] || continue
+                if ! compgen -G "$SEED_DIR/repo/$pkg_name-$ver_rel-*.pkg.tar.*" > /dev/null; then
+                    log "Repair $name: no published $pkg_name $ver_rel"
+                    REBUILD["$name"]=1
+                    break
+                fi
+            done < <(python3 "$SRC_DIR/scripts/package-versions.py" "$SRC_DIR/$name/PKGBUILD")
+        done
+    fi
+
     if [[ "$BUILD_ALL" -eq 0 ]]; then
         # Dependents must be rebuilt when any dependency changes.
         changed=1
