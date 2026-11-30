@@ -36,7 +36,7 @@ log() { printf '==> %s\n' "$*"; }
 # A push can land while the previous run is still publishing. Diff from the
 # source commit recorded in the published package repo so no change is skipped.
 published_msg="$(git -C "$SEED_DIR" log -1 --format=%s 2>/dev/null || true)"
-if [[ "$published_msg" == *'@'* ]]; then
+if [[ -n "$BASE_SHA" && "$published_msg" == *'@'* ]]; then
     published_sha="${published_msg##*@}"
     published_sha="${published_sha%% *}"
     if [[ ${#published_sha} -ge 7 ]] &&
