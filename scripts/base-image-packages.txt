@@ -20,6 +20,11 @@ hexagonrpcd
 libssc
 iio-sensor-proxy
 
+# Camera stack
+libcamera
+libcamera-tools
+pipa-camera
+
 # Boot, device config and runtime hooks
 mkbootimg-pipa
 qbootctl

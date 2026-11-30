@@ -7,7 +7,7 @@ _srcname="linux-${_commit}-${_commit}"
 _kernelname=${pkgbase#linux}
 _desc="Kernel for Xiaomi Pad 6 (pipa) built from rmuxnet's pipa dev branch"
 pkgver=7.4.0.rc3
-pkgrel=1
+pkgrel=2
 arch=('aarch64')
 url="https://gitlab.com/rmuxnet/linux"
 license=('GPL2')
@@ -22,7 +22,7 @@ source=("linux-${_commit}.tar.gz::https://gitlab.com/api/v4/projects/rmuxnet%2Fl
         '0013-optimize_harder_O3.patch')
 
 sha512sums=('SKIP'
-		 'f697dfd142937018462629c2f72d4061279c67a21664984df30ab9512a20d3b6c1089580a29c521ee177c31cb744f1a265112818d35031cf37cdca83838635ef'
+		 '1589d4d83978792992157f7497604b625a3ba23c3c6342dc927138d2d6c604c75ebfd45b3bf0f0231a6a7fe2285caf6e46c7ea1745c38054d46aaca237346c1a'
          '78e5f43b582438e1e1c30948a099f751f91c756d0b35414f734587680e09f7c1b6ff5c137b2027526818f6a26278981d77d2ed45f9a4f198a14d5e68f6beab2d'
          'ce27b573ede22f7a5a4b974f038e16f7fcc171e6dc801ac22aabb55d0e4ba736de0e8f7496fbde66276d1f5711f1dd70e114e47fb15536aa0ad3f5067c9cb73d'
          '176cecfe2899e1ab22ca2663f608bee9a08c543d07b4760befd6620f6bc791df90e2e4dbc7b8894dd708a49d674e1352b966a80caf664b672cefc5e0ce6e914c')

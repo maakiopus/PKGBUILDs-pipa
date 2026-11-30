@@ -27,6 +27,7 @@ BASE_DIRS = {
     "qbootctl",
     "pipa-kernel-hooks",
     "device-xiaomi-pipa",
+    "pipa-camera",
     "bootmac",
     "swclock-offset",
 }
