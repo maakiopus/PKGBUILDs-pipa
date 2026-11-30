@@ -1,7 +1,7 @@
 pkgname="qbootctl"
 pkgdesc="Qualcomm bootctl HAL for Linux"
-pkgver=0.2.2.r2.g39a6e6d
-pkgrel=1
+pkgver=0.2.2
+pkgrel=2
 arch=("aarch64")
 url="https://github.com/linux-msm/qbootctl"
 license=("GPL3")
