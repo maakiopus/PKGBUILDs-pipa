@@ -27,8 +27,12 @@ def main() -> int:
         return 1
 
     changed = git("diff", "--name-only", f"{base}...HEAD", "--", "*/PKGBUILD").splitlines()
-    if not changed:
-        print("No PKGBUILD changes; nothing to check")
+    data_changed = git(
+        "diff", "--name-only", f"{base}...HEAD", "--",
+        "pipa-camera/*.yaml", "pipa-camera/*.rules", "pipa-camera/LICENSE",
+    ).splitlines()
+    if not changed and not data_changed:
+        print("No package changes; nothing to check")
         return 0
 
     missing: list[str] = []
@@ -55,6 +59,13 @@ def main() -> int:
                 f"({new_ver}-{new_rel}); bump one of them"
             )
             missing.append(path)
+
+    if data_changed and "pipa-camera/PKGBUILD" not in changed:
+        print(
+            "::error::pipa-camera data changed without PKGBUILD update; "
+            "update sha512sums and bump pkgrel"
+        )
+        missing.append("pipa-camera/PKGBUILD")
 
     if missing:
         print(f"::error::Missing version bumps in: {', '.join(missing)}")

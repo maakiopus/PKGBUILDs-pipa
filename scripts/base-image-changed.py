@@ -46,7 +46,12 @@ def main() -> int:
 
     changed: set[str] = set()
     try:
-        paths = git("diff", "--name-only", base, head, "--", "*/PKGBUILD")
+        camera_paths = (
+            "pipa-camera/*.yaml",
+            "pipa-camera/*.rules",
+            "pipa-camera/LICENSE",
+        )
+        paths = git("diff", "--name-only", base, head, "--", "*/PKGBUILD", *camera_paths)
         for path in paths.splitlines():
             directory = path.split("/", 1)[0]
             if directory in BASE_DIRS:

@@ -5,6 +5,9 @@ on:
     branches: [main]
     paths:
       - '*/PKGBUILD'
+      - 'pipa-camera/*.yaml'
+      - 'pipa-camera/*.rules'
+      - 'pipa-camera/LICENSE'
   schedule:
     - cron: '17 3 * * 1'
   workflow_dispatch:

@@ -5,6 +5,9 @@ on:
     types: [opened, synchronize, reopened]
     paths:
       - '*/PKGBUILD'
+      - 'pipa-camera/*.yaml'
+      - 'pipa-camera/*.rules'
+      - 'pipa-camera/LICENSE'
 
 permissions:
   contents: read
