@@ -1,7 +1,7 @@
 pkgname=device-xiaomi-pipa
 pkgdesc="Package containing configurations for Xiaomi Pad 6"
 pkgver=3
-pkgrel=8
+pkgrel=9
 url="https://postmarketos.org"
 license=('MIT')
 arch=('aarch64')
