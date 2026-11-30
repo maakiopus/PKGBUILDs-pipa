@@ -96,8 +96,10 @@ remove_artifacts_by_name() {
     for artifact in "$dir"/*.pkg.tar.*; do
         [[ -e "$artifact" ]] || continue
         pkgname="$(tar -xOf "$artifact" .PKGINFO 2>/dev/null | \
-            sed -nE 's/^pkgname = //p' | head -1)"
-        [[ "$pkgname" == "$wanted" ]] && rm -f "$artifact"
+            sed -nE 's/^pkgname = //p' | head -1 || true)"
+        if [[ "$pkgname" == "$wanted" ]]; then
+            rm -f "$artifact"
+        fi
     done
 }
 
@@ -277,7 +279,7 @@ if [[ ${#WANTED[@]} -gt 0 ]]; then
     for artifact in "$OUT_DIR"/*.pkg.tar.*; do
         [[ -e "$artifact" ]] || continue
         pkgname="$(tar -xOf "$artifact" .PKGINFO 2>/dev/null | \
-            sed -nE 's/^pkgname = //p' | head -1)"
+            sed -nE 's/^pkgname = //p' | head -1 || true)"
         if [[ -n "$pkgname" && -z "${WANTED[$pkgname]:-}" ]]; then
             rm -f "$artifact"
             log "Removed unlisted package $pkgname"
@@ -435,10 +437,9 @@ for name in "${PACKAGES[@]}"; do
     # staged copy as a fallback: if the rebuild fails, the published artifact
     # must stay available instead of disappearing from the repo.
     mapfile -t old_names < <(
-        sed -nE 's/^pkgname=(.*)/\1/p' "$srcdir/PKGBUILD" | sed -E 's/^\(|\)$//g'
+        python3 "$SRC_DIR/scripts/package-versions.py" "$srcdir/PKGBUILD" | awk '{print $1}'
     )
     for old_name in "${old_names[@]}"; do
-        old_name="${old_name//[\" ]/}"
         [[ -n "$old_name" ]] && remove_artifacts_by_name "$SEED_DIR/repo" "$old_name"
     done
     refresh_seed_db
