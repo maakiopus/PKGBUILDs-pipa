@@ -11,16 +11,17 @@
 firmware-xiaomi-pipa
 libssc
 linux-pipa                    # requires: firmware-xiaomi-pipa
+libssc
 linux-pipa-dev                # requires: firmware-xiaomi-pipa
-bluez-git
+libssc
 mkbootimg-pipa
 qbootctl
 swclock-offset
 hexagonrpcd                   # requires: linux-pipa
-bootmac                       # requires: bluez-git
+bootmac
 pipa-kernel-hooks             # requires: linux-pipa mkbootimg-pipa qbootctl firmware-xiaomi-pipa
+libssc
 device-xiaomi-pipa            # requires: bootmac hexagonrpcd pipa-kernel-hooks qbootctl
 box64
 mangohud-git
 widevine
-wine-aarch64

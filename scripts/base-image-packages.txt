@@ -26,5 +26,5 @@ qbootctl
 pipa-kernel-hooks
 device-xiaomi-pipa
 bootmac
-bluez-git
+bluez
 swclock-offset

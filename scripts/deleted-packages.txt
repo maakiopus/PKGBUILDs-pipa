@@ -1,4 +1,5 @@
 # Packages removed from packages.txt in earlier commits. Their artifacts may
 # still exist in the published pipa-alarm repo; never seed them back in.
 gamescope
-iio-sensor-proxy-libssc
+iio-sensor-proxy-bluez-git
+wine-aarch64
