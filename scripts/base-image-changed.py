@@ -17,13 +17,12 @@ from datetime import datetime, timezone
 
 # Top-level PKGBUILD directories that contribute packages listed in
 # scripts/base-image-packages.txt. firmware-xiaomi-pipa provides all
-# linux-firmware-pipa-* split packages; bluez and iio-sensor-proxy come from
-# ALARM extra and are refreshed by the full pacman -Syu on every image build.
+# linux-firmware-pipa-* split packages; bluez, libssc and iio-sensor-proxy come
+# from ALARM extra and are refreshed by the full pacman -Syu on every image build.
 BASE_DIRS = {
     "linux-pipa",
     "firmware-xiaomi-pipa",
     "hexagonrpcd",
-    "libssc",
     "mkbootimg-pipa",
     "qbootctl",
     "pipa-kernel-hooks",
