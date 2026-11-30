@@ -172,6 +172,20 @@ if [[ -f "$SRC_DIR/scripts/deleted-packages.txt" ]]; then
     done < "$SRC_DIR/scripts/deleted-packages.txt"
 fi
 
+# A PKGBUILD deleted in an earlier push must stay purged too. Derive those
+# package names from history instead of relying on a hand-maintained denylist.
+if [[ -f "$SRC_DIR/scripts/removed-packages.py" ]]; then
+    while IFS= read -r old_name; do
+        [[ -n "$old_name" ]] || continue
+        for artifact in "$OUT_DIR"/*.pkg.tar.*; do
+            [[ -e "$artifact" ]] || continue
+            pkgname="$(tar -xOf "$artifact" .PKGINFO 2>/dev/null | \
+                sed -nE 's/^pkgname = //p' | head -1)"
+            [[ "$pkgname" == "$old_name" ]] && rm -f "$artifact"
+        done
+    done < <(python3 "$SRC_DIR/scripts/removed-packages.py" "$SRC_DIR")
+fi
+
 # Drop package artifacts of packages deleted in this push. The database is
 # rebuilt from the remaining artifacts, so no repo-remove is needed here.
 if [[ "$have_base" -eq 1 ]]; then
