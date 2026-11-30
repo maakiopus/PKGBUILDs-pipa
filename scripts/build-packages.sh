@@ -33,6 +33,20 @@ export LANG=C.UTF-8
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 log() { printf '==> %s\n' "$*"; }
 
+# A push can land while the previous run is still publishing. Diff from the
+# source commit recorded in the published package repo so no change is skipped.
+published_msg="$(git -C "$SEED_DIR" log -1 --format=%s 2>/dev/null || true)"
+if [[ "$published_msg" == *'@'* ]]; then
+    published_sha="${published_msg##*@}"
+    published_sha="${published_sha%% *}"
+    if [[ ${#published_sha} -ge 7 ]] &&
+       git -C "$SRC_DIR" cat-file -e "${published_sha}^{commit}" 2>/dev/null &&
+       git -C "$SRC_DIR" merge-base --is-ancestor "$published_sha" HEAD; then
+        log "Base from last published repo: ${published_sha:0:12} (push base was ${BASE_SHA:0:12})"
+        BASE_SHA="$published_sha"
+    fi
+fi
+
 # makepkg resolves dependencies from the published repo checkout, so that
 # checkout must always reflect the current artifact set — including freshly
 # built packages — or dependents pick up stale PKGBUILD dependencies.

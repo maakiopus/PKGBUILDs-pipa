@@ -76,7 +76,6 @@ jobs:
               cp -a "$OUT_DIR/$REPO_NAME.$ext" "$REPO_DIR"/
             fi
           done
-          paccache -r -k 2 -c "$REPO_DIR" || true
 
       - name: Prepare upload-safe artifacts
         run: |
