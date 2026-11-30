@@ -3,7 +3,7 @@
 _pkgname=MangoHud
 pkgname=mangohud-git
 pkgver=0.8.4.r272.g199227b
-pkgrel=2
+pkgrel=3
 pkgdesc="A Vulkan overlay layer for monitoring FPS, temperatures, CPU/GPU load and more"
 url='https://github.com/flightlessmango/MangoHud'
 license=('MIT')
@@ -28,6 +28,7 @@ depends=(
     'systemd-libs'
     'vulkan-icd-loader'
     'yaml-cpp'
+    'libxi'
     'glfw'
     'glibc'
     'hicolor-icon-theme'
