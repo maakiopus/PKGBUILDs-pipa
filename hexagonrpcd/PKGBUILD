@@ -3,7 +3,7 @@
 pkgname=(hexagonrpcd)
 pkgdesc="Qualcomm HexagonFS daemon"
 pkgver=0.5.0.r20.gda7a374
-pkgrel=3
+pkgrel=4
 arch=(any)
 license=(GPL-3.0-or-later)
 url="https://github.com/linux-msm/hexagonrpc"
