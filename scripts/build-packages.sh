@@ -350,8 +350,9 @@ safe_name() {
 
 # The container base kernel conflicts with ours. Resolve virtual kernel deps to
 # pipa's packages explicitly, so pacman never picks a generic linux provider.
+args="$*"
 set --
-for arg do
+for arg in $args; do
     case "$arg" in
         linux) arg=linux-pipa ;;
         linux-headers) arg=linux-pipa-headers ;;
