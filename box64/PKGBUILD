@@ -3,14 +3,14 @@
 
 pkgname=box64
 pkgver=0.4.4
-pkgrel=1
+pkgrel=2
 pkgdesc='Linux Userspace x86_64 Emulator with a twist'
 arch=('x86_64' 'aarch64' 'riscv64' 'powerpc64le')
 url='https://github.com/ptitSeb/box64'
 license=('MIT')
 install="box64.install"
 depends=('gcc-libs')
-makedepends=('git' 'cmake' 'python' 'llvm-mingw-w64-toolchain-ucrt-bin')
+makedepends=('git' 'cmake' 'python' 'llvm-mingw-w64-toolchain')
 optdepends=(
 'wine: for running x86 windows binaries'
 )
@@ -23,7 +23,7 @@ build() {
     cd ${pkgname}-${pkgver}
 
 	# add llvm mingw bin to path
-    export PATH="/opt/llvm-mingw/llvm-mingw-ucrt/bin:$PATH"
+    export PATH="/opt/llvm-mingw/bin:$PATH"
     
 	# we know this will be running on a pipa
 	march="armv8.2-a+crypto+crc" 
