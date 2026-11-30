@@ -3,7 +3,7 @@
 
 pkgname=box64
 pkgver=0.4.4
-pkgrel=3
+pkgrel=4
 pkgdesc='Linux Userspace x86_64 Emulator with a twist'
 arch=('x86_64' 'aarch64' 'riscv64' 'powerpc64le')
 url='https://github.com/ptitSeb/box64'
