@@ -123,6 +123,17 @@ while IFS= read -r raw; do
 done < "$ORDER_FILE"
 log "Validated build order: ${PACKAGES[*]}"
 
+# Every package name the source tree intends to publish. Anything published
+# outside this set is stale and gets removed below.
+declare -A WANTED=()
+if [[ -f "$SRC_DIR/scripts/package-versions.py" ]]; then
+    for name in "${PACKAGES[@]}"; do
+        while IFS=' ' read -r pkg_name _; do
+            [[ -n "$pkg_name" ]] && WANTED["$pkg_name"]=1
+        done < <(python3 "$SRC_DIR/scripts/package-versions.py" "$SRC_DIR/$name/PKGBUILD")
+    done
+fi
+
 # ---------------------------------------------------------------------------
 # Select what to rebuild. Only changes under a listed package directory count;
 # CI/script edits do not rebuild packages. A package push rebuilds that package
@@ -233,6 +244,19 @@ if [[ "$have_base" -eq 1 ]]; then
             log "Removed deleted package $old_name"
         done
     done < <(git -C "$SRC_DIR" diff --name-only --diff-filter=D "$BASE_SHA" HEAD -- | cut -d/ -f1 | sort -u)
+fi
+
+# Remove published artifacts that no PKGBUILD in this repo produces.
+if [[ ${#WANTED[@]} -gt 0 ]]; then
+    for artifact in "$OUT_DIR"/*.pkg.tar.*; do
+        [[ -e "$artifact" ]] || continue
+        pkgname="$(tar -xOf "$artifact" .PKGINFO 2>/dev/null | \
+            sed -nE 's/^pkgname = //p' | head -1)"
+        if [[ -n "$pkgname" && -z "${WANTED[$pkgname]:-}" ]]; then
+            rm -f "$artifact"
+            log "Removed unlisted package $pkgname"
+        fi
+    done
 fi
 
 # Rebuild the database from scratch. Every artifact is in $OUT_DIR (seed copy
