@@ -2,7 +2,7 @@
 
 pkgname=(hexagonrpcd)
 pkgdesc="Qualcomm HexagonFS daemon"
-pkgver=0.5.0.r0.g435ed1c
+pkgver=0.5.0.r20.gda7a374
 pkgrel=1
 arch=(any)
 license=(GPL-3.0-or-later)
@@ -13,7 +13,7 @@ makedepends=(
     meson
     git
 )
-_commit=435ed1cd68e20f8a9fe4871233ed1f8ce7ccf9e8  # tags/v0.5.0^0
+_commit=da7a3742ab8d5273a281b70ee11f16fb2cb6a690  # main after v0.5.0
 source=(
     "git+https://github.com/linux-msm/hexagonrpc.git#commit=$_commit"
     10-fastrpc.rules
@@ -22,7 +22,7 @@ source=(
     hexagonrpcd-sdsp.service
 )
 sha256sums=(
-    58ad8305f9cc06885dd2e589ed8637b1b8428f6930c7f36001b6b4570cfabd81
+    SKIP
     41dfc4e8c4fd88f461a5a6e4a4e86849eb302f8bcb2b5ce2efa9690f5415d52d
     f16a9e63d78e34ddb713c848efa03d4710ee0ae9bc05778918a04cbfd98a4dec
     b18795b9d6fafc8acf5915c6c13557237832b364cb3c6c6ec6fc0c4113a63959
