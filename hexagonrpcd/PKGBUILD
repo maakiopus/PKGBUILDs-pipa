@@ -3,7 +3,7 @@
 pkgname=(hexagonrpcd)
 pkgdesc="Qualcomm HexagonFS daemon"
 pkgver=0.5.0.r20.gda7a374
-pkgrel=4
+pkgrel=5
 arch=(any)
 license=(GPL-3.0-or-later)
 url="https://github.com/linux-msm/hexagonrpc"
@@ -50,9 +50,9 @@ package() {
 
   # Add Services. Upstream v0.5.0 installs its own units to the same paths;
   # ours override them with the pipa-specific suspend/fastrpc ordering.
-  install -Dm755 "$srcdir"/$pkgname-adsp-rootpd.service "$pkgdir"/usr/lib/systemd/system/$pkgname-adsp-rootpd.service
-  install -Dm755 "$srcdir"/$pkgname-adsp-sensorspd.service "$pkgdir"/usr/lib/systemd/system/$pkgname-adsp-sensorspd.service
-  install -Dm755 "$srcdir"/$pkgname-sdsp.service "$pkgdir"/usr/lib/systemd/system/$pkgname-sdsp.service
+  install -Dm644 "$srcdir"/$pkgname-adsp-rootpd.service "$pkgdir"/usr/lib/systemd/system/$pkgname-adsp-rootpd.service
+  install -Dm644 "$srcdir"/$pkgname-adsp-sensorspd.service "$pkgdir"/usr/lib/systemd/system/$pkgname-adsp-sensorspd.service
+  install -Dm644 "$srcdir"/$pkgname-sdsp.service "$pkgdir"/usr/lib/systemd/system/$pkgname-sdsp.service
 
   # Enable hexagonrpcd-sdsp by default, its needed for iio-sensor-proxy
   install -d "$pkgdir/etc/systemd/system/multi-user.target.wants"
