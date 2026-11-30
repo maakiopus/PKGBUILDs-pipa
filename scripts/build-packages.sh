@@ -348,6 +348,19 @@ safe_name() {
 
 [ "$#" -ge 1 ] || die 'missing operation'
 
+# The container base kernel conflicts with ours. Resolve virtual kernel deps to
+# pipa's packages explicitly, so pacman never picks a generic linux provider.
+set -- "$(
+  for arg do
+    case "$arg" in
+      linux) printf 'linux-pipa\n' ;;
+      linux-headers) printf 'linux-pipa-headers\n' ;;
+      mkbootimg) printf 'mkbootimg-pipa\n' ;;
+      *) printf '%s\n' "$arg" ;;
+    esac
+  done
+)"
+
 # makepkg puts global flags before the operation:
 #   pacman-ci --noconfirm -S --asdeps <pkgs>
 # Locate the operation anywhere in argv; validate every token; preserve order.
