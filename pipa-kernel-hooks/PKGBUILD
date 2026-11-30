@@ -2,7 +2,7 @@
 
 pkgname=pipa-kernel-hooks
 pkgver=1.0
-pkgrel=4
+pkgrel=5
 pkgdesc="Pacman hooks to build and deploy kernel on Xiaomi Pad 6 [Pipa]"
 arch=("any")
 url=""

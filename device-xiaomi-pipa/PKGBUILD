@@ -1,7 +1,7 @@
 pkgname=device-xiaomi-pipa
 pkgdesc="Package containing configurations for Xiaomi Pad 6"
 pkgver=3
-pkgrel=11
+pkgrel=12
 url="https://postmarketos.org"
 license=('MIT')
 arch=('aarch64')
@@ -28,6 +28,7 @@ source=(
 	'pipa-sensors-suspend.service'
 	'pipa-sensors-resume.service'
 	'pipa-sensor-restart'
+	'99-pipa-panic.conf'
 )
 sha512sums=(
 	'35972c384e3328ef55e196f394885cc88e9799def80e8bf00efac9eed2dac66ba3d9b8d0217b8223c4faa550e26f9eafa635d1ca86ab19f5102870ac7de8ef85'
@@ -41,6 +42,7 @@ sha512sums=(
 	'cbfdd09178ff21718bb097458138117a54e9429a01149bb991393648fd60d38678009d4887180a1173e7f8268d6d729b526569600b283e4d7507fc6efb9dae1e'
 	'3a94070fc23b4cc97d0c97601e9e1c50f8fb659e47c08d4ad07bfd2057f599b7dafeaad574ec4c4c411a66b10b9d66970dac7070de752e0013c1fedf297a197e'
 	'a4e581c2c025146369f5d9c4bec4aa8c18a05241c99d4f75d2c20cbe604bb02121db4a5f56a02b483596f6619525e83f13bbf5bf3994646b053a9ac2e3621f46'
+	'f52a42f661fd05ac18c6b0d3c39dda25169398f9b6074cde26aecb51a0e894237a67ed3d5d39ff39b0d941631c403e372e6db8106fa5eb25edf4385874e61f4e'
 )
 
 package() {
@@ -62,6 +64,8 @@ package() {
 	install -Dm755 "$srcdir"/pipa-sensor-bridge "$pkgdir"/usr/bin/pipa-sensor-bridge
 	install -Dm755 "$srcdir"/pipa-sensor-restart \
 		"$pkgdir"/usr/lib/systemd/system-sleep/pipa-sensor-restart
+	install -Dm644 "$srcdir"/99-pipa-panic.conf \
+		"$pkgdir"/etc/sysctl.d/99-pipa-panic.conf
 	install -Dm644 "$srcdir"/pipa-sensors-suspend.service \
 		"$pkgdir"/usr/lib/systemd/system/pipa-sensors-suspend.service
 	install -Dm644 "$srcdir"/pipa-sensors-resume.service \

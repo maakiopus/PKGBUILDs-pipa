@@ -6,7 +6,7 @@ _srcname="linux-pipa-6.18.28"
 _kernelname=${pkgbase#linux}
 _desc="Kernel for Xiaomi Pad 6 (pipa)"
 pkgver=6.18.28
-pkgrel=2
+pkgrel=3
 arch=('aarch64')
 url="https://github.com/pipa-mainline/linux"
 license=('GPL2')
@@ -20,7 +20,7 @@ source=("$url/archive/refs/heads/$_branch.tar.gz"
 sha512sums=('SKIP'
          '322ba44e99ba3ba59f6d9a35da0f26cc88518e7bf458b1c193fcb7df0b0108e978b15779df8daf90636c717dd13eb3bbeebe1b15fbd2e846b9b1f8659cdca193'
          '78e5f43b582438e1e1c30948a099f751f91c756d0b35414f734587680e09f7c1b6ff5c137b2027526818f6a26278981d77d2ed45f9a4f198a14d5e68f6beab2d'
-         'ce27b573ede22f7a5a4b974f038e16f7fcc171e6dc801ac22aabb55d0e4ba736de0e8f7496fbde66276d1f5711f1dd70e114e47fb15536aa0ad3f5067c9cb73d')
+         '3e75373a55acbd19acee15cca5fc7f1554a40d0446920242607daf239fbc344a7fdb8d81c82f9f07b88bd638bd3147d31f0972f2627e21870b93ef9fec2a6092')
 
 prepare() {
   cd $_srcname
