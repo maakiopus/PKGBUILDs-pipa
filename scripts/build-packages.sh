@@ -33,6 +33,39 @@ export LANG=C.UTF-8
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 log() { printf '==> %s\n' "$*"; }
 
+# makepkg resolves dependencies from the published repo checkout, so that
+# checkout must always reflect the current artifact set — including freshly
+# built packages — or dependents pick up stale PKGBUILD dependencies.
+clear_db() {
+    local dir="$1" artifact
+    for artifact in \
+        "$REPO_NAME.db" "$REPO_NAME.db.tar.gz" \
+        "$REPO_NAME.files" "$REPO_NAME.files.tar.gz" \
+        "$REPO_NAME.db.old" "$REPO_NAME.db.tar.gz.old" \
+        "$REPO_NAME.files.old" "$REPO_NAME.files.tar.gz.old"; do
+        rm -f "$dir/$artifact"
+    done
+}
+
+rebuild_db() {
+    local dir="$1"
+    clear_db "$dir"
+    (
+        cd "$dir"
+        compgen -G './*.pkg.tar.*' > /dev/null || return 0
+        repo-add "$REPO_NAME.db.tar.gz" ./*.pkg.tar.*
+        ln -sfn "$REPO_NAME.db.tar.gz" "$REPO_NAME.db"
+        [[ -f "$REPO_NAME.files.tar.gz" ]] && \
+            ln -sfn "$REPO_NAME.files.tar.gz" "$REPO_NAME.files"
+    )
+}
+
+sync_seed_repo() {
+    find "$SEED_DIR/repo" -maxdepth 1 -type f -name '*.pkg.tar.*' -delete
+    cp -a "$OUT_DIR"/*.pkg.tar.* "$SEED_DIR/repo"/ 2>/dev/null || true
+    rebuild_db "$SEED_DIR/repo"
+}
+
 [[ -d "$SRC_DIR" ]] || die "SRC_DIR does not exist: $SRC_DIR"
 [[ -f "$ORDER_FILE" ]] || die "order file not found: $ORDER_FILE"
 mkdir -p "$OUT_DIR" /usr/local/etc
@@ -161,17 +194,11 @@ fi
 # plus freshly built packages), so the old database must go first:
 # repo-add against an existing db warns "entry already existed" and can retain
 # stale entries. Drop the .old backups left by earlier repo-add runs too.
-for db_artifact in \
-    "$REPO_NAME.db" \
-    "$REPO_NAME.db.tar.gz" \
-    "$REPO_NAME.files" \
-    "$REPO_NAME.files.tar.gz" \
-    "$REPO_NAME.db.old" \
-    "$REPO_NAME.db.tar.gz.old" \
-    "$REPO_NAME.files.old" \
-    "$REPO_NAME.files.tar.gz.old"; do
-    rm -f "$OUT_DIR/$db_artifact"
-done
+clear_db "$OUT_DIR"
+
+# Align the published checkout with the pruned artifact set before makepkg
+# starts resolving dependencies from it.
+sync_seed_repo
 
 # ---------------------------------------------------------------------------
 # Reproducible timestamps and native package format.
@@ -309,6 +336,22 @@ for name in "${PACKAGES[@]}"; do
         continue
     fi
 
+    # Old versions of a rebuilt package may declare conflicting dependencies.
+    # Remove them from both the staged set and the repo pacman reads before
+    # building anything that depends on this package.
+    while IFS= read -r old_name; do
+        old_name="${old_name//[\" ]/}"
+        [[ -n "$old_name" ]] || continue
+        for dir in "$OUT_DIR" "$SEED_DIR/repo"; do
+            for artifact in "$dir"/*.pkg.tar.*; do
+                [[ -e "$artifact" ]] || continue
+                pkgname="$(tar -xOf "$artifact" .PKGINFO 2>/dev/null | \
+                    sed -nE 's/^pkgname = //p' | head -1)"
+                [[ "$pkgname" == "$old_name" ]] && rm -f "$artifact"
+            done
+        done
+    done < <(sed -nE 's/^pkgname=(.*)/\1/p' "$srcdir/PKGBUILD" | sed -E 's/^\(|\)$//g')
+
     log "Building $name"
     cp -a "$srcdir" "$pkgdir"
     chown -R "$BUILD_USER":"$BUILD_USER" "$pkgdir"
@@ -325,6 +368,7 @@ for name in "${PACKAGES[@]}"; do
             mv -f "$artifact" "$OUT_DIR"/
             log "  -> $(basename "$artifact")"
         done
+        sync_seed_repo
         built=$((built + 1))
     else
         log "FAILED $name" >&2
@@ -337,12 +381,7 @@ done
 # ---------------------------------------------------------------------------
 # Refresh the pacman database from the staged artifacts.
 # ---------------------------------------------------------------------------
-cd "$OUT_DIR"
-if compgen -G './*.pkg.tar.*' > /dev/null; then
-    repo-add "$REPO_NAME.db.tar.gz" ./*.pkg.tar.*
-    ln -sfn "$REPO_NAME.db.tar.gz" "$REPO_NAME.db"
-    [[ -f "$REPO_NAME.files.tar.gz" ]] && ln -sfn "$REPO_NAME.files.tar.gz" "$REPO_NAME.files"
-fi
+rebuild_db "$OUT_DIR"
 
 log "Built $built, skipped $skipped, failed $failed"
 [[ "$failed" -eq 0 ]] || exit 1
