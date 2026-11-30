@@ -7,7 +7,7 @@ _srcname="linux-${_commit}-${_commit}"
 _kernelname=${pkgbase#linux}
 _desc="Kernel for Xiaomi Pad 6 (pipa) built from rmuxnet's pipa dev branch"
 pkgver=7.4.0.rc3
-pkgrel=1
+pkgrel=3
 arch=('aarch64')
 url="https://gitlab.com/rmuxnet/linux"
 license=('GPL2')
@@ -19,17 +19,19 @@ source=("linux-${_commit}.tar.gz::https://gitlab.com/api/v4/projects/rmuxnet%2Fl
         'config-qcom-sm8250-pipa.aarch64'
         'linux-pipa.preset'
         'cmdline.txt'
-        '0013-optimize_harder_O3.patch')
+        '0013-optimize_harder_O3.patch'
+        '0014-q6dsp-lpass-clocks-set-drvdata-before-clocks.patch')
 
 sha512sums=('SKIP'
-		 'f697dfd142937018462629c2f72d4061279c67a21664984df30ab9512a20d3b6c1089580a29c521ee177c31cb744f1a265112818d35031cf37cdca83838635ef'
+		 '5a52d225ab094578b34e38d332334a2254f2845e236f39fda1e4fee898d029d7df8dbaf4a7dbdb1f7634b30e06b3990f74bb14438de6f80d2e230b51c91088d2'
          '78e5f43b582438e1e1c30948a099f751f91c756d0b35414f734587680e09f7c1b6ff5c137b2027526818f6a26278981d77d2ed45f9a4f198a14d5e68f6beab2d'
          'ce27b573ede22f7a5a4b974f038e16f7fcc171e6dc801ac22aabb55d0e4ba736de0e8f7496fbde66276d1f5711f1dd70e114e47fb15536aa0ad3f5067c9cb73d'
-         '176cecfe2899e1ab22ca2663f608bee9a08c543d07b4760befd6620f6bc791df90e2e4dbc7b8894dd708a49d674e1352b966a80caf664b672cefc5e0ce6e914c')
+         '176cecfe2899e1ab22ca2663f608bee9a08c543d07b4760befd6620f6bc791df90e2e4dbc7b8894dd708a49d674e1352b966a80caf664b672cefc5e0ce6e914c'
+	 '79b2d0527cfddc6463674db3bfae6aab1eb8db85f4b6ca176e5faf206112c95b4390d6e5ce32feac5ee32fb12b934efcd8277632ebe4512a6e22da8441664b1e')
 
-# 7.4-rc3 is a new base. Only the O3 patch was verified to apply; the old
-# 6.x BORE/glitched patch set was dropped. Rebase patches here only after
-# dry-running them against this branch.
+# 7.4-rc3 is a new base. Only the O3 and q6dsp drvdata patches are verified to
+# apply; the old 6.x BORE/glitched patch set was dropped. Rebase patches here
+# only after dry-running them against this branch.
 
 prepare() {
   cd $_srcname
@@ -39,8 +41,10 @@ prepare() {
   echo "${pkgbase#linux}" > localversion.20-pkgname
 
   patch -p1 -i "${srcdir}/0013-optimize_harder_O3.patch"
+  patch -p1 -i "${srcdir}/0014-q6dsp-lpass-clocks-set-drvdata-before-clocks.patch"
 
   cat "${srcdir}/$_config" > ./.config
+  make olddefconfig
 }
 
 build() {
