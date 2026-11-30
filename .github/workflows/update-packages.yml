@@ -111,3 +111,11 @@ jobs:
       - name: Warn when token is missing
         if: env.HAS_TOKEN != 'true'
         run: echo '::warning::PIPA_ALARM_TOKEN is unset; packages were built but not published.'
+
+      - name: Report failed package builds
+        if: always()
+        run: |
+          if [[ -s "$OUT_DIR/.build-failures" ]]; then
+            echo "::error::Failed packages: $(tr '\n' ' ' < "$OUT_DIR/.build-failures")"
+            exit 1
+          fi

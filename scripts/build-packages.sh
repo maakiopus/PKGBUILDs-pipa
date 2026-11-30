@@ -74,13 +74,27 @@ rebuild_db() {
     )
 }
 
-sync_seed_repo() {
-    find "$SEED_DIR/repo" -maxdepth 1 -type f -name '*.pkg.tar.*' -delete
-    cp -a "$OUT_DIR"/*.pkg.tar.* "$SEED_DIR/repo"/ 2>/dev/null || true
+refresh_seed_db() {
     rebuild_db "$SEED_DIR/repo"
     # makepkg's pacman calls read the local sync db; refresh it after every
     # rebuild so dependents never resolve an artifact we just replaced.
     pacman -Sy --noconfirm --disable-sandbox >/dev/null 2>&1 || true
+}
+
+sync_seed_repo() {
+    find "$SEED_DIR/repo" -maxdepth 1 -type f -name '*.pkg.tar.*' -delete
+    cp -a "$OUT_DIR"/*.pkg.tar.* "$SEED_DIR/repo"/ 2>/dev/null || true
+    refresh_seed_db
+}
+
+remove_artifacts_by_name() {
+    local dir="$1" wanted="$2" artifact pkgname
+    for artifact in "$dir"/*.pkg.tar.*; do
+        [[ -e "$artifact" ]] || continue
+        pkgname="$(tar -xOf "$artifact" .PKGINFO 2>/dev/null | \
+            sed -nE 's/^pkgname = //p' | head -1)"
+        [[ "$pkgname" == "$wanted" ]] && rm -f "$artifact"
+    done
 }
 
 [[ -d "$SRC_DIR" ]] || die "SRC_DIR does not exist: $SRC_DIR"
@@ -413,21 +427,17 @@ for name in "${PACKAGES[@]}"; do
         continue
     fi
 
-    # Old versions of a rebuilt package may declare conflicting dependencies.
-    # Remove them from both the staged set and the repo pacman reads before
-    # building anything that depends on this package.
-    while IFS= read -r old_name; do
+    # Hide old versions from dependency resolution while building. Keep the
+    # staged copy as a fallback: if the rebuild fails, the published artifact
+    # must stay available instead of disappearing from the repo.
+    mapfile -t old_names < <(
+        sed -nE 's/^pkgname=(.*)/\1/p' "$srcdir/PKGBUILD" | sed -E 's/^\(|\)$//g'
+    )
+    for old_name in "${old_names[@]}"; do
         old_name="${old_name//[\" ]/}"
-        [[ -n "$old_name" ]] || continue
-        for dir in "$OUT_DIR" "$SEED_DIR/repo"; do
-            for artifact in "$dir"/*.pkg.tar.*; do
-                [[ -e "$artifact" ]] || continue
-                pkgname="$(tar -xOf "$artifact" .PKGINFO 2>/dev/null | \
-                    sed -nE 's/^pkgname = //p' | head -1)"
-                [[ "$pkgname" == "$old_name" ]] && rm -f "$artifact"
-            done
-        done
-    done < <(sed -nE 's/^pkgname=(.*)/\1/p' "$srcdir/PKGBUILD" | sed -E 's/^\(|\)$//g')
+        [[ -n "$old_name" ]] && remove_artifacts_by_name "$SEED_DIR/repo" "$old_name"
+    done
+    refresh_seed_db
 
     log "Building $name"
     cp -a "$srcdir" "$pkgdir"
@@ -440,6 +450,10 @@ for name in "${PACKAGES[@]}"; do
         MAKEFLAGS="-j$(nproc)" \
         CCACHE_DIR="$CCACHE_DIR" \
         bash -c "cd '$pkgdir' && makepkg --config '$CONFIG_FILE' -s --noconfirm --skippgpcheck --nocheck"; then
+        for old_name in "${old_names[@]}"; do
+            old_name="${old_name//[\" ]/}"
+            [[ -n "$old_name" ]] && remove_artifacts_by_name "$OUT_DIR" "$old_name"
+        done
         for artifact in "$pkgdir"/*.pkg.tar.*; do
             [[ -e "$artifact" ]] || continue
             mv -f "$artifact" "$OUT_DIR"/
@@ -448,9 +462,10 @@ for name in "${PACKAGES[@]}"; do
         sync_seed_repo
         built=$((built + 1))
     else
-        log "FAILED $name" >&2
+        log "FAILED $name (keeping previously published artifacts)" >&2
         FAILED["$name"]=1
         failed=$((failed + 1))
+        sync_seed_repo
     fi
     rm -rf "$pkgdir"
 done
@@ -461,4 +476,10 @@ done
 rebuild_db "$OUT_DIR"
 
 log "Built $built, skipped $skipped, failed $failed"
-[[ "$failed" -eq 0 ]] || exit 1
+if [[ "$failed" -gt 0 ]]; then
+    # Publish the successful builds, then let the workflow fail the job after
+    # staging so the failures are visible without blocking other packages.
+    printf '%s\n' "${!FAILED[@]}" | sort > "$OUT_DIR/.build-failures"
+    log "Failed packages: $(tr '\n' ' ' < "$OUT_DIR/.build-failures")"
+fi
+exit 0
