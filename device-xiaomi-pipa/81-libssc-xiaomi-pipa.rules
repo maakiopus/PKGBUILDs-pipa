@@ -1,3 +1,4 @@
-# iio-sensor-proxy with libssc: accelerometer mount matrix
+# iio-sensor-proxy with libssc: accelerometer type and mount matrix
 
 SUBSYSTEM=="misc", KERNEL=="fastrpc-*", ENV{ACCEL_MOUNT_MATRIX}+="-1, 0, 0; 0, -1, 0; 0, 0, -1"
+SUBSYSTEM=="misc", KERNEL=="fastrpc-sdsp*", ENV{IIO_SENSOR_PROXY_TYPE}+="ssc-accel"
