@@ -1,0 +1,4 @@
+# Published artifacts with no PKGBUILD in this repo that are still required
+# as build dependencies by other packages here.
+# llvm-mingw provides llvm-mingw-w64-toolchain-ucrt-bin for box64.
+llvm-mingw

@@ -78,6 +78,9 @@ sync_seed_repo() {
     find "$SEED_DIR/repo" -maxdepth 1 -type f -name '*.pkg.tar.*' -delete
     cp -a "$OUT_DIR"/*.pkg.tar.* "$SEED_DIR/repo"/ 2>/dev/null || true
     rebuild_db "$SEED_DIR/repo"
+    # makepkg's pacman calls read the local sync db; refresh it after every
+    # rebuild so dependents never resolve an artifact we just replaced.
+    pacman -Sy --noconfirm --disable-sandbox >/dev/null 2>&1 || true
 }
 
 [[ -d "$SRC_DIR" ]] || die "SRC_DIR does not exist: $SRC_DIR"
@@ -132,6 +135,11 @@ if [[ -f "$SRC_DIR/scripts/package-versions.py" ]]; then
             [[ -n "$pkg_name" ]] && WANTED["$pkg_name"]=1
         done < <(python3 "$SRC_DIR/scripts/package-versions.py" "$SRC_DIR/$name/PKGBUILD")
     done
+fi
+if [[ -f "$SRC_DIR/scripts/keep-packages.txt" ]]; then
+    while IFS= read -r keep_name; do
+        [[ -n "$keep_name" && "$keep_name" != \#* ]] && WANTED["$keep_name"]=1
+    done < "$SRC_DIR/scripts/keep-packages.txt"
 fi
 
 # ---------------------------------------------------------------------------
