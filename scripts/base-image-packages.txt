@@ -27,4 +27,6 @@ pipa-kernel-hooks
 device-xiaomi-pipa
 bootmac
 bluez
+bluez-utils
+bluez-deprecated-tools
 swclock-offset
