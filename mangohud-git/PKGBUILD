@@ -2,8 +2,8 @@
 
 _pkgname=MangoHud
 pkgname=mangohud-git
-pkgver=0.8.3.r21.g9ebc85d
-pkgrel=1
+pkgver=0.8.4.r272.g199227b
+pkgrel=2
 pkgdesc="A Vulkan overlay layer for monitoring FPS, temperatures, CPU/GPU load and more"
 url='https://github.com/flightlessmango/MangoHud'
 license=('MIT')
@@ -18,9 +18,16 @@ makedepends=(
     'meson'
     'python-mako'
     'vulkan-headers'
+    'wayland-protocols'
 )
 depends=(
-    'gcc-libs'
+    'libdrm'
+    'libgcc'
+    'libstdc++'
+    'mesa'
+    'systemd-libs'
+    'vulkan-icd-loader'
+    'yaml-cpp'
     'glfw'
     'glibc'
     'hicolor-icon-theme'
@@ -36,12 +43,11 @@ depends=(
 optdepends=(
     'dbus: mangohudctl'
     'libxnvctrl: NVIDIA GPU metrics on older GPUs'
-    'vulkan-icd-loader: Vulkan support'
 )
 provides=('mangohud' 'mangoapp')
 replaces=('mangoapp')
 conflicts=('mangohud' 'mangohud-common-git' 'mangoapp')
-source=("$_pkgname::git+$url")
+source=("$_pkgname::git+$url#commit=199227b197455f8099d5ffef688bfee875e62efc")
 sha512sums=('SKIP')
 
 pkgver() {
