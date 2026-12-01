@@ -1,0 +1,11 @@
+--- a/arch/arm64/boot/dts/qcom/sm8250-xiaomi-pipa.dts	2026-12-01 15:29:06
++++ b/arch/arm64/boot/dts/qcom/sm8250-xiaomi-pipa.dts	2026-12-01 15:29:13
+@@ -682,7 +682,7 @@
+ 		pinctrl-names = "default";
+ 
+ 		orientation = <0>;
+-		rotation = <270>;
++		rotation = <90>;
+ 
+ 		port {
+ 			camera_hi846_ep: endpoint {
