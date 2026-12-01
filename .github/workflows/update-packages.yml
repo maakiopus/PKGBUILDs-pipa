@@ -2,7 +2,6 @@ name: Update packages
 
 on:
   push:
-    branches: [main]
     paths:
       - '*/PKGBUILD'
   schedule:
@@ -28,6 +27,9 @@ jobs:
       OUT_DIR: ${{ github.workspace }}/out
       REPO_DIR: ${{ github.workspace }}/seed/repo
       REPO_NAME: pipa-alarm
+      # Publish target in pipa-alarm: same name as the source branch.
+      # Schedule/dispatch run on the default branch, so that stays main.
+      TARGET_BRANCH: ${{ github.ref_name }}
       BASE_SHA: ${{ github.event.before }}
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       HAS_TOKEN: ${{ secrets.PIPA_ALARM_TOKEN != '' }}
@@ -45,11 +47,14 @@ jobs:
           path: src
           fetch-depth: 0
 
-      - name: Checkout published package repo
+      # Always start from pipa-alarm main. Test branches only replace the
+      # package set; they never carry commits over from main or other tests.
+      - name: Checkout published package repo (main base)
         uses: actions/checkout@v4
         with:
           repository: maakiopus/pipa-alarm
           token: ${{ secrets.PIPA_ALARM_TOKEN || github.token }}
+          ref: main
           path: seed
           fetch-depth: 1
 
@@ -101,12 +106,19 @@ jobs:
         working-directory: ${{ env.SEED_DIR }}
         run: |
           set -euo pipefail
+          echo "Publishing to pipa-alarm branch: $TARGET_BRANCH"
           git config user.name 'pipa-ci[bot]'
           git config user.email 'pipa-ci@users.noreply.github.com'
           git add -A repo
           git diff --cached --quiet && { echo 'No package changes'; exit 0; }
-          git commit -m "ci: update packages from ${GITHUB_REPOSITORY}@${GITHUB_SHA:0:12} [skip ci]"
-          git push origin HEAD:main
+          git commit -m "ci: update packages from ${GITHUB_REPOSITORY}@${GITHUB_SHA:0:12} (${TARGET_BRANCH}) [skip ci]"
+          if [[ "$TARGET_BRANCH" == 'main' ]]; then
+            git push origin HEAD:main
+          else
+            # Branch is rebuilt from main every run, so it diverges from the
+            # previous test publish by design. Replace it, never touch main.
+            git push --force origin "HEAD:refs/heads/$TARGET_BRANCH"
+          fi
 
       - name: Warn when token is missing
         if: env.HAS_TOKEN != 'true'
