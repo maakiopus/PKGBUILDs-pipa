@@ -24,10 +24,16 @@ orientation() {
 
 position_for() {
 	case "$1" in
-		# Native landscape (keyboard case) and native portrait: no swap.
-		normal | right-up) printf 'FL,FR' ;;
-		# 180-degree flips: physical left and right speakers exchange places.
-		left-up | bottom-up) printf 'FR,FL' ;;
+		# Portrait, top edge up: native layout.
+		normal) printf 'FL,FR' ;;
+		# Landscape, keyboard-case pose (tablet's top edge to the right): native.
+		right-up) printf 'FL,FR' ;;
+		# Landscape flipped 180 degrees: physical L/R speakers exchange places.
+		left-up) printf 'FR,FL' ;;
+		# Portrait flipped 180 degrees: same L/R exchange.
+		bottom-up) printf 'FR,FL' ;;
+		# Flat or unknown: fall back to the native layout.
+		undefined) printf 'FL,FR' ;;
 		*) printf '' ;;
 	esac
 }
@@ -68,7 +74,7 @@ apply_current() {
 if [[ "${1:-}" == '--orientation' ]]; then
 	position=$(position_for "${2:-}")
 	if [[ -z "$position" ]]; then
-		printf 'usage: %s --orientation <normal|right-up|left-up|bottom-up>\n' "$0" >&2
+		printf 'usage: %s --orientation <normal|right-up|left-up|bottom-up|undefined>\n' "$0" >&2
 		exit 1
 	fi
 	write_config "$position"
