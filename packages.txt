@@ -18,6 +18,7 @@ hexagonrpcd                   # requires: linux-pipa
 bootmac
 pipa-kernel-hooks             # requires: linux-pipa mkbootimg-pipa qbootctl firmware-xiaomi-pipa
 device-xiaomi-pipa            # requires: bootmac hexagonrpcd pipa-kernel-hooks qbootctl
+pipa-audio-config
 box64
 mangohud-git
 widevine
