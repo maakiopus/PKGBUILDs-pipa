@@ -1,1 +1,1 @@
-noquiet loglevel=2 console=tty0 earlycon=tty0 keep_bootcon root=LABEL=arch_rootfs fbcon=rotate:1 fbcon=font:VGA8x16 rw
+noquiet loglevel=2 console=tty0 earlycon=tty0 keep_bootcon root=LABEL=arch_rootfs fbcon=rotate:1 fbcon=font:VGA8x16 rw pstore.kmsg_bytes=40960 nohz=off cpuidle.off=1
