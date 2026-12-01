@@ -30,3 +30,6 @@ bluez
 bluez-utils
 bluez-deprecated-tools
 swclock-offset
+pipewire
+pipewire-libcamera
+pipa-camera-orientation

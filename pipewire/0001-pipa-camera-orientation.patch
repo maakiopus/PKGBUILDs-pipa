@@ -1,0 +1,100 @@
+--- a/spa/plugins/libcamera/libcamera-source.cpp
++++ b/spa/plugins/libcamera/libcamera-source.cpp
+@@ -5,6 +5,7 @@
+ /* SPDX-License-Identifier: MIT */
+ 
+ #include <array>
++#include <atomic>
+ #include <cstddef>
+ #include <limits>
+ #include <optional>
+@@ -55,6 +56,9 @@
+ 
+ #define BUFFER_FLAG_OUTSTANDING	(1<<0)
+ 
++/* Pipa: runtime orientation prop, numbered outside libcamera control IDs. */
++#define PIPA_PROP_CAMERA_ORIENTATION (SPA_PROP_START_CUSTOM + 0x10000000u)
++
+ struct buffer {
+ 	uint32_t id;
+ 	uint32_t flags;
+@@ -163,6 +167,7 @@
+ 	ControlList initial_controls;
+ 	bool active = false;
+ 	bool acquired = false;
++	std::atomic<uint32_t> orientation{0};
+ 
+ 	impl(spa_log *log, spa_loop *data_loop, spa_system *system,
+ 	     std::shared_ptr<CameraManager> manager, std::shared_ptr<Camera> camera,
+@@ -1096,6 +1101,9 @@
+ 		b->h->pts = fmd.timestamp;
+ 		b->h->dts_offset = 0;
+ 	}
++
++	if (b->videotransform)
++		b->videotransform->transform = impl->orientation.load(std::memory_order_relaxed);
+ 
+ 	for (std::size_t i = 0; i < b->outbuf->n_datas; i++) {
+ 		auto *d = &b->outbuf->datas[i];
+@@ -1442,6 +1450,20 @@
+ 	return 1;
+ }
+ 
++static spa_pod *
++pipa_orientation_prop_info(struct spa_pod_builder *b)
++{
++	struct spa_pod_frame f;
++
++	spa_pod_builder_push_object(b, &f, SPA_TYPE_OBJECT_PropInfo, SPA_PARAM_PropInfo);
++	spa_pod_builder_add(b,
++			    SPA_PROP_INFO_id, SPA_POD_Id(PIPA_PROP_CAMERA_ORIENTATION),
++			    SPA_PROP_INFO_description, SPA_POD_String("Orientation"),
++			    SPA_PROP_INFO_type, SPA_POD_CHOICE_RANGE_Int(0, 0, 7),
++			    0);
++	return reinterpret_cast<spa_pod *>(spa_pod_builder_pop(b, &f));
++}
++
+ int impl_node_enum_params(void *object, int seq,
+ 			  uint32_t id, uint32_t start, uint32_t num,
+ 			  const struct spa_pod *filter)
+@@ -1468,10 +1490,13 @@
+ 	case SPA_PARAM_PropInfo:
+ 	{
+ 		switch (result.index) {
++		case 0:
++			param = pipa_orientation_prop_info(&b);
++			break;
+ 		default:
+ 			return spa_libcamera_enum_controls(impl,
+ 					GET_OUT_PORT(impl, 0),
+-					seq, result.index, 0, num, filter);
++					seq, result.index, 1, num, filter);
+ 		}
+ 		break;
+ 	}
+@@ -1527,6 +1552,16 @@
+ 
+ 		SPA_POD_OBJECT_FOREACH(obj, prop) {
+ 			switch (prop->key) {
++			case PIPA_PROP_CAMERA_ORIENTATION: {
++				int32_t value;
++				if (spa_pod_body_get_int(&prop->value,
++							 SPA_POD_BODY_CONST(&prop->value),
++							 &value) < 0 || value < 0 || value > 7)
++					return -EINVAL;
++				impl->orientation.store(static_cast<uint32_t>(value),
++							std::memory_order_relaxed);
++				break;
++			}
+ 			default:
+ 				res = control_list_update_from_prop(controls, prop, SPA_POD_BODY_CONST(&prop->value));
+ 				if (res < 0)
+@@ -2155,6 +2190,8 @@
+ 	  allocator(this->camera)
+ {
+ 	libcamera_log_topic_init(log);
++	orientation.store(libcamera_orientation_to_spa_transform_value(config->orientation),
++			  std::memory_order_relaxed);
+ 
+ 	spa_hook_list_init(&hooks);
+ 

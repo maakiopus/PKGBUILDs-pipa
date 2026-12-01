@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - '*/PKGBUILD'
+      - 'pipewire/**'
+      - 'pipa-camera-orientation/**'
   schedule:
     - cron: '17 3 * * 1'
   workflow_dispatch:
