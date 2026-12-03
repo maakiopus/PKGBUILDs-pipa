@@ -7,7 +7,7 @@ _srcname="linux-${_commit}-${_commit}"
 _kernelname=${pkgbase#linux}
 _desc="Kernel for Xiaomi Pad 6 (pipa) built from rmuxnet's pipa dev branch"
 pkgver=7.4.0.rc3
-pkgrel=3
+pkgrel=4
 arch=('aarch64')
 url="https://gitlab.com/rmuxnet/linux"
 license=('GPL2')
@@ -19,13 +19,15 @@ source=("linux-${_commit}.tar.gz::https://gitlab.com/api/v4/projects/rmuxnet%2Fl
         'config-qcom-sm8250-pipa.aarch64'
         'linux-pipa.preset'
         'cmdline.txt'
-        '0013-optimize_harder_O3.patch')
+        '0013-optimize_harder_O3.patch'
+        '0016-nt36xxx-stop-panel-follower-at-shutdown.patch')
 
 sha512sums=('SKIP'
 		 '5a52d225ab094578b34e38d332334a2254f2845e236f39fda1e4fee898d029d7df8dbaf4a7dbdb1f7634b30e06b3990f74bb14438de6f80d2e230b51c91088d2'
          '78e5f43b582438e1e1c30948a099f751f91c756d0b35414f734587680e09f7c1b6ff5c137b2027526818f6a26278981d77d2ed45f9a4f198a14d5e68f6beab2d'
          '3e75373a55acbd19acee15cca5fc7f1554a40d0446920242607daf239fbc344a7fdb8d81c82f9f07b88bd638bd3147d31f0972f2627e21870b93ef9fec2a6092'
-         '176cecfe2899e1ab22ca2663f608bee9a08c543d07b4760befd6620f6bc791df90e2e4dbc7b8894dd708a49d674e1352b966a80caf664b672cefc5e0ce6e914c')
+         '176cecfe2899e1ab22ca2663f608bee9a08c543d07b4760befd6620f6bc791df90e2e4dbc7b8894dd708a49d674e1352b966a80caf664b672cefc5e0ce6e914c'
+         'f252b17a5999ac15a07aa50cb919db6da7da042d4cb108fef8ece87ce36a05048b2776dff9ba59ad15911f293c6fd4b59f54039ddd9dc5ad6a0f53409af152f5')
 
 # 7.4-rc3 is a new base. Only the O3 patch was verified to apply; the old
 # 6.x BORE/glitched patch set was dropped. Rebase patches here only after
@@ -39,6 +41,7 @@ prepare() {
   echo "${pkgbase#linux}" > localversion.20-pkgname
 
   patch -p1 -i "${srcdir}/0013-optimize_harder_O3.patch"
+  patch -p1 -i "${srcdir}/0016-nt36xxx-stop-panel-follower-at-shutdown.patch"
 
   cat "${srcdir}/$_config" > ./.config
   make olddefconfig
