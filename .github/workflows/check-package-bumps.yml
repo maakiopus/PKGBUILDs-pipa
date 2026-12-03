@@ -5,6 +5,8 @@ on:
     types: [opened, synchronize, reopened]
     paths:
       - '*/PKGBUILD'
+      - 'pipewire/**'
+      - 'pipa-camera-orientation/**'
 
 permissions:
   contents: read

@@ -1,0 +1,26 @@
+pkgname=pipa-camera-orientation
+pkgdesc="Rotate pipa's PipeWire camera stream with device orientation"
+pkgver=1
+pkgrel=2
+arch=('any')
+url="https://github.com/maakiopus/PKGBUILDs-pipa"
+license=('MIT')
+depends=('pipewire-libcamera' 'iio-sensor-proxy' 'python3')
+source=(
+	'pipa-camera-orientation'
+	'pipa-camera-orientation.service'
+)
+sha512sums=(
+	'd3d9d0406a0cf420281ff0b73c62256aa758cabb3aaaafb746fe3406856d2d87fb8f5b9881f5e57929538048fd72c98ba78e509f6b09b1babd8e6ee9b23cfaec'
+	'157dcf7602a6b940bb0d193f9b9dfa43e41c040d0d8459a732fc7af4be5e494e807f2dcd98837be3235bcf039290328383bcc1d1337190b36b73efdd94373648'
+)
+
+package() {
+	install -Dm755 "${srcdir}/pipa-camera-orientation" \
+		"${pkgdir}/usr/lib/pipa-camera-orientation/pipa-camera-orientation"
+	install -Dm644 "${srcdir}/pipa-camera-orientation.service" \
+		"${pkgdir}/usr/lib/systemd/user/pipa-camera-orientation.service"
+	install -d "${pkgdir}/etc/systemd/user/default.target.wants"
+	ln -s /usr/lib/systemd/user/pipa-camera-orientation.service \
+		"${pkgdir}/etc/systemd/user/default.target.wants/pipa-camera-orientation.service"
+}

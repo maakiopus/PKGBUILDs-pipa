@@ -29,6 +29,8 @@ BASE_DIRS = {
     "device-xiaomi-pipa",
     "bootmac",
     "swclock-offset",
+    "pipewire",
+    "pipa-camera-orientation",
 }
 
 
@@ -45,7 +47,7 @@ def main() -> int:
 
     changed: set[str] = set()
     try:
-        paths = git("diff", "--name-only", base, head, "--", "*/PKGBUILD")
+        paths = git("diff", "--name-only", base, head)
         for path in paths.splitlines():
             directory = path.split("/", 1)[0]
             if directory in BASE_DIRS:

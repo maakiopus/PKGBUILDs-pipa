@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Keep the PipeWire libcamera source transform aligned with device orientation.
+# Pipa's display transform is forced to NORMAL with a keyboard attached, so the
+# camera must counter-rotate from the accelerometer independently.
+set -euo pipefail
+
+BUS_DEST='net.hadess.SensorProxy'
+BUS_PATH='/net/hadess/SensorProxy'
+IFACE='net.hadess.SensorProxy'
+PROP='AccelerometerOrientation'
+NODE_HINT='Built-in Front Camera'
+PROP_ID=285212672  # SPA_PROP_START_CUSTOM + 0x10000000
+
+orientation() {
+	local out
+	if ! out=$(gdbus call --system --dest "$BUS_DEST" --object-path "$BUS_PATH" \
+		--method org.freedesktop.DBus.Properties.Get "$IFACE" "$PROP" 2>&1); then
+		printf 'sensor query failed: %s\n' "$out" >&2
+		return 1
+	fi
+	printf '%s' "$out" | sed -n "s/.*<'\([^']*\)'>.*/\1/p"
+}
+
+# SPA_META_VideoTransform values. The static DTS rotation supplies transform 1
+# (portrait upright); these values are the full transform to publish per pose.
+transform_for() {
+	case "$1" in
+		normal) printf '1' ;;  # DTS 270 -> SPA_META_TRANSFORMATION_90
+		right-up) printf '2' ;;
+		left-up) printf '0' ;;
+		bottom-up) printf '3' ;;
+		*) printf '' ;;
+	esac
+}
+
+front_nodes() {
+	pw-dump 2>/dev/null | python3 -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+for obj in data:
+    if obj.get("type") != "pipewire/node":
+        continue
+    props = obj.get("props") or {}
+    if props.get("node.description") == "'"$NODE_HINT"'":
+        print(obj.get("id"))
+'
+}
+
+apply_current() {
+	local reported transform node
+	reported=$(orientation) || return 0
+	transform=$(transform_for "$reported")
+	if [[ -z "$transform" ]]; then
+		printf 'unhandled orientation "%s"; keeping current transform\n' "$reported" >&2
+		return 0
+	fi
+	for node in $(front_nodes); do
+		pw-cli s "$node" Props "{ $PROP_ID: $transform }" >/dev/null 2>&1 ||
+			printf 'failed to set orientation on node %s\n' "$node" >&2
+	done
+}
+
+if [[ "${1:-}" == '--orientation' ]]; then
+	transform=$(transform_for "${2:-}")
+	if [[ -z "$transform" ]]; then
+		printf 'usage: %s --orientation <normal|right-up|left-up|bottom-up>\n' "$0" >&2
+		exit 1
+	fi
+	node=$(front_nodes | head -1)
+	if [[ -z "$node" ]]; then
+		printf 'front camera node not found\n' >&2
+		exit 1
+	fi
+	pw-cli s "$node" Props "{ $PROP_ID: $transform }"
+	exit 0
+fi
+
+if [[ "${1:-}" == "--monitor" ]]; then
+	:
+fi
+
+apply_current
+gdbus monitor --system --dest "$BUS_DEST" --object-path "$BUS_PATH" 2>/dev/null |
+	while IFS= read -r line; do
+		case "$line" in
+			*"$PROP"*) apply_current ;;
+		esac
+	done
