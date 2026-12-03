@@ -1,14 +1,18 @@
 # Maintainer: Dylan Van Assche <me@dylanvanassche.be>
 pkgname=bootmac
 pkgver=0.7.1
-pkgrel=5
+pkgrel=6
 pkgdesc="Configure MAC addresses at boot"
 arch=('any')
 url="https://gitlab.postmarketos.org/postmarketOS/bootmac"
 license=('GPL3')
 depends=('bluez' 'bluez-utils' 'bluez-deprecated-tools')
-source=("https://gitlab.postmarketos.org/postmarketOS/bootmac/-/archive/v$pkgver/bootmac-v$pkgver.tar.gz")
-sha512sums=('1831fa7c7f1e485ee272bcc1ed800de51f368dc5a024e572b1e5d8a9085f7ac73bb05ad13f41d0691859b634625c76c810cda815eeb558f24e67884924532ad5')
+source=("https://gitlab.postmarketos.org/postmarketOS/bootmac/-/archive/v$pkgver/bootmac-v$pkgver.tar.gz"
+        '90-bootmac-wifi.rules'
+        'bootmac-if@.service')
+sha512sums=('1831fa7c7f1e485ee272bcc1ed800de51f368dc5a024e572b1e5d8a9085f7ac73bb05ad13f41d0691859b634625c76c810cda815eeb558f24e67884924532ad5'
+            '315cd17e4443fb79fc1f86aef52c1fe8b45445c67c3dadfd4d88852f65a0aa33a8d8434f70f4f47ba9df34a67df7d393a578745397c5eac2efad5fc3b53d2f9f'
+            '74c6e890cca8ba06a8589849f9f9f2c67663fb26573654e87c8872b4bdf1e2f9ed33f43fc2527fda7610a805db92c95e6dc53c8821251536494d5beb2a5ac82e')
 
 package() {
 	cd "$srcdir/$pkgname-v$pkgver"
@@ -17,7 +21,7 @@ package() {
 	install -Dm644 bootmac-bluetooth.rules \
 		"$pkgdir/usr/lib/udev/rules.d/90-bootmac-bluetooth.rules"
 
-	install -Dm644 bootmac-wifi.rules \
+	install -Dm644 "${srcdir}/90-bootmac-wifi.rules" \
 		"$pkgdir/usr/lib/udev/rules.d/90-bootmac-wifi.rules"
 	
 	# Install main binary
@@ -27,6 +31,9 @@ package() {
 	# Install systemd service
 	install -Dm644 systemd/bootmac@.service \
 		"$pkgdir/usr/lib/systemd/system/bootmac@.service"
+
+	install -Dm644 "${srcdir}/bootmac-if@.service" \
+		"$pkgdir/usr/lib/systemd/system/bootmac-if@.service"
 
 	# Enable the systemd service
 	install -d "$pkgdir/etc/systemd/system/multi-user.target.wants"

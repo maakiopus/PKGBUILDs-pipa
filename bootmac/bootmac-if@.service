@@ -1,0 +1,7 @@
+[Unit]
+Description=Set %i WLAN MAC address
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/bootmac --wlan-if %i
