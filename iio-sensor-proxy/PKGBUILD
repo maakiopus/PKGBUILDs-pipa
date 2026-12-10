@@ -1,0 +1,51 @@
+# Maintainer: Filipe Laíns (FFY00) <lains@archlinux.org>
+# Pipa: 0001-enable-claimed-sensors-on-open.patch — a claim arriving
+# before SSC discovery finishes only bumps the refcount, so the sensor
+# was never enabled for the whole session (accel orientation stuck at
+# 'undefined'; GNOME autorotation dead). Enable polling at device open
+# when clients are already waiting. pkgrel bumped vs ALARM 3.9-1.
+
+pkgname=iio-sensor-proxy
+pkgver=3.9
+pkgrel=2
+pkgdesc='IIO accelerometer sensor to input device proxy'
+arch=('aarch64')
+url='https://gitlab.freedesktop.org/hadess/iio-sensor-proxy/'
+license=('GPL-3.0-only')
+depends=(glib2
+         glibc
+         libgcc
+         libgudev
+         libssc
+         polkit)
+makedepends=(git
+             meson)
+checkdepends=(python-dbusmock
+              python-gobject
+              python-psutil
+              umockdev)
+source=(git+https://gitlab.freedesktop.org/hadess/iio-sensor-proxy#tag=$pkgver
+        0001-enable-claimed-sensors-on-open.patch)
+sha512sums=('SKIP'
+            'd6c1aae3cccbe31eef4cd90469ce95876aa142a63191a69864e77036746797c9e677635622fe70bbacadf7781d289c7ec0ce3bbf9af1c747878f6237b63589f2')
+
+prepare() {
+  cd $pkgname
+  patch -p1 -i ../0001-enable-claimed-sensors-on-open.patch
+}
+
+build() {
+  arch-meson build $pkgname \
+    -Dsystemdsystemunitdir=/usr/lib/systemd/system \
+    -Dudevrulesdir=/usr/lib/udev/rules.d \
+    -Dsysconfdir=/usr/share
+  meson compile -C build
+}
+
+check() {
+  meson test -C build
+}
+
+package() {
+  meson install -C build --destdir="$pkgdir"
+}
