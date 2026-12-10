@@ -78,39 +78,46 @@ sample_count=0
 # Callers must only treat rc=1 (camera) / rc=1 (speaker) per above; an
 # error must never read as "idle"/"applied".
 camera_active() {
-	pw-dump 2>/dev/null | python3 -c '
+	# Capture first: with pipefail, a pw-dump failure after complete JSON
+	# would masquerade as python rc=1 ("idle") — the fail-open we guard
+	# against. Dump failure is its own error (rc=2).
+	local dump
+	dump=$(pw-dump 2>/dev/null) || return 2
+	python3 -c '
 import json, sys
 try:
     data = json.load(sys.stdin)
+    for obj in data:
+        if obj.get("type") != "PipeWire:Interface:Node":
+            continue
+        info = obj.get("info") or {}
+        p = info.get("props") or {}
+        if "libcamera_input" in (p.get("node.name") or "") and info.get("state") == "running":
+            sys.exit(0)
 except Exception:
     sys.exit(2)
-for obj in data:
-    if obj.get("type") != "PipeWire:Interface:Node":
-        continue
-    info = obj.get("info") or {}
-    p = info.get("props") or {}
-    if "libcamera_input" in (p.get("node.name") or "") and info.get("state") == "running":
-        sys.exit(0)
 sys.exit(1)
-'
+' <<<"$dump"
 }
 
 speaker_position() {
-	pw-dump 2>/dev/null | python3 -c '
+	local dump
+	dump=$(pw-dump 2>/dev/null) || return 2
+	python3 -c '
 import json, sys
 try:
     data = json.load(sys.stdin)
+    for obj in data:
+        if obj.get("type") != "PipeWire:Interface:Node":
+            continue
+        p = (obj.get("info") or {}).get("props") or {}
+        if p.get("node.name") == "'"$SINK"'":
+            print(",".join(p.get("audio.position") or []))
+            sys.exit(0)
 except Exception:
     sys.exit(2)
-for obj in data:
-    if obj.get("type") != "PipeWire:Interface:Node":
-        continue
-    p = (obj.get("info") or {}).get("props") or {}
-    if p.get("node.name") == "'"$SINK"'":
-        print(",".join(p.get("audio.position") or []))
-        sys.exit(0)
 sys.exit(1)
-'
+' <<<"$dump"
 }
 
 write_config() {
@@ -135,6 +142,7 @@ write_config() {
 	fi
 
 	# Rotating back to the already-live layout needs no restart at all.
+	sp_rc=0
 	sp=$(speaker_position) || sp_rc=$?
 	if (( sp_rc == 0 )) && [[ "$sp" == "$position" ]]; then
 		pending_restart=0
@@ -143,7 +151,9 @@ write_config() {
 	fi
 
 	if (( force )); then
-		restart_wireplumber || true
+		# Manual mode: surface restart failure instead of exiting 0
+		# with a stale live layout (absent-sink skip still returns 0).
+		restart_wireplumber || return 1
 		return 0
 	fi
 	camera_active || cam_rc=$?
