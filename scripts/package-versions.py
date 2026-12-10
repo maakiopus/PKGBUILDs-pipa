@@ -38,6 +38,10 @@ def names(text: str) -> list[str]:
 
     array = re.search(r"^pkgname=\(([^)]*)\)", text, re.MULTILINE | re.DOTALL)
     raw = expand(array.group(1) if array else value(text, "pkgname"))
+    # Strip comments first: words in `# ...` annotations inside the array
+    # (e.g. pipewire's "# splits") would otherwise become bogus pkg names
+    # and mark the package for rebuild on every CI run.
+    raw = re.sub(r"#.*", "", raw)
     return [token for token in re.findall(r"[A-Za-z0-9@._+-]+", raw) if not token.startswith("#")]
 
 
