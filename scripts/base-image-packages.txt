@@ -18,7 +18,7 @@ linux-firmware-pipa-venus
 # Upstream iio-sensor-proxy 3.9 carries the SSC patches and depends on libssc.
 hexagonrpcd
 libssc
-iio-sensor-proxy
+pipa-sensors
 pipa-audio-config
 
 # Camera stack (pipewire is the pipa-patched build from this repo)
