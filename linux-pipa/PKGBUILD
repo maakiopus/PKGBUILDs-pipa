@@ -6,7 +6,7 @@ _srcname="linux-pipa-6.18.28"
 _kernelname=${pkgbase#linux}
 _desc="Kernel for Xiaomi Pad 6 (pipa)"
 pkgver=6.18.28
-pkgrel=3
+pkgrel=4
 arch=('aarch64')
 url="https://github.com/pipa-mainline/linux"
 license=('GPL2')
@@ -92,7 +92,7 @@ _package() {
   "
 
   # install mkinitcpio preset file
-  sed "${_subst}" ../linux-pipa.preset |
+  sed "${_subst}" "${srcdir}/linux-pipa.preset" |
     install -Dm644 /dev/stdin "${pkgdir}/etc/mkinitcpio.d/${pkgbase}.preset"
 
   # rather than use another hook (90-linux.hook) rely on mkinitcpio's 90-mkinitcpio-install.hook
