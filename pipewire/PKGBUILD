@@ -35,7 +35,7 @@ pkgname=(
   pulse-native-provider
 )
 pkgver=1.6.12
-pkgrel=4
+pkgrel=5
 epoch=1
 pkgdesc="Low-latency audio/video router and processor"
 url="https://pipewire.org"
@@ -165,7 +165,7 @@ package_pipewire() {
   )
   # Pin this patched variant: device-xiaomi-pipa depends on the virtual
   # pipa-pipewire, which only this build provides.
-  provides=('pipa-pipewire=1.6.12')
+  provides=("pipa-pipewire=$pkgver")
   optdepends=(
     'gst-plugin-pipewire: GStreamer plugin'
     'pipewire-alsa: ALSA configuration'
