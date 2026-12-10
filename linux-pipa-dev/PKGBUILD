@@ -5,7 +5,7 @@ _srcname="linux-7.4-rc6"
 _kernelname=${pkgbase#linux}
 _desc="Kernel for Xiaomi Pad 6 (pipa) built from rmuxnet's pipa dev patches on v7.4-rc6"
 pkgver=7.4.0.rc6
-pkgrel=1
+pkgrel=2
 arch=('aarch64')
 url="https://github.com/torvalds/linux"
 license=('GPL2')
@@ -19,14 +19,16 @@ source=("https://github.com/torvalds/linux/archive/refs/tags/v7.4-rc6.tar.gz"
         'linux-pipa.preset'
         'cmdline.txt'
         '0001-pipa-7.4-rc6.patch'
-        '0013-optimize_harder_O3.patch')
+        '0013-optimize_harder_O3.patch'
+        '0014-ramoops-64k-record.patch')
 
 sha512sums=('181dd5b622c2a78f13d18cd870281538c60b8ad1fa5705230cadf2a01c567ee69e0651ab80cef1e128598752557e07f4513b02b70bd1c54f48a9a66f50a8784d'
          'b98e4394eb19268ff122f12934cb07e0180f6e1dd7daf5304570b3b4f716ab232998e38a94a420efc4453b250e0aead66e3dfba730bde0a3323e8a3348a60ead'
          '78e5f43b582438e1e1c30948a099f751f91c756d0b35414f734587680e09f7c1b6ff5c137b2027526818f6a26278981d77d2ed45f9a4f198a14d5e68f6beab2d'
          '3e75373a55acbd19acee15cca5fc7f1554a40d0446920242607daf239fbc344a7fdb8d81c82f9f07b88bd638bd3147d31f0972f2627e21870b93ef9fec2a6092'
          '07d5e13416f012f75a3e0ef4aeb453d2b1524374fcf4d1a0d6d0100633930266ecd970b287ec2c374cc449cb2d2d3c513f53aa66ecaf857bd7300c814613b527'
-         '176cecfe2899e1ab22ca2663f608bee9a08c543d07b4760befd6620f6bc791df90e2e4dbc7b8894dd708a49d674e1352b966a80caf664b672cefc5e0ce6e914c')
+         '176cecfe2899e1ab22ca2663f608bee9a08c543d07b4760befd6620f6bc791df90e2e4dbc7b8894dd708a49d674e1352b966a80caf664b672cefc5e0ce6e914c'
+         '7b622a6b515af0719b781c43dd38bff92fd5b34fbc49a447126f747595252653febcbc5cce0f76dc3a4586c7d9d65c528bdf2d900a1b154f5c28d05e6f3eff78')
 
 # Both patches were verified to apply to this base (O3 with offset fuzz only).
 # Rebase patches here only after dry-running them against the new base.
@@ -40,6 +42,7 @@ prepare() {
 
   patch -p1 -i "${srcdir}/0001-pipa-7.4-rc6.patch"
   patch -p1 -i "${srcdir}/0013-optimize_harder_O3.patch"
+  patch -p1 -i "${srcdir}/0014-ramoops-64k-record.patch"
 
   cat "${srcdir}/$_config" > ./.config
   make olddefconfig
@@ -105,7 +108,7 @@ _package() {
   "
 
   # install mkinitcpio preset file
-  sed "${_subst}" ../linux-pipa.preset |
+  sed "${_subst}" "${srcdir}/linux-pipa.preset" |
     install -Dm644 /dev/stdin "${pkgdir}/etc/mkinitcpio.d/${pkgbase}.preset"
 
   # rather than use another hook (90-linux.hook) rely on mkinitcpio's 90-mkinitcpio-install.hook
