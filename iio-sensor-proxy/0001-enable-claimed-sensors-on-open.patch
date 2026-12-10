@@ -1,8 +1,167 @@
+diff --git a/src/drv-ssc-accel.c b/src/drv-ssc-accel.c
+index 4130657..32e50c9 100644
+--- a/src/drv-ssc-accel.c
++++ b/src/drv-ssc-accel.c
+@@ -22,6 +22,9 @@
+ typedef struct DrvData {
+ 	SSCSensorAccelerometer *sensor;
+ 	gulong measurement_id;
++	guint retry_id;
++	gboolean want_polling;
++	gboolean opened;
+ 	AccelVec3 *mount_matrix;
+ 	AccelLocation location;
+ 	AccelScale scale;
+@@ -98,26 +101,87 @@ ssc_accelerometer_open (GUdevDevice *device)
+ 	return sensor_device;
+ }
+ 
++static gboolean
++ssc_accelerometer_try_open (SensorDevice *sensor_device)
++{
++	DrvData *drv_data = (DrvData *) sensor_device->priv;
++	g_autoptr(GError) error = NULL;
++
++	/* libssc open_sync is not idempotent: a second open leaks the
++	 * previous report handler and re-enables an already-open sensor. */
++	if (drv_data->opened)
++		return TRUE;
++	if (!drv_data->sensor)
++		return FALSE;
++
++	if (!ssc_sensor_accelerometer_open_sync (drv_data->sensor, NULL, &error)) {
++		g_warning ("Opening SSC accelerometer sensor failed: %s", error->message);
++		/* Best effort cleanup so the report handlers connected by
++		 * the failed open do not accumulate across retries. */
++		ssc_sensor_accelerometer_close_sync (drv_data->sensor, NULL, &error);
++		return FALSE;
++	}
++	drv_data->opened = TRUE;
++	return TRUE;
++}
++
++static gboolean
++ssc_accelerometer_open_retry_cb (gpointer user_data)
++{
++	SensorDevice *sensor_device = user_data;
++	DrvData *drv_data = (DrvData *) sensor_device->priv;
++
++	if (!drv_data->want_polling) {
++		drv_data->retry_id = 0;
++		return G_SOURCE_REMOVE;
++	}
++
++	if (ssc_accelerometer_try_open (sensor_device)) {
++		drv_data->retry_id = 0;
++		return G_SOURCE_REMOVE;
++	}
++	return G_SOURCE_CONTINUE;
++}
++
+ static void
+ ssc_accelerometer_set_polling (SensorDevice *sensor_device, gboolean state)
+ {
+ 	DrvData *drv_data = (DrvData *) sensor_device->priv;
+ 	g_autoptr(GError) error = NULL;
+ 	if (state) {
+-		if (drv_data->measurement_id)
+-			return;
+-
+-		/* Start listening for measurements */
+-		drv_data->measurement_id = g_signal_connect (drv_data->sensor,
+-					                     "measurement",
+-							     G_CALLBACK (measurement_cb),
+-							     sensor_device);
+-		/* Enable sensor */
+-		if (!ssc_sensor_accelerometer_open_sync (drv_data->sensor, NULL, &error)) {
+-			g_warning ("Opening SSC accelerometer sensor failed: %s", error->message);
+-			return;
++		drv_data->want_polling = TRUE;
++		if (!drv_data->measurement_id) {
++			/* Start listening for measurements */
++			drv_data->measurement_id = g_signal_connect (drv_data->sensor,
++						                     "measurement",
++								     G_CALLBACK (measurement_cb),
++								     sensor_device);
++		}
++		if (ssc_accelerometer_try_open (sensor_device)) {
++			if (drv_data->retry_id) {
++				g_source_remove (drv_data->retry_id);
++				drv_data->retry_id = 0;
++			}
++			/* A Release may have dispatched nested inside the sync
++			 * open (libssc iterates the default main context):
++			 * do not leave the DSP streaming unwanted. */
++			if (!drv_data->want_polling) {
++				ssc_sensor_accelerometer_close_sync (drv_data->sensor, NULL, &error);
++				drv_data->opened = FALSE;
++			}
++		} else if (!drv_data->retry_id) {
++			/* The bridge/ADSP may not be ready yet (e.g. right after
++			 * resume): retry instead of leaving measurement_id set
++			 * on a sensor that never opened, which blocked every
++			 * later enable attempt until all clients released. */
++			drv_data->retry_id = g_timeout_add_seconds (2, ssc_accelerometer_open_retry_cb, sensor_device);
+ 		}
+ 	} else {
++		drv_data->want_polling = FALSE;
++		if (drv_data->retry_id) {
++			g_source_remove (drv_data->retry_id);
++			drv_data->retry_id = 0;
++		}
+ 		if (!drv_data->measurement_id)
+ 			return;
+ 
+@@ -127,6 +191,7 @@ ssc_accelerometer_set_polling (SensorDevice *sensor_device, gboolean state)
+ 		/* Disable sensor */
+ 		if (!ssc_sensor_accelerometer_close_sync (drv_data->sensor, NULL, &error))
+ 			g_warning ("Closing SSC accelerometer sensor failed: %s", error->message);
++		drv_data->opened = FALSE;
+ 	}
+ }
+ 
+@@ -136,6 +201,10 @@ ssc_accelerometer_close (SensorDevice *sensor_device)
+ 	g_autoptr(GError) error = NULL;
+ 	DrvData *drv_data = (DrvData *) sensor_device->priv;
+ 
++	if (drv_data->retry_id) {
++		g_source_remove (drv_data->retry_id);
++		drv_data->retry_id = 0;
++	}
+ 	g_clear_object (&drv_data->sensor);
+ 	g_clear_pointer (&drv_data->mount_matrix, g_free);
+ 	g_clear_pointer (&sensor_device->priv, g_free);
 diff --git a/src/iio-sensor-proxy.c b/src/iio-sensor-proxy.c
-index 9c7e8cd..e9bd312 100644
+index 9c7e8cd..7a66fb6 100644
 --- a/src/iio-sensor-proxy.c
 +++ b/src/iio-sensor-proxy.c
-@@ -779,6 +779,13 @@ name_acquired_handler (GDBusConnection *connection,
+@@ -525,6 +525,13 @@ handle_generic_method_call (SensorData            *data,
+ 		if (driver_type_exists (data, driver_type)) {
+ 			SensorDevice *sensor_device = DEVICE_FOR_TYPE(driver_type);
+ 
++			if (sensor_device == NULL) {
++				/* Device discovered but not opened yet. The open
++				 * loop enables polling for waiting claims. */
++				g_dbus_method_invocation_return_value (invocation, NULL);
++				return;
++			}
++
+ 			/* No other clients for this sensor? Start it */
+ 			if (g_hash_table_size (ht) == 1) {
+ 				/* Return the dbus invocation only after we receive the first
+@@ -534,8 +541,9 @@ handle_generic_method_call (SensorData            *data,
+ 						 invocation);
+ 
+ 				driver_set_polling (sensor_device, TRUE);
+-			} else if (data->sensor_startup_dbus_invocations_delayed[driver_type]->len > 0 ||
+-				   data->sensor_startup_dbus_event_delayed[driver_type]) {
++			} else if (data->sensor_startup_dbus_invocations_delayed[driver_type] != NULL &&
++				   (data->sensor_startup_dbus_invocations_delayed[driver_type]->len > 0 ||
++				    data->sensor_startup_dbus_event_delayed[driver_type])) {
+ 				/* Client added while the sensor is still starting up, add it to
+ 				 * the delayed invocation list. */
+ 				g_ptr_array_add (data->sensor_startup_dbus_invocations_delayed[driver_type],
+@@ -779,6 +787,13 @@ name_acquired_handler (GDBusConnection *connection,
  		}
  
  		DEVICE_FOR_TYPE(i) = sensor_device;
