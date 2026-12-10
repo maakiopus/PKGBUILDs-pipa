@@ -30,8 +30,24 @@ BASE_DIRS = {
     "device-xiaomi-pipa",
     "bootmac",
     "swclock-offset",
+    "pipewire",
+    "pipa-audio-config",
+    "pipa-camera",
+    "pipa-camera-orientation",
     "iio-sensor-proxy",
 }
+
+# Data files whose edits must rebuild the owning package (and the image)
+# even when the PKGBUILD itself is untouched.
+DATA_PATHS = (
+    "pipa-camera/*.yaml",
+    "pipa-camera/*.rules",
+    "pipa-camera/LICENSE",
+    "pipa-audio-config/pipa-audio-orientation",
+    "pipa-audio-config/*.service",
+    "pipa-camera-orientation/pipa-camera-orientation",
+    "pipa-camera-orientation/*.service",
+)
 
 
 def git(*args: str) -> str:
@@ -47,7 +63,7 @@ def main() -> int:
 
     changed: set[str] = set()
     try:
-        paths = git("diff", "--name-only", base, head, "--", "*/PKGBUILD")
+        paths = git("diff", "--name-only", base, head, "--", "*/PKGBUILD", *DATA_PATHS)
         for path in paths.splitlines():
             directory = path.split("/", 1)[0]
             if directory in BASE_DIRS:

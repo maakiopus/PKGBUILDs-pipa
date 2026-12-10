@@ -27,8 +27,32 @@ def main() -> int:
         return 1
 
     changed = git("diff", "--name-only", f"{base}...HEAD", "--", "*/PKGBUILD").splitlines()
-    if not changed:
-        print("No PKGBUILD changes; nothing to check")
+
+    # Data files shipped by a package: editing them without touching the
+    # PKGBUILD would silently ship stale contents (checksums included).
+    data_paths = {
+        "pipa-camera": (
+            "pipa-camera/*.yaml",
+            "pipa-camera/*.rules",
+            "pipa-camera/LICENSE",
+        ),
+        "pipa-audio-config": (
+            "pipa-audio-config/pipa-audio-orientation",
+            "pipa-audio-config/*.service",
+        ),
+        "pipa-camera-orientation": (
+            "pipa-camera-orientation/pipa-camera-orientation",
+            "pipa-camera-orientation/*.service",
+        ),
+    }
+    data_changed = {
+        pkg: git(
+            "diff", "--name-only", f"{base}...HEAD", "--", *globs
+        ).splitlines()
+        for pkg, globs in data_paths.items()
+    }
+    if not changed and not any(data_changed.values()):
+        print("No package changes; nothing to check")
         return 0
 
     missing: list[str] = []
@@ -55,6 +79,14 @@ def main() -> int:
                 f"({new_ver}-{new_rel}); bump one of them"
             )
             missing.append(path)
+
+    for pkg, files in data_changed.items():
+        if files and f"{pkg}/PKGBUILD" not in changed:
+            print(
+                f"::error::{pkg} data changed without PKGBUILD update; "
+                "update sha512sums and bump pkgrel"
+            )
+            missing.append(f"{pkg}/PKGBUILD")
 
     if missing:
         print(f"::error::Missing version bumps in: {', '.join(missing)}")
