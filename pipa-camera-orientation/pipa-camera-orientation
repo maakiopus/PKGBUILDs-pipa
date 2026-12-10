@@ -152,7 +152,10 @@ while true; do
 				elif [[ -n "$current" && $(( SECONDS - last_apply )) -ge 10 ]]; then
 					# Re-apply periodically: camera nodes are recreated
 					# (new ids) whenever wireplumber restarts, and fresh
-					# nodes start from the static DTS transform.
+					# nodes start from the static DTS transform. Clear
+					# the cache first: a reused desc:id key with an
+					# unchanged value would otherwise skip forever.
+					LAST_APPLIED=()
 					apply_pose "$current"
 					last_apply=$SECONDS
 				fi

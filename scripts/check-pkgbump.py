@@ -44,6 +44,11 @@ def main() -> int:
             "pipa-camera-orientation/pipa-camera-orientation",
             "pipa-camera-orientation/*.service",
         ),
+        "pipewire": (
+            "pipewire/*.patch",
+            "pipewire/*.install",
+            "pipewire/*.conf",
+        ),
     }
     data_changed = {
         pkg: git(

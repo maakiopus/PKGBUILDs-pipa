@@ -35,7 +35,7 @@ pkgname=(
   pulse-native-provider
 )
 pkgver=1.6.12
-pkgrel=2
+pkgrel=3
 epoch=1
 pkgdesc="Low-latency audio/video router and processor"
 url="https://pipewire.org"
@@ -136,8 +136,10 @@ _pick() {
   local p="$1" f d; shift
   for f; do
     # Pipa: man pages are absent in this build (-D man=disabled) and some
-    # makepkg versions do not expand unmatched globs away.
-    [[ -e "$f" ]] || continue
+    # makepkg versions do not expand unmatched globs away. -L keeps
+    # not-yet-moved symlink aliases (pw-play -> pw-cat etc.) picked into
+    # the same split as their target instead of stranding them here.
+    [[ -e "$f" || -L "$f" ]] || continue
     d="$srcdir/$p/${f#$pkgdir/}"
     mkdir -p "$(dirname "$d")"
     mv "$f" "$d"

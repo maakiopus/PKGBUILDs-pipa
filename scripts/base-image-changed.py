@@ -47,6 +47,9 @@ DATA_PATHS = (
     "pipa-audio-config/*.service",
     "pipa-camera-orientation/pipa-camera-orientation",
     "pipa-camera-orientation/*.service",
+    "pipewire/*.patch",
+    "pipewire/*.install",
+    "pipewire/*.conf",
 )
 
 
