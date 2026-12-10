@@ -2,16 +2,13 @@
 pkgname=pipa-audio-config
 pkgdesc="Xiaomi Pad 6 audio config: orientation-aware stereo channel remapping"
 pkgver=1
-pkgrel=12
+pkgrel=13
 url="https://github.com/maakiopus/PKGBUILDs-pipa"
 license=('MIT')
 arch=('aarch64')
 depends=(
 	'wireplumber'
 	'pipewire'
-	'glib2'
-	'iio-sensor-proxy'
-	'dbus'
 	'systemd'
 	'libssc'
 	'python3'
@@ -21,7 +18,7 @@ source=(
 	'pipa-audio-orientation.service'
 )
 sha512sums=(
-	'e35a53175ebdbe354a8f814fe6cc74591bcbadaeaad1dcbae0c9a2503f2aef9bbec5452204ecf4cfd659c917077579afb27b000fcb58dbf85b07994b9d51f3d3'
+	'2d1ea619a574104b77d322804495aefa452cb3c8fb85b1b2eb7a9303cbe3439a366d5b8fbc6701ea4443cd226c04f5b07cf5dae'
 	'8be26df1fa83e6eb57fcbcd09e71ae04be345cc33a872fc2fa76ab0b6b05946337c50213b2fd3e1d1da37cc97963e3c06997c77df77a368fdad05b29779fc12c'
 )
 
