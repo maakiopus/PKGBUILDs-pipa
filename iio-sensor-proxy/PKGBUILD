@@ -7,7 +7,7 @@
 
 pkgname=iio-sensor-proxy
 pkgver=3.9
-pkgrel=5
+pkgrel=6
 pkgdesc='IIO accelerometer sensor to input device proxy'
 arch=('aarch64')
 url='https://gitlab.freedesktop.org/hadess/iio-sensor-proxy/'
@@ -31,7 +31,7 @@ checkdepends=(python-dbusmock
 source=(git+https://gitlab.freedesktop.org/hadess/iio-sensor-proxy#tag=$pkgver
         0001-enable-claimed-sensors-on-open.patch)
 sha512sums=('SKIP'
-            '0a2ad224f1a39d0ba3f82fe853834b01430c166c1c1faa5137ade86deaf01f8a83308e46456e3e29cf9bff0c1fbf41d8ca8d3d86ac048e76033abe0ad7c0aa89')
+            'f8ae09890838e5baf6102b8907480bf3a6dd5b832fda669fb23948e1b383b6e80edab632af6230df5d1bc02cdae5710c8db13a7c032929f41f4fae6da68637fb')
 
 prepare() {
   cd $pkgname

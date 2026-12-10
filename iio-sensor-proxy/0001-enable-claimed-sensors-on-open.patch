@@ -1,17 +1,18 @@
 diff --git a/src/drv-ssc-accel.c b/src/drv-ssc-accel.c
-index 4130657..2d81820 100644
+index 4130657..32e50c9 100644
 --- a/src/drv-ssc-accel.c
 +++ b/src/drv-ssc-accel.c
-@@ -22,6 +22,8 @@
+@@ -22,6 +22,9 @@
  typedef struct DrvData {
  	SSCSensorAccelerometer *sensor;
  	gulong measurement_id;
 +	guint retry_id;
 +	gboolean want_polling;
++	gboolean opened;
  	AccelVec3 *mount_matrix;
  	AccelLocation location;
  	AccelScale scale;
-@@ -98,26 +100,67 @@ ssc_accelerometer_open (GUdevDevice *device)
+@@ -98,26 +101,87 @@ ssc_accelerometer_open (GUdevDevice *device)
  	return sensor_device;
  }
  
@@ -21,10 +22,21 @@ index 4130657..2d81820 100644
 +	DrvData *drv_data = (DrvData *) sensor_device->priv;
 +	g_autoptr(GError) error = NULL;
 +
++	/* libssc open_sync is not idempotent: a second open leaks the
++	 * previous report handler and re-enables an already-open sensor. */
++	if (drv_data->opened)
++		return TRUE;
++	if (!drv_data->sensor)
++		return FALSE;
++
 +	if (!ssc_sensor_accelerometer_open_sync (drv_data->sensor, NULL, &error)) {
 +		g_warning ("Opening SSC accelerometer sensor failed: %s", error->message);
++		/* Best effort cleanup so the report handlers connected by
++		 * the failed open do not accumulate across retries. */
++		ssc_sensor_accelerometer_close_sync (drv_data->sensor, NULL, &error);
 +		return FALSE;
 +	}
++	drv_data->opened = TRUE;
 +	return TRUE;
 +}
 +
@@ -34,8 +46,10 @@ index 4130657..2d81820 100644
 +	SensorDevice *sensor_device = user_data;
 +	DrvData *drv_data = (DrvData *) sensor_device->priv;
 +
-+	if (!drv_data->want_polling)
++	if (!drv_data->want_polling) {
++		drv_data->retry_id = 0;
 +		return G_SOURCE_REMOVE;
++	}
 +
 +	if (ssc_accelerometer_try_open (sensor_device)) {
 +		drv_data->retry_id = 0;
@@ -75,6 +89,13 @@ index 4130657..2d81820 100644
 +				g_source_remove (drv_data->retry_id);
 +				drv_data->retry_id = 0;
 +			}
++			/* A Release may have dispatched nested inside the sync
++			 * open (libssc iterates the default main context):
++			 * do not leave the DSP streaming unwanted. */
++			if (!drv_data->want_polling) {
++				ssc_sensor_accelerometer_close_sync (drv_data->sensor, NULL, &error);
++				drv_data->opened = FALSE;
++			}
 +		} else if (!drv_data->retry_id) {
 +			/* The bridge/ADSP may not be ready yet (e.g. right after
 +			 * resume): retry instead of leaving measurement_id set
@@ -91,7 +112,15 @@ index 4130657..2d81820 100644
  		if (!drv_data->measurement_id)
  			return;
  
-@@ -136,6 +179,10 @@ ssc_accelerometer_close (SensorDevice *sensor_device)
+@@ -127,6 +191,7 @@ ssc_accelerometer_set_polling (SensorDevice *sensor_device, gboolean state)
+ 		/* Disable sensor */
+ 		if (!ssc_sensor_accelerometer_close_sync (drv_data->sensor, NULL, &error))
+ 			g_warning ("Closing SSC accelerometer sensor failed: %s", error->message);
++		drv_data->opened = FALSE;
+ 	}
+ }
+ 
+@@ -136,6 +201,10 @@ ssc_accelerometer_close (SensorDevice *sensor_device)
  	g_autoptr(GError) error = NULL;
  	DrvData *drv_data = (DrvData *) sensor_device->priv;
  
