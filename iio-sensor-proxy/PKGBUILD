@@ -7,7 +7,7 @@
 
 pkgname=iio-sensor-proxy
 pkgver=3.9
-pkgrel=3
+pkgrel=4
 pkgdesc='IIO accelerometer sensor to input device proxy'
 arch=('aarch64')
 url='https://gitlab.freedesktop.org/hadess/iio-sensor-proxy/'
@@ -21,7 +21,7 @@ depends=(glib2
 # Pin this patched variant: device-xiaomi-pipa depends on the virtual
 # pipa-sensors, which only this build provides, so installs resolve here
 # instead of ALARM's stock iio-sensor-proxy (3.9-1, claim race unfixed).
-provides=('pipa-sensors=3.9')
+provides=("pipa-sensors=$pkgver")
 makedepends=(git
              meson)
 checkdepends=(python-dbusmock
