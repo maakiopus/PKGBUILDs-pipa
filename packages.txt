@@ -17,9 +17,12 @@ swclock-offset
 hexagonrpcd                   # requires: linux-pipa
 bootmac
 pipa-kernel-hooks             # requires: linux-pipa mkbootimg-pipa qbootctl firmware-xiaomi-pipa
-iio-sensor-proxy
-device-xiaomi-pipa            # requires: bootmac hexagonrpcd pipa-kernel-hooks qbootctl
+pipewire
 pipa-audio-config
+pipa-camera
+pipa-camera-orientation       # requires: pipewire
+iio-sensor-proxy
+device-xiaomi-pipa            # requires: bootmac hexagonrpcd pipa-kernel-hooks qbootctl pipewire pipa-audio-config pipa-camera pipa-camera-orientation
 box64
 mangohud-git
 widevine

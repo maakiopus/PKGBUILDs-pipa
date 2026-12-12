@@ -1,0 +1,33 @@
+pkgname=pipa-camera
+pkgdesc="Camera udev permissions and simple IPA configs for Xiaomi Pad 6"
+pkgver=1
+pkgrel=3
+url="https://github.com/maakiopus/PKGBUILDs-pipa"
+license=('MIT' 'CC0-1.0')
+arch=('aarch64')
+depends=('libcamera')
+source=(
+	'80-pipa-camera.rules'
+	'hi846.yaml'
+	'ov13b10.yaml'
+	'LICENSE'
+)
+sha512sums=(
+	'fed4c209d9ffdffe8d9600592cde89ee6d11ba115e3af39a031d76cb1a3bb69fd4a132005de86e6502752b193ba0e7aa9b31e1932a534255908363693286d6c3'
+	'2ee566653b17d565d2c0de67cbe6ebad25df5aac6051cad78e6bae52016fa2ca0247e964d735ac776b3e0bd447ead9c4fcb26cd7629228cdba3ceb91b46f378f'
+	'2ee566653b17d565d2c0de67cbe6ebad25df5aac6051cad78e6bae52016fa2ca0247e964d735ac776b3e0bd447ead9c4fcb26cd7629228cdba3ceb91b46f378f'
+	'18e0f5eef015eece40132d1914ac4de138de064b89313c25fecbe172641d03b6acdffb65df4916d981d45cbbab34610f3f97a3f2d62a31d04947f1b277c2c71e'
+)
+
+package() {
+	install -Dm644 "${srcdir}/80-pipa-camera.rules" \
+		"${pkgdir}/usr/lib/udev/rules.d/80-pipa-camera.rules"
+
+	install -Dm644 "${srcdir}/hi846.yaml" \
+		"${pkgdir}/usr/share/libcamera/ipa/simple/hi846.yaml"
+	install -Dm644 "${srcdir}/ov13b10.yaml" \
+		"${pkgdir}/usr/share/libcamera/ipa/simple/ov13b10.yaml"
+
+	install -Dm644 "${srcdir}/LICENSE" \
+		"${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

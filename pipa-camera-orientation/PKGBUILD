@@ -1,0 +1,28 @@
+# Maintainer: Maaki
+pkgname=pipa-camera-orientation
+pkgdesc="Rotate pipa's PipeWire camera streams with device orientation"
+pkgver=1
+pkgrel=8
+url="https://github.com/maakiopus/PKGBUILDs-pipa"
+license=('MIT')
+arch=('any')
+depends=(
+	'pipewire'
+	'python3'
+	'libssc'
+)
+source=(
+	'pipa-camera-orientation'
+	'pipa-camera-orientation.service'
+)
+sha512sums=(
+	'b624d3e5ea469839ecf4feb152dcb96ecb17947f620121fcc445acfdb0b03621e8357aa4fe4080d303c0847ec33168848acafa8f19b6931f6e47d0b65b6c8c54'
+	'fee487d53e5ddfe322eed8398f68e1128ab09e97a610e731771b1e735d12a11bd7d5b75726a8345c14b91b124f1111bc00cbcae38efd595758fa8a3b51fa0e96'
+)
+
+package() {
+	install -Dm755 "$srcdir/pipa-camera-orientation" \
+		"$pkgdir/usr/lib/pipa-camera-orientation/pipa-camera-orientation"
+	install -Dm644 "$srcdir/pipa-camera-orientation.service" \
+		"$pkgdir/usr/lib/systemd/user/pipa-camera-orientation.service"
+}

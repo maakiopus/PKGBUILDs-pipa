@@ -1,7 +1,7 @@
 pkgname=device-xiaomi-pipa
 pkgdesc="Package containing configurations for Xiaomi Pad 6"
 pkgver=3
-pkgrel=12
+pkgrel=17
 url="https://postmarketos.org"
 license=('MIT')
 arch=('aarch64')
@@ -11,10 +11,16 @@ depends=(
 	'pipa-kernel-hooks'
 	'linux'
 	'mesa'
+	'pipa-pipewire'
+	'pipewire-audio'
+	'pipewire-libcamera'
 	'mkbootimg'
 	'qbootctl'
-	'iio-sensor-proxy'
+	'pipa-sensors'
 	'swclock-offset'
+	'pipa-audio-config'
+	'pipa-camera'
+	'pipa-camera-orientation'
 )
 source=(
 	'81-libssc-xiaomi-pipa.rules'
@@ -93,4 +99,12 @@ package() {
 	# /usr/share/wireplumber.conf.d/51-pipa.conf
 	mkdir -p "${pkgdir}/usr/share/wireplumber/wireplumber.conf.d"
 	install -Dm644 "${srcdir}/wireplumber.conf" "${pkgdir}/usr/share/wireplumber/wireplumber.conf.d/51-pipa.conf"
+
+	# Enable orientation user services (units ship in pipa-audio-config /
+	# pipa-camera-orientation; same wants-symlink pattern as suspend above)
+	install -d "$pkgdir"/etc/systemd/user/default.target.wants
+	for unit in pipa-audio-orientation.service pipa-camera-orientation.service; do
+		ln -sf "/usr/lib/systemd/user/$unit" \
+			"$pkgdir"/etc/systemd/user/default.target.wants/$unit
+	done
 }

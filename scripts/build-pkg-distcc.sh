@@ -58,8 +58,27 @@ mapfile -t deps < <(bash -c '
     done
 ' _ "$PKG_DIR/PKGBUILD" | sed '/^$/d' | sort -u)
 if (( ${#deps[@]} )) && [[ ${SKIP_DEPS:-0} != 1 ]]; then
+    # Skip deps already installed in the chroot (including locally built
+    # pipa-* packages): pacman -S still resolves every target against the
+    # synced repos and fails on repo-local names.
+    {
+        echo '#!/usr/bin/env bash'
+        echo 'set -euo pipefail'
+        echo 'missing=()'
+        printf 'for d in'
+        for d in "${deps[@]}"; do printf ' %q' "$d"; done
+        printf '; do\n'
+        echo '    base="${d%%[<>=]*}"'
+        echo '    pacman -Q "$base" >/dev/null 2>&1 || missing+=("$d")'
+        echo 'done'
+        echo 'if (( ${#missing[@]} )); then'
+        echo '    pacman -S --needed --noconfirm "${missing[@]}"'
+        echo 'fi'
+    } > "$WORK/install-deps.sh"
+    chmod +x "$WORK/install-deps.sh"
     log "installing dependencies: ${deps[*]}"
-    "$ENTER_CHROOT" -r -- pacman -S --needed --noconfirm "${deps[@]}"
+    CHROOT_BINDS="$WORK:$MOUNT" \
+        "$ENTER_CHROOT" -r -- "$MOUNT/install-deps.sh"
 fi
 
 args=(${MAKEPKG_ARGS:--d --noconfirm --skippgpcheck})

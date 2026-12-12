@@ -5,6 +5,16 @@ on:
     types: [opened, synchronize, reopened]
     paths:
       - '*/PKGBUILD'
+      - 'pipa-camera/*.yaml'
+      - 'pipa-camera/*.rules'
+      - 'pipa-camera/LICENSE'
+      - 'pipa-audio-config/pipa-audio-orientation'
+      - 'pipa-audio-config/*.service'
+      - 'pipa-camera-orientation/pipa-camera-orientation'
+      - 'pipa-camera-orientation/*.service'
+      - 'pipewire/*.patch'
+      - 'pipewire/*.install'
+      - 'pipewire/*.conf'
 
 permissions:
   contents: read
