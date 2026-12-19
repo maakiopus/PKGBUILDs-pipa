@@ -1,0 +1,13 @@
+#
+# Configure the MAC addresses of the WLAN interfaces when they appear.
+# Copyright (c) Dylan Van Assche (2022)
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+# KERNEL is the pre-rename name (wlan0); ID_NET_NAME is the final predictable
+# name (wlp1s0) exported by 80-net-setup-link.rules before this file runs.
+# Use the final name for systemd activation. On non-systemd hosts no rename
+# occurs, so %k is already the final interface name there.
+ACTION=="add", SUBSYSTEM=="net", KERNEL=="wlan0|wlp1s0", ENV{ID_NET_NAME}=="?*", TEST=="/run/systemd/system", TAG+="systemd", ENV{SYSTEMD_WANTS}="bootmac-if@$env{ID_NET_NAME}.service"
+
+ACTION=="add", SUBSYSTEM=="net", KERNEL=="wlan0|wlp1s0", TEST!="/run/systemd/system", RUN+="/usr/bin/bootmac --wlan-if %k"
