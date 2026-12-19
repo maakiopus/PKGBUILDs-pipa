@@ -16,7 +16,7 @@ _config="config-qcom-sm8250-pipa.aarch64"
 # (rmuxnet pipa stack, PKGBUILDs-pipa local patches and SM8250/DP/Iris/USB-C
 # patches ported from divyam234/dotfiles hosts/lemonades).
 _patchrepo="linux-pipa-patches"
-_patchrel="v7.4-rc7-pipa1"
+_patchrel="v7.4-rc7-pipa2"
 source=("https://git.kernel.org/torvalds/t/linux-7.4-rc7.tar.gz"
         'config-qcom-sm8250-pipa.aarch64'
         'linux-pipa.preset'
@@ -27,7 +27,7 @@ sha512sums=('11b83a501a3c617ddf7945d95ddda1b292babe59690eb515d0b40a8594aaa42a07e
          'd270eaf982ac0203dddd7b4496ac722e35b25ff3becf9cb907b27c2d1da6944f1e61a4e466425248884cf7f7b301dca5c4e43886c3c796b382b16011e2b702d2'
          '78e5f43b582438e1e1c30948a099f751f91c756d0b35414f734587680e09f7c1b6ff5c137b2027526818f6a26278981d77d2ed45f9a4f198a14d5e68f6beab2d'
          '3e75373a55acbd19acee15cca5fc7f1554a40d0446920242607daf239fbc344a7fdb8d81c82f9f07b88bd638bd3147d31f0972f2627e21870b93ef9fec2a6092'
-         'ac1fc8046a6eb491083e028173a700a7a18f32e1ccf0576747283d86a26b74f9471a6d235434ce9da4d75d5705785fcd6fd4475895480306bb3a97dad8bb24cc')
+         '8b6ae9e9eb11ac53d943e5a41738f8bb468151d79f13aa27a966487dea543ce5975f1f07ee441253c37821dfbdfd3f90144343bdcd80c389741a1369fe6a0d37')
 
 prepare() {
   cd $_srcname
@@ -74,7 +74,9 @@ _package() {
     'kmod'
     'mkinitcpio>=0.7')
   optdepends=('wireless-regdb: to set the correct wireless channels of your country')
-  provides=("linux=${pkgver}")
+  # pipa-kernel-iris-gen1 advertises Iris Gen1 display-delay support required
+  # by qcom-va-driver.
+  provides=("linux=${pkgver}" 'pipa-kernel-iris-gen1')
   backup=("boot/cmdline.txt")
   conflicts=('linux')
 
