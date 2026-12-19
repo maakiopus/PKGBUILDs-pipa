@@ -43,7 +43,7 @@ help() {
     cat <<HELPEOF
 This hook adds only the firmware needed before rootfs mount on pipa:
 ath11k (QCA6390), QCA Bluetooth, Adreno 650 GPU, NT36523 touchscreen.
-Everything else (ADSP/CDSP/SLPI, Venus, speakers, pen) loads post-boot
+Everything else (ADSP/CDSP/SLPI, Iris, speakers, pen) loads post-boot
 from the rootfs.
 HELPEOF
 }
