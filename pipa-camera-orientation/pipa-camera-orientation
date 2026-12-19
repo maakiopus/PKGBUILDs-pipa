@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+# Keep the PipeWire libcamera sources' transforms aligned with device
+# orientation. Pipa's display transform is forced to NORMAL with a keyboard
+# attached, so the camera must counter-rotate from the accelerometer
+# independently.
+#
+# Requires pipewire built with 0001-pipa-camera-orientation.patch, which
+# adds a runtime orientation prop (SPA_PROP_START_CUSTOM + 0x10000000) to
+# the libcamera SPA source; stock pipewire accepts and ignores it.
+#
+# Orientation source: raw ADSP accelerometer via ssccli (libssc), NOT
+# iio-sensor-proxy — on pipa the proxy never delivers accel updates (its
+# SSC mount matrix from firmware is all-zero and the property stays
+# 'undefined' in every pose, verified on device).
+#
+# Transforms (SPA_META_VideoTransform, degrees counter-clockwise),
+# calibrated empirically on device with GNOME Camera (the readout rotation
+# in camerabin's negotiated mode differs from raw gst captures, so these
+# were measured by preview head-direction in each pose, not derived):
+#   land-cam-up     +X dominant (landscape, camera edge up)   front 2
+#   port-cam-right  +Y dominant (portrait, camera edge right) front 1
+#   land-cam-down   -X dominant (landscape, camera edge down) front 0
+#   port-cam-left   -Y dominant (portrait, camera edge left)  front 3
+# Back camera uses the same table pending its own calibration.
+# Flat/unknown: keep the last applied transforms.
+set -euo pipefail
+
+PROP_ID=285212672  # SPA_PROP_START_CUSTOM + 0x10000000
+FRONT_DESC='Built-in Front Camera'
+BACK_DESC='Built-in Back Camera'
+
+declare -A LAST_APPLIED=()
+
+# pose_from_xyz <x> <y> <z>: physical pose name, or 'flat'.
+pose_from_xyz() {
+	awk -v x="$1" -v y="$2" -v z="$3" 'BEGIN {
+		ax = (x < 0 ? -x : x); ay = (y < 0 ? -y : y); az = (z < 0 ? -z : z)
+		m = (ax > ay ? ax : ay)
+		if (az > 1.2 * m) { print "flat"; exit }
+		if (ax >= ay) print (x > 0 ? "land-cam-up" : "land-cam-down")
+		else print (y > 0 ? "port-cam-right" : "port-cam-left")
+	}'
+}
+
+# transform_for <sensor> <pose>: SPA transform value. Front steps -1 per
+# pose (A->B->C->D); rear steps +1 (its readout counter-rotates vs front).
+transform_for() {
+	case "$1:$2" in
+		front:land-cam-up) printf '2' ;;
+		front:port-cam-right) printf '1' ;;
+		front:land-cam-down) printf '0' ;;
+		front:port-cam-left) printf '3' ;;
+		back:land-cam-up) printf '0' ;;
+		back:port-cam-right) printf '1' ;;
+		back:land-cam-down) printf '2' ;;
+		back:port-cam-left) printf '3' ;;
+		*) printf '' ;;
+	esac
+}
+
+node_ids() {
+	# pw-dump nests node props under info.props; type is the long form.
+	# NB: the env assignment must prefix python3, not pw-dump (pipeline
+	# siblings do not share assignments).
+	pw-dump 2>/dev/null | DESC="$1" python3 -c '
+import json, os, sys
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+desc = os.environ["DESC"]
+for obj in data:
+    if obj.get("type") != "PipeWire:Interface:Node":
+        continue
+    props = (obj.get("info") or {}).get("props") or {}
+    if props.get("node.description") == desc:
+        print(obj.get("id"))
+'
+}
+
+apply_sensor() {
+	local desc="$1" pose="$2" value id key sensor=back
+	[[ "$desc" == "$FRONT_DESC" ]] && sensor=front
+	value=$(transform_for "$sensor" "$pose")
+	if [[ -z "$value" ]]; then
+		printf 'unhandled orientation "%s" for %s; keeping transform\n' "$pose" "$desc" >&2
+		return 0
+	fi
+	for id in $(node_ids "$desc"); do
+		key="$desc:$id"
+		[[ "${LAST_APPLIED[$key]:-}" == "$value" ]] && continue
+		if pw-cli s "$id" Props "{ $PROP_ID: $value }" >/dev/null 2>&1; then
+			LAST_APPLIED[$key]="$value"
+			printf 'transform %s node %s = %s\n' "$desc" "$id" "$value" >&2
+		else
+			printf 'failed to set transform %s on %s node %s\n' "$value" "$desc" "$id" >&2
+		fi
+	done
+}
+
+apply_pose() {
+	local pose="$1"
+	# Flat/unknown: keep whatever transforms are currently published.
+	[[ "$pose" == flat ]] && return 0
+	apply_sensor "$FRONT_DESC" "$pose"
+	apply_sensor "$BACK_DESC" "$pose"
+}
+
+if [[ "${1:-}" == '--orientation' ]]; then
+	pose="${2:-}"
+	if [[ -z "$pose" || -z "$(transform_for front "$pose")" ]]; then
+		printf 'usage: %s --orientation <land-cam-up|land-cam-down|port-cam-right|port-cam-left>\n' "$0" >&2
+		exit 1
+	fi
+	apply_sensor "$FRONT_DESC" "$pose"
+	apply_sensor "$BACK_DESC" "$pose"
+	exit 0
+fi
+
+# Stream raw accel from the ADSP (ssccli/libssc), require a few consecutive
+# samples of the same pose before applying (debounce), and respawn ssccli
+# if it exits. Camera nodes are re-resolved on every applied pose change,
+# so nodes created after startup also get the current pose (the SPA source
+# initialises from the static DTS rotation only). Process substitution
+# keeps the loop in this shell.
+current=''
+candidate=''
+streak=0
+last_apply=0
+sample_count=0
+while true; do
+	while IFS= read -r line; do
+		case "$line" in
+			*'Accelerometer sensor measurement:'*)
+				# Decimate: ssccli streams ~50Hz; pose logic needs ~10Hz.
+				sample_count=$(( sample_count + 1 ))
+				(( sample_count % 5 == 0 )) || continue
+				# shellcheck disable=SC2001  # sed is the parser here
+				set -- $(printf '%s' "$line" | sed -n 's/.*X=\([-0-9.]*\) Y=\([-0-9.]*\) Z=\([-0-9.]*\).*/\1 \2 \3/p')
+				(( $# == 3 )) || continue
+				pose=$(pose_from_xyz "$1" "$2" "$3")
+				if [[ "$pose" == "$candidate" ]]; then
+					streak=$(( streak + 1 ))
+				else
+					candidate="$pose"
+					streak=1
+				fi
+				if [[ "$pose" != "$current" && $streak -ge 3 ]]; then
+					current="$pose"
+					apply_pose "$pose"
+					last_apply=$SECONDS
+				elif [[ -n "$current" && $(( SECONDS - last_apply )) -ge 10 ]]; then
+					# Re-apply periodically: camera nodes are recreated
+					# (new ids) whenever wireplumber restarts, and fresh
+					# nodes start from the static DTS transform. Clear
+					# the cache first: a reused desc:id key with an
+					# unchanged value would otherwise skip forever.
+					LAST_APPLIED=()
+					apply_pose "$current"
+					last_apply=$SECONDS
+				fi
+				;;
+		esac
+	done < <(stdbuf -oL -eL ssccli --sensor accelerometer --timeout 3600 2>/dev/null)
+	sleep 1
+done

@@ -4,6 +4,16 @@ on:
   push:
     paths:
       - '*/PKGBUILD'
+      - 'pipa-camera/*.yaml'
+      - 'pipa-camera/*.rules'
+      - 'pipa-camera/LICENSE'
+      - 'pipa-audio-config/pipa-audio-orientation'
+      - 'pipa-audio-config/*.service'
+      - 'pipa-camera-orientation/pipa-camera-orientation'
+      - 'pipa-camera-orientation/*.service'
+      - 'pipewire/*.patch'
+      - 'pipewire/*.install'
+      - 'pipewire/*.conf'
   schedule:
     - cron: '17 3 * * 1'
   workflow_dispatch:
