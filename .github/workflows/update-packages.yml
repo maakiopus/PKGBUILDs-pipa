@@ -16,6 +16,7 @@ on:
       - 'pipewire/*.patch'
       - 'pipewire/*.install'
       - 'pipewire/*.conf'
+      - 'qcom-va-driver/*.patch'
   schedule:
     - cron: '17 3 * * 1'
   workflow_dispatch:

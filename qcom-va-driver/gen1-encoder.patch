@@ -1,0 +1,65 @@
+Subject: [PATCH] encoder: tolerate Gen1 control differences
+
+Use the existing firmware-backed header mode where the separate prepend
+control is absent. Require an explicit peak control only when the
+requested peak differs from the target. Set OUTPUT interval first and
+only set CAPTURE when advertised.
+
+diff --git a/src/encoder.cpp b/src/encoder.cpp
+--- a/src/encoder.cpp
++++ b/src/encoder.cpp
+@@ -406,6 +406,15 @@
+         trace("encoder control id=%#x value=%d", id, value);
+         checked(fd, VIDIOC_S_CTRL, &ctrl, "encoder S_CTRL");
+     }
++    bool supports_control(unsigned id) {
++        v4l2_queryctrl query{};
++        query.id = id;
++        int ret = call(fd, VIDIOC_QUERYCTRL, &query);
++        check(ret == 0 || errno == EINVAL, "query encoder control",
++              VA_STATUS_ERROR_ENCODING_ERROR);
++        return ret == 0 && !(query.flags & V4L2_CTRL_FLAG_DISABLED);
++    }
++
+     void configure_deblocking() {
+         const int ids[] = {settings.hevc ? V4L2_CID_MPEG_VIDEO_HEVC_LOOP_FILTER_MODE
+                                          : V4L2_CID_MPEG_VIDEO_H264_LOOP_FILTER_MODE,
+@@ -689,7 +698,8 @@
+     // Keyframes follow VA picture requests; prevent autonomous periodic IDRs.
+     e.control(V4L2_CID_MPEG_VIDEO_GOP_SIZE, std::numeric_limits<int>::max());
+     e.control(V4L2_CID_MPEG_VIDEO_HEADER_MODE, V4L2_MPEG_VIDEO_HEADER_MODE_JOINED_WITH_1ST_FRAME);
+-    e.control(V4L2_CID_MPEG_VIDEO_PREPEND_SPSPPS_TO_IDR, 1);
++    if (e.supports_control(V4L2_CID_MPEG_VIDEO_PREPEND_SPSPPS_TO_IDR))
++        e.control(V4L2_CID_MPEG_VIDEO_PREPEND_SPSPPS_TO_IDR, 1);
+     e.control(V4L2_CID_MPEG_VIDEO_FRAME_RC_ENABLE, s.rate_control != VA_RC_CQP);
+     if (s.rate_control != VA_RC_CQP) {
+         e.control(V4L2_CID_MPEG_VIDEO_BITRATE_MODE, s.rate_control == VA_RC_CBR
+@@ -696,12 +706,26 @@
+                                                         ? V4L2_MPEG_VIDEO_BITRATE_MODE_CBR
+                                                         : V4L2_MPEG_VIDEO_BITRATE_MODE_VBR);
+         e.control(V4L2_CID_MPEG_VIDEO_BITRATE, s.bitrate);
+-        e.control(V4L2_CID_MPEG_VIDEO_BITRATE_PEAK, s.peak_bitrate);
++        if (e.supports_control(V4L2_CID_MPEG_VIDEO_BITRATE_PEAK))
++            e.control(V4L2_CID_MPEG_VIDEO_BITRATE_PEAK, s.peak_bitrate);
++        else
++            check(s.peak_bitrate == s.bitrate, "distinct peak bitrate requires Iris peak control",
++                  VA_STATUS_ERROR_UNIMPLEMENTED);
+     }
+     e.control(s.hevc ? V4L2_CID_MPEG_VIDEO_HEVC_MIN_QP : V4L2_CID_MPEG_VIDEO_H264_MIN_QP, s.min_qp);
+     e.control(s.hevc ? V4L2_CID_MPEG_VIDEO_HEVC_MAX_QP : V4L2_CID_MPEG_VIDEO_H264_MAX_QP, s.max_qp);
+     e.configure_deblocking();
+-    for (unsigned type : {CAPTURE, OUTPUT}) {
++    bool capture_interval = false;
++    v4l2_fmtdesc desc{};
++    desc.type = CAPTURE;
++    while (!call(e.fd, VIDIOC_ENUM_FMT, &desc)) {
++        if (desc.pixelformat == (s.hevc ? V4L2_PIX_FMT_HEVC : V4L2_PIX_FMT_H264))
++            capture_interval = desc.flags & V4L2_FMT_FLAG_ENC_CAP_FRAME_INTERVAL;
++        ++desc.index;
++    }
++    for (unsigned type : {OUTPUT, CAPTURE}) {
++        if (type == CAPTURE && !capture_interval)
++            break;
+         v4l2_streamparm parm{};
+         parm.type = type;
+         parm.parm.output.timeperframe.numerator = s.fps_den;

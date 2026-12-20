@@ -1,0 +1,124 @@
+Subject: [PATCH] probe actual encoder rate-control capabilities
+
+Do not advertise CQP or arbitrary VBR when the Gen1 encoder lacks the
+per-frame QP or peak bitrate controls required by the VA backend.
+Keep the working CBR mode and reject explicit unsupported modes.
+
+---
+diff --git a/src/internal.hpp b/src/internal.hpp
+--- a/src/internal.hpp
++++ b/src/internal.hpp
+@@ -246,6 +246,7 @@
+ std::string find_device(bool &av1);
+ std::string find_encoder_device();
+ bool encoder_supports_main10(const std::string &device);
++unsigned encoder_rate_controls(const std::string &device, bool hevc);
+ struct EncodePicture {
+     VAEncPictureParameterBufferH264 params{};
+     VAEncPictureParameterBufferHEVC hevc_params{};
+@@ -354,6 +355,8 @@
+     bool av1 = false;
+     std::string encoder_device;
+     bool encoder_main10 = false; // Iris accepts P010 input for HEVC encoding.
++    unsigned encoder_h264_rc = 0;
++    unsigned encoder_hevc_rc = 0;
+     uint32_t next_id = 1;
+     std::map<uint32_t, Config> configs;
+     std::map<uint32_t, std::shared_ptr<Context>> contexts;
+diff --git a/src/encoder.cpp b/src/encoder.cpp
+--- a/src/encoder.cpp
++++ b/src/encoder.cpp
+@@ -259,6 +259,39 @@
+     trace("encoder %s HEVC Main10 (P010 input) %s", device.c_str(),
+           found ? "supported" : "unsupported");
+     return found;
++}
++
++unsigned encoder_rate_controls(const std::string &device, bool hevc) {
++    int fd = open(device.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
++    if (fd < 0)
++        return 0;
++    v4l2_format fmt{};
++    fmt.type = CAPTURE;
++    fmt.fmt.pix_mp.width = 640;
++    fmt.fmt.pix_mp.height = 360;
++    const unsigned codec = hevc ? V4L2_PIX_FMT_HEVC : V4L2_PIX_FMT_H264;
++    fmt.fmt.pix_mp.pixelformat = codec;
++    auto has = [fd](unsigned id) {
++        v4l2_queryctrl q{};
++        q.id = id;
++        return !call(fd, VIDIOC_QUERYCTRL, &q) &&
++               !(q.flags & (V4L2_CTRL_FLAG_DISABLED | V4L2_CTRL_FLAG_READ_ONLY));
++    };
++    unsigned modes = 0;
++    if (!call(fd, VIDIOC_S_FMT, &fmt) && fmt.fmt.pix_mp.pixelformat == codec &&
++        has(V4L2_CID_MPEG_VIDEO_FRAME_RC_ENABLE)) {
++        if (has(V4L2_CID_MPEG_VIDEO_BITRATE) &&
++            has(V4L2_CID_MPEG_VIDEO_BITRATE_MODE)) {
++            modes |= VA_RC_CBR;
++            if (has(V4L2_CID_MPEG_VIDEO_BITRATE_PEAK))
++                modes |= VA_RC_VBR;
++        }
++        if (has(hevc ? V4L2_CID_MPEG_VIDEO_HEVC_I_FRAME_QP : V4L2_CID_MPEG_VIDEO_H264_I_FRAME_QP) &&
++            has(hevc ? V4L2_CID_MPEG_VIDEO_HEVC_P_FRAME_QP : V4L2_CID_MPEG_VIDEO_H264_P_FRAME_QP))
++            modes |= VA_RC_CQP;
++    }
++    close(fd);
++    return modes;
+ }
+ 
+ void render_encode_buffer(EncodeSettings &s, EncodePicture &p, const Buffer &b) {
+diff --git a/src/backend.cpp b/src/backend.cpp
+--- a/src/backend.cpp
++++ b/src/backend.cpp
+@@ -90,8 +90,11 @@
+     return p == VAProfileH264ConstrainedBaseline || p == VAProfileH264Main ||
+            p == VAProfileH264High || is_hevc(p) || is_vp9(p) || (is_av1(p) && d.av1);
+ }
++static unsigned encoder_rc(const Driver &d, VAProfile p) {
++    return is_hevc(p) ? d.encoder_hevc_rc : d.encoder_h264_rc;
++}
+ static bool encode_supported(const Driver &d, VAProfile p, VAEntrypoint e) {
+-    return !d.encoder_device.empty() && e == VAEntrypointEncSlice &&
++    return !d.encoder_device.empty() && e == VAEntrypointEncSlice && encoder_rc(d, p) &&
+            (p == VAProfileH264ConstrainedBaseline || p == VAProfileH264Main ||
+             p == VAProfileH264High || p == VAProfileHEVCMain ||
+             (p == VAProfileHEVCMain10 && d.encoder_main10));
+@@ -306,7 +309,8 @@
+             continue;
+         }
+         if (entry == VAEntrypointEncSlice) {
+-            attrs[i].value = encode_attribute(attrs[i].type, profile);
++            attrs[i].value = attrs[i].type == VAConfigAttribRateControl
++                                 ? encoder_rc(d, profile) : encode_attribute(attrs[i].type, profile);
+             continue;
+         }
+         switch (attrs[i].type) {
+@@ -337,13 +341,15 @@
+               encode_supported(d, p, e),
+           "unsupported entrypoint", VA_STATUS_ERROR_UNSUPPORTED_ENTRYPOINT);
+     Config config{p, e, VA_RC_CQP}; check(id, "null config ID", VA_STATUS_ERROR_INVALID_PARAMETER);
++    if (e == VAEntrypointEncSlice && !(encoder_rc(d, p) & VA_RC_CQP))
++        config.rate_control = (encoder_rc(d, p) & VA_RC_CBR) ? VA_RC_CBR : VA_RC_VBR;
+     for (int i = 0; i < count; ++i) {
+         if (e == VAEntrypointEncSlice) {
+             const auto type = attrs[i].type;
+             check(type == VAConfigAttribRTFormat || type == VAConfigAttribRateControl ||
+                       type == VAConfigAttribEncPackedHeaders || type == VAConfigAttribEncInterlaced,
+                   "unsupported encoder config attribute", VA_STATUS_ERROR_ATTR_NOT_SUPPORTED);
+-            auto value = encode_attribute(type, p);
++            auto value = type == VAConfigAttribRateControl ? encoder_rc(d, p) : encode_attribute(type, p);
+             check(!(attrs[i].value & ~value) &&
+                       (type != VAConfigAttribRTFormat || attrs[i].value == value),
+                   "unsupported encoder attribute", VA_STATUS_ERROR_ATTR_NOT_SUPPORTED);
+@@ -1211,6 +1217,10 @@
+         auto d = std::make_unique<Driver>();
+         d->device = find_device(d->av1);
+         d->encoder_device = find_encoder_device();
++        if (!d->encoder_device.empty()) {
++            d->encoder_h264_rc = encoder_rate_controls(d->encoder_device, false);
++            d->encoder_hevc_rc = encoder_rate_controls(d->encoder_device, true);
++        }
+         d->encoder_main10 =
+             !d->encoder_device.empty() && encoder_supports_main10(d->encoder_device);
+         ctx->version_major = VA_MAJOR_VERSION;
