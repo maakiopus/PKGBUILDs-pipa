@@ -30,6 +30,7 @@ BASE_DIRS = {
     "device-xiaomi-pipa",
     "bootmac",
     "swclock-offset",
+    "libcamera",
     "pipewire",
     "pipa-camera",
     "pipa-orientation",
@@ -39,6 +40,7 @@ BASE_DIRS = {
 # Data files whose edits must rebuild the owning package (and the image)
 # even when the PKGBUILD itself is untouched.
 DATA_PATHS = (
+    "libcamera/*.patch",
     "pipa-camera/*.yaml",
     "pipa-camera/*.rules",
     "pipa-camera/LICENSE",

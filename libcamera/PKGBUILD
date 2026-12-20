@@ -1,0 +1,200 @@
+# Maintainer: Hemanth Nandipati <maaki@duck.com>
+# Based on the Arch Linux libcamera package.
+#
+# Pipa: pin upstream master after v0.8.0 (commit 9b18b44) and apply the
+# softisp autofocus series plus Simple pipeline fixes. Only the simple
+# pipeline and softisp IPA are built, which is what Pipa's CAMSS cameras use.
+
+pkgbase=libcamera
+pkgname=(
+  libcamera
+  libcamera-ipa
+  libcamera-tools
+)
+pkgver=0.8.0
+pkgrel=1
+pkgdesc="A complex camera support library for Linux, Android, and ChromeOS"
+arch=('aarch64')
+url="https://libcamera.org/"
+_url=https://git.libcamera.org/libcamera/libcamera.git
+_commit=9b18b4427c28a51ceb895f92847adc5f60cfbdfd
+license=(
+  Apache-2.0
+  CC0-1.0
+  'GPL-2.0-only WITH Linux-syscall-note'
+  GPL-2.0-or-later
+  LGPL-2.1-or-later
+  'GPL-2.0-or-later WITH Linux-syscall-note OR BSD-3-Clause'
+  'GPL-2.0-or-later WITH Linux-syscall-note OR MIT'
+)
+makedepends=(
+  git
+  gnutls
+  libdrm
+  libelf
+  libevent
+  libglvnd
+  libjpeg-turbo
+  libtiff
+  libunwind
+  libyaml
+  meson
+  ninja
+  openssl
+  python-jinja
+  python-ply
+  python-yaml
+  sdl3
+  systemd-libs
+)
+source=(
+  "git+$_url#commit=$_commit"
+  "$pkgbase-softisp-af.patch"
+)
+sha512sums=(
+  'SKIP'
+  '9462c4c0842a444934043f4e84c31f2475e63ed96196a739a196274eda48fdbde3a7109a8ef302e7130b4542b597d7f0b3585df08c21ab5231b612f9aff061e8'
+)
+
+_pick() {
+  local p="$1" f d
+  shift
+  for f; do
+    d="$srcdir/$p/${f#$pkgdir/}"
+    mkdir -p "$(dirname "$d")"
+    mv "$f" "$d"
+    rmdir -p --ignore-fail-on-non-empty "$(dirname "$f")"
+  done
+}
+
+prepare() {
+  cd "$pkgbase"
+  patch -Np1 -i "../$pkgbase-softisp-af.patch"
+
+  # Give gen-version.sh a version when the git metadata is not available.
+  printf '%s\n' "$pkgver" > .tarball-version
+}
+
+build() {
+  local meson_options=(
+    -D android=disabled
+    -D cam=enabled
+    -D cam-jpeg=auto
+    -D cam-output-kms=auto
+    -D cam-output-sdl3=auto
+    -D documentation=disabled
+    -D gstreamer=disabled
+    -D ipas=softisp
+    -D lc-compliance=disabled
+    -D pipelines=simple
+    -D pycamera=disabled
+    -D qcam=disabled
+    -D test=false
+    -D tracing=disabled
+    -D v4l2=enabled
+    -D werror=false
+  )
+
+  arch-meson "$pkgbase" build "${meson_options[@]}"
+  meson compile -C build
+}
+
+package_libcamera() {
+  pkgdesc="A complex camera support library for Linux, Android, and ChromeOS"
+  license=(
+    Apache-2.0
+    CC0-1.0
+    'GPL-2.0-only WITH Linux-syscall-note'
+    GPL-2.0-or-later
+    LGPL-2.1-or-later
+    'GPL-2.0-or-later WITH Linux-syscall-note OR BSD-3-Clause'
+    'GPL-2.0-or-later WITH Linux-syscall-note OR MIT'
+  )
+  depends=(
+    glibc
+    gnutls
+    libcamera-ipa
+    libelf
+    libgcc
+    libglvnd
+    libstdc++
+    libunwind
+    libyaml
+    sh
+    systemd-libs libudev.so
+  )
+  optdepends=(
+    'libcamera-tools: for applications'
+  )
+  provides=(libcamera.so libcamera-base.so)
+
+  meson install -C build --destdir "$pkgdir"
+  install -vDm 644 "$pkgbase/LICENSES/BSD-3-Clause.txt" \
+    "$pkgbase/LICENSES/Linux-syscall-note.txt" \
+    "$pkgbase/LICENSES/MIT.txt" \
+    -t "$pkgdir/usr/share/licenses/$pkgname/"
+
+  (
+    cd "$pkgdir"
+    _pick libcamera-ipa usr/lib/libcamera
+    _pick libcamera-tools usr/bin/cam usr/bin/libcamera-bug-report usr/bin/libcamerify
+  )
+}
+
+package_libcamera-ipa() {
+  pkgdesc+=" - signed IPA"
+  license=(
+    BSD-2-Clause
+    CC-BY-SA-4.0
+    CC0-1.0
+    GPL-2.0-or-later
+    LGPL-2.1-or-later
+  )
+  depends=(
+    glibc
+    libcamera libcamera.so libcamera-base.so
+    libgcc
+    libstdc++
+  )
+  # Stripping invalidates the IPA module signature; strip and re-sign manually.
+  options=(!strip)
+
+  find "$pkgname/usr/lib/libcamera" -type f \
+    \( -name '*.so' -o -name '*_proxy' \) -exec strip {} +
+
+  local _key _lib
+  _key="$(find build -type f -name '*ipa-priv-key.pem' | head -n 1)"
+  while IFS= read -r -d '' _lib; do
+    "$pkgbase/src/ipa/ipa-sign.sh" "$_key" "$_lib" "$_lib.sign"
+  done < <(find "$pkgname/usr/lib/libcamera" -type f -path '*/ipa/*.so' -print0)
+
+  mv -v "$pkgname"/* "$pkgdir"
+  install -vDm 644 "$pkgbase/LICENSES/BSD-2-Clause.txt" \
+    -t "$pkgdir/usr/share/licenses/$pkgname/"
+}
+
+package_libcamera-tools() {
+  pkgdesc+=" - tools"
+  license=(
+    BSD-2-Clause
+    CC0-1.0
+    GPL-2.0-or-later
+    LGPL-2.1-or-later
+  )
+  depends=(
+    glibc
+    libcamera libcamera.so libcamera-base.so
+    libdrm
+    libevent libevent-2.1.so libevent_pthreads-2.1.so
+    libgcc
+    libjpeg-turbo libjpeg.so
+    libstdc++
+    libtiff libtiff.so
+    libyaml
+    sdl3
+  )
+
+  mv -v "$pkgname"/* "$pkgdir"
+  install -vDm 644 "$pkgbase/LICENSES/BSD-2-Clause.txt" \
+    -t "$pkgdir/usr/share/licenses/$pkgname/"
+}

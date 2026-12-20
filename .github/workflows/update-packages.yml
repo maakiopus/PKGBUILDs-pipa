@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - '*/PKGBUILD'
+      - 'libcamera/*.patch'
       - 'pipa-camera/*.yaml'
       - 'pipa-camera/*.rules'
       - 'pipa-camera/LICENSE'

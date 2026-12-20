@@ -31,6 +31,9 @@ def main() -> int:
     # Data files shipped by a package: editing them without touching the
     # PKGBUILD would silently ship stale contents (checksums included).
     data_paths = {
+        "libcamera": (
+            "libcamera/*.patch",
+        ),
         "pipa-camera": (
             "pipa-camera/*.yaml",
             "pipa-camera/*.rules",
