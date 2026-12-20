@@ -1,0 +1,176 @@
+{
+    "node.description": "Built-in Audio Speaker DSP",
+    "media.name": "Pipa Speakers",
+    "filter.graph": {
+        "nodes": [
+            {
+                "type": "lv2",
+                "plugin": "http://lsp-plug.in/plugins/lv2/loud_comp_mono",
+                "name": "volL",
+                "control": {
+                    "enabled": 1,
+                    "input": 1.0,
+                    "fft": 2
+                }
+            },
+            {
+                "type": "lv2",
+                "plugin": "http://lsp-plug.in/plugins/lv2/loud_comp_mono",
+                "name": "volR",
+                "control": {
+                    "enabled": 1,
+                    "input": 1.0,
+                    "fft": 2
+                }
+            },
+            {
+                "type": "builtin",
+                "name": "hp0",
+                "label": "bq_highpass",
+                "control": {
+                    "Freq": 100.0,
+                    "Q": 0.70710678
+                }
+            },
+            {
+                "type": "builtin",
+                "name": "hp1",
+                "label": "bq_highpass",
+                "control": {
+                    "Freq": 100.0,
+                    "Q": 0.70710678
+                }
+            },
+            {
+                "type": "builtin",
+                "name": "hp2",
+                "label": "bq_highpass",
+                "control": {
+                    "Freq": 100.0,
+                    "Q": 0.70710678
+                }
+            },
+            {
+                "type": "builtin",
+                "name": "hp3",
+                "label": "bq_highpass",
+                "control": {
+                    "Freq": 100.0,
+                    "Q": 0.70710678
+                }
+            },
+            {
+                "type": "lv2",
+                "plugin": "http://lsp-plug.in/plugins/lv2/limiter_mono",
+                "name": "lim0",
+                "control": {
+                    "enabled": 1,
+                    "alr": 0,
+                    "th": 0.70794578,
+                    "knee": 1.0,
+                    "boost": 1,
+                    "lk": 5.0,
+                    "at": 5.0,
+                    "rt": 5.0
+                }
+            },
+            {
+                "type": "lv2",
+                "plugin": "http://lsp-plug.in/plugins/lv2/limiter_mono",
+                "name": "lim1",
+                "control": {
+                    "enabled": 1,
+                    "alr": 0,
+                    "th": 0.70794578,
+                    "knee": 1.0,
+                    "boost": 1,
+                    "lk": 5.0,
+                    "at": 5.0,
+                    "rt": 5.0
+                }
+            },
+            {
+                "type": "lv2",
+                "plugin": "http://lsp-plug.in/plugins/lv2/limiter_mono",
+                "name": "lim2",
+                "control": {
+                    "enabled": 1,
+                    "alr": 0,
+                    "th": 0.70794578,
+                    "knee": 1.0,
+                    "boost": 1,
+                    "lk": 5.0,
+                    "at": 5.0,
+                    "rt": 5.0
+                }
+            },
+            {
+                "type": "lv2",
+                "plugin": "http://lsp-plug.in/plugins/lv2/limiter_mono",
+                "name": "lim3",
+                "control": {
+                    "enabled": 1,
+                    "alr": 0,
+                    "th": 0.70794578,
+                    "knee": 1.0,
+                    "boost": 1,
+                    "lk": 5.0,
+                    "at": 5.0,
+                    "rt": 5.0
+                }
+            }
+        ],
+        "links": [
+            { "output": "volL:out", "input": "hp0:In" },
+            { "output": "volL:out", "input": "hp2:In" },
+            { "output": "volR:out", "input": "hp1:In" },
+            { "output": "volR:out", "input": "hp3:In" },
+            { "output": "hp0:Out", "input": "lim0:in" },
+            { "output": "hp1:Out", "input": "lim1:in" },
+            { "output": "hp2:Out", "input": "lim2:in" },
+            { "output": "hp3:Out", "input": "lim3:in" }
+        ],
+        "inputs": [ "volL:in", "volR:in" ],
+        "outputs": [ "lim0:out", "lim1:out", "lim2:out", "lim3:out" ],
+        "capture.volumes": [
+            {
+                "control": "volL:volume",
+                "min": -30.0,
+                "max": 0.0,
+                "scale": "cubic"
+            },
+            {
+                "control": "volR:volume",
+                "min": -30.0,
+                "max": 0.0,
+                "scale": "cubic"
+            }
+        ]
+    },
+    "capture.props": {
+        "node.name": "audio_effect.pipa_speakers",
+        "node.description": "Built-in Audio Speaker playback",
+        "node.nick": "Speaker playback",
+        "media.name": "Pipa Speakers",
+        "media.class": "Audio/Sink",
+        "audio.channels": 2,
+        "audio.position": [ "FL", "FR" ],
+        "audio.allowed-rates": [ 48000 ],
+        "priority.session": 850,
+        "device.api": "dsp",
+        "device.icon-name": "audio-speakers",
+        "node.virtual": false,
+        "state.default-volume": 0.343
+    },
+    "playback.props": {
+        "node.name": "effect_output.pipa_speakers",
+        "node.description": "Pipa Speakers DSP Output",
+        "media.name": "Pipa Speakers DSP Output",
+        "target.object": "alsa_output.platform-sound.RawSpeakers",
+        "node.dont-fallback": true,
+        "node.passive": true,
+        "audio.channels": 4,
+        "audio.position": [ "FL", "FR", "RL", "RR" ],
+        "audio.allowed-rates": [ 48000 ]
+    }
+}
