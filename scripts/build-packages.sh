@@ -313,15 +313,33 @@ log "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH PKGEXT=$PKGEXT"
 # anything, so makedepends shipped by our repo are always resolvable. The
 # unprivileged builder gets a restricted wrapper for its pacman calls.
 # ---------------------------------------------------------------------------
+# Put pipa-alarm before the ALARM repositories: pacman gives precedence to
+# the first repository containing a package name, regardless of version.
+# Appending it would select ALARM's pipewire-audio/pipewire-libcamera over the
+# rebuilt pipa split packages and break dependency resolution.
+prepend_local_repo() {
+    local conf="$1" tmp
+    tmp="$(mktemp)"
+    awk -v dir="$SEED_DIR/repo" '
+        BEGIN { done = 0 }
+        /^\[[^]]+\][[:space:]]*$/ {
+            if (!done && $0 !~ /^\[options\][[:space:]]*$/) {
+                printf "[pipa-alarm]\nSigLevel = Optional TrustAll\nServer = file://%s\n\n", dir
+                done = 1
+            }
+        }
+        { print }
+        END {
+            if (!done)
+                printf "\n[pipa-alarm]\nSigLevel = Optional TrustAll\nServer = file://%s\n", dir
+        }
+    ' "$conf" > "$tmp"
+    mv "$tmp" "$conf"
+}
 cp /etc/pacman.conf "$PACMAN_BASE_CONF"
-{
-    cat "$PACMAN_BASE_CONF"
-    printf '\n[pipa-alarm]\nSigLevel = Optional TrustAll\nServer = file://%s/repo\n' "$SEED_DIR"
-} > /etc/pacman.conf
-{
-    cat "$PACMAN_BASE_CONF"
-    printf '\n[pipa-alarm]\nSigLevel = Optional TrustAll\nServer = file://%s/repo\n' "$SEED_DIR"
-} > "$PACMAN_CONF"
+prepend_local_repo "$PACMAN_BASE_CONF"
+cp "$PACMAN_BASE_CONF" /etc/pacman.conf
+cp "$PACMAN_BASE_CONF" "$PACMAN_CONF"
 
 pacman-key --init >/dev/null
 pacman-key --populate archlinuxarm >/dev/null
