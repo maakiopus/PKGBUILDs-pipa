@@ -67,13 +67,13 @@ struct speaker {
 };
 
 static struct config cfg = {
-	.i_limit_a = 0.65,
+	.i_limit_a = 0.85,
 	.release_db_per_s = 2.0,
 	.r_e = 6.0,
 	.t_ambient = 35.0,
-	.t_limit_coil = 130.0,
-	.t_limit_magnet = 110.0,
-	.t_window = 20.0,
+	.t_limit_coil = 145.0,
+	.t_limit_magnet = 120.0,
+	.t_window = 15.0,
 	.tau_coil = 8.0,
 	.tau_magnet = 60.0,
 	.rth_coil = 8.0,
