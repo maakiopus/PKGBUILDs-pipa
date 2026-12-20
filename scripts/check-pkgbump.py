@@ -57,6 +57,7 @@ def main() -> int:
             "pipewire/*.install",
             "pipewire/*.conf",
         ),
+        "qcom-va-driver": ("qcom-va-driver/*.patch",),
     }
     data_changed = {
         pkg: git(

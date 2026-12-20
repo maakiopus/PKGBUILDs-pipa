@@ -19,6 +19,7 @@ on:
       - 'pipewire/*.patch'
       - 'pipewire/*.install'
       - 'pipewire/*.conf'
+      - 'qcom-va-driver/*.patch'
 
 permissions:
   contents: read

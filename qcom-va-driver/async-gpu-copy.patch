@@ -1,0 +1,70 @@
+--- a/src/gpu-copy.cpp
++++ b/src/gpu-copy.cpp
+@@ -11,6 +11,7 @@
+ #include <unistd.h>
+ #include <climits>
+ #include <condition_variable>
++#include <deque>
+ #include <future>
+ #include <thread>
+ 
+@@ -57,9 +58,32 @@
+     };
+     // Weak ownership is essential: retaining CAPTURE Memory would prevent requeue().
+     std::map<Memory *, std::unique_ptr<View>> views_;
++    struct InFlight {
++        GLsync fence = nullptr;
++        std::shared_ptr<Memory> src;
++        std::shared_ptr<Memory> dst;
++    };
++    static constexpr size_t kMaxInFlight = 4;
++    std::deque<InFlight> inflight_;
++    void reap_inflight(bool block_oldest = false) {
++        while (!inflight_.empty()) {
++            auto &front = inflight_.front();
++            GLuint64 timeout = block_oldest ? 5000000000ULL : 0;
++            GLbitfield flags = block_oldest ? GL_SYNC_FLUSH_COMMANDS_BIT : 0;
++            GLenum status = glClientWaitSync(front.fence, flags, timeout);
++            if (status == GL_TIMEOUT_EXPIRED)
++                break;
++            glDeleteSync(front.fence);
++            inflight_.pop_front();
++            block_oldest = false;
++        }
++    }
+     void cleanup() noexcept {
+         if (context_ != EGL_NO_CONTEXT) {
+             glFinish();
++            for (auto &entry : inflight_)
++                glDeleteSync(entry.fence);
++            inflight_.clear();
+             views_.clear();
+             eglMakeCurrent(display_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+             eglDestroyContext(display_, context_);
+@@ -182,6 +206,7 @@
+         check(dst != src && dst->fourcc == src->fourcc &&
+                   (src->fourcc == VA_FOURCC_NV12 || src->fourcc == VA_FOURCC_P010),
+               "GPU copy format mismatch", VA_STATUS_ERROR_INVALID_IMAGE_FORMAT);
++        reap_inflight(inflight_.size() >= kMaxInFlight);
+         for (auto it = views_.begin(); it != views_.end();) {
+             if (it->second->memory.expired())
+                 it = views_.erase(it);
+@@ -194,8 +219,16 @@
+         for (unsigned p = 0; p < 2; ++p)
+             glCopyImageSubData(s.textures[p], GL_TEXTURE_2D, 0, 0, 0, 0, d.textures[p],
+                                GL_TEXTURE_2D, 0, 0, 0, 0, s.columns[p], s.rows[p], 1);
+-        // The persistent export consumer may render without another VA sync call.
+-        glFinish();
++        // Flush commands so the destination DMA-BUF receives its implicit write
++        // fence for downstream consumers, and hold src/dst until the GPU copy
++        // completes so Decoder::requeue() cannot overwrite src while in flight.
++        GLsync fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
++        if (fence) {
++            glFlush();
++            inflight_.push_back(InFlight{fence, src, dst});
++        } else {
++            glFinish();
++        }
+         check(glGetError() == GL_NO_ERROR, "GPU copy failed; try IRIS_VAAPI_COPY=cpu");
+     }
+ };
