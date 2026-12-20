@@ -338,6 +338,7 @@ prepend_local_repo() {
                 printf "\n[pipa-alarm]\nSigLevel = Optional TrustAll\nServer = file://%s\n", dir
         }
     ' "$conf" > "$tmp"
+    chmod 0644 "$tmp"
     mv "$tmp" "$conf"
 }
 cp /etc/pacman.conf "$PACMAN_BASE_CONF"
@@ -517,8 +518,8 @@ rebuild_db "$OUT_DIR"
 
 log "Built $built, skipped $skipped, failed $failed"
 if [[ "$failed" -gt 0 ]]; then
-    # Publish the successful builds, then let the workflow fail the job after
-    # staging so the failures are visible without blocking other packages.
+    # Keep staged artifacts for upload/debugging, but let the workflow skip
+    # publishing the package repo while reporting the failed packages.
     printf '%s\n' "${!FAILED[@]}" | sort > "$OUT_DIR/.build-failures"
     log "Failed packages: $(tr '\n' ' ' < "$OUT_DIR/.build-failures")"
 fi

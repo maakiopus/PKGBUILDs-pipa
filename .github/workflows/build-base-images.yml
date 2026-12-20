@@ -94,6 +94,7 @@ jobs:
                 printf "\n[pipa-alarm]\nSigLevel = Optional TrustAll\nServer = file://%s\n", dir
             }
           ' /etc/pacman.conf > /tmp/pacman.conf
+          chmod 0644 /tmp/pacman.conf
           mv /tmp/pacman.conf /etc/pacman.conf
           cat >> /etc/pacman.conf <<EOF
           [options]

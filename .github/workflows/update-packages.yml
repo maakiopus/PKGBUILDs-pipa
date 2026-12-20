@@ -124,6 +124,10 @@ jobs:
         working-directory: ${{ env.SEED_DIR }}
         run: |
           set -euo pipefail
+          if [[ -s "$OUT_DIR/.build-failures" ]]; then
+            echo 'Not publishing because package builds failed'
+            exit 0
+          fi
           echo "Publishing to pipa-alarm branch: $TARGET_BRANCH"
           git config user.name 'pipa-ci[bot]'
           git config user.email 'pipa-ci@users.noreply.github.com'
