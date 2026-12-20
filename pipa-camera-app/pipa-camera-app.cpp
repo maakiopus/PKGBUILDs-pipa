@@ -13,14 +13,17 @@
 #include <libcamera/formats.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
 #include <iostream>
 #include <memory>
+#include <span>
 #include <mutex>
 #include <string>
 #include <sys/mman.h>
@@ -45,6 +48,9 @@ const Resolution kResolutions[] = {
 
 constexpr int kDefaultResolution = 2;
 constexpr int kDefaultCamera = 0;
+
+const int kFpsOptions[] = { 30, 60, 120 };
+constexpr int kDefaultFps = 1;
 
 enum class FocusMode {
 	Continuous,
@@ -100,7 +106,14 @@ private:
 	bool streaming_ = false;
 	bool hasFocus_ = false;
 	bool hasExposure_ = false;
-	std::atomic<bool> running_{ false };
+	bool hasFrameDuration_ = false;
+	int rotation_ = 0;
+	bool mirror_ = false;
+	int selectedFpsIndex_ = kDefaultFps;
+	std::mutex callbackMutex_;
+	std::condition_variable callbackCv_;
+	int callbacksInFlight_ = 0;
+	bool acceptingCallbacks_ = false;
 
 	struct BufferMap {
 		FrameBuffer *buffer;
@@ -111,7 +124,8 @@ private:
 
 	/* Shared UI/camera state */
 	std::mutex mutex_;
-	FrameData frame_;
+	FrameData frameSlots_[2];
+	int activeSlot_ = 0;
 	uint64_t displayedSequence_ = 0;
 	FocusMode focusMode_ = FocusMode::Continuous;
 	float manualLensPosition_ = 0.0f;
@@ -121,12 +135,16 @@ private:
 	int selectedCamera_ = kDefaultCamera;
 	int selectedResolution_ = kDefaultResolution;
 	bool suppressUi_ = false;
+	gint64 fpsLastTime_ = 0;
+	uint64_t fpsLastSequence_ = 0;
 
 	/* GTK state */
 	GtkApplication *app_ = nullptr;
 	GtkWidget *window_ = nullptr;
 	GtkWidget *cameraDrop_ = nullptr;
 	GtkWidget *resolutionDrop_ = nullptr;
+	GtkWidget *fpsDrop_ = nullptr;
+	GtkWidget *fpsLabel_ = nullptr;
 	GtkWidget *drawArea_ = nullptr;
 	GtkWidget *statusLabel_ = nullptr;
 	GtkWidget *afStateLabel_ = nullptr;
@@ -141,6 +159,8 @@ private:
 	bool smokeOk_ = false;
 	int smokeStep_ = 0;
 	guint smokeTimerId_ = 0;
+	uint64_t smokeStartSeq_ = 0;
+	gint64 smokeStartTime_ = 0;
 
 	/* ---------- camera helpers ---------- */
 
@@ -200,6 +220,7 @@ private:
 		bool autoExposure;
 		int exposureTime;
 		float analogueGain;
+		int fps;
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
 			focusMode = focusMode_;
@@ -207,8 +228,14 @@ private:
 			autoExposure = autoExposure_;
 			exposureTime = manualExposureTime_;
 			analogueGain = manualAnalogueGain_;
+			fps = kFpsOptions[selectedFpsIndex_];
 			if (focusMode_ == FocusMode::TriggerPending)
 				focusMode_ = FocusMode::Triggered;
+		}
+		if (hasFrameDuration_ && fps > 0) {
+			std::array<int64_t, 2> limits{ 1000000 / fps, 1000000 / fps };
+			req->controls().set(controls::FrameDurationLimits,
+					    std::span<const int64_t, 2>(limits));
 		}
 
 		if (hasFocus_) {
@@ -255,8 +282,22 @@ private:
 
 	void onRequestComplete(Request *req)
 	{
-		if (!running_.load(std::memory_order_acquire))
-			return;
+		{
+			std::lock_guard<std::mutex> lock(callbackMutex_);
+			if (!acceptingCallbacks_)
+				return;
+			callbacksInFlight_++;
+		}
+
+		struct InFlightGuard {
+			CameraApp *self;
+			~InFlightGuard()
+			{
+				std::lock_guard<std::mutex> lock(self->callbackMutex_);
+				self->callbacksInFlight_--;
+				self->callbackCv_.notify_all();
+			}
+		} guard{ this };
 
 		if (req->status() == Request::RequestComplete) {
 			FrameBuffer *fb = req->findBuffer(stream_);
@@ -268,10 +309,24 @@ private:
 				}
 			}
 			if (map && frameWidth_ > 0 && frameHeight_ > 0) {
-				FrameData next;
+				int writeSlot;
+				{
+					std::lock_guard<std::mutex> lock(mutex_);
+					writeSlot = 1 - activeSlot_;
+				}
+				FrameData &next = frameSlots_[writeSlot];
+				const size_t needed = static_cast<size_t>(frameWidth_) *
+						      frameHeight_ * 4;
+				if (next.pixels.size() != needed)
+					next.pixels.resize(needed);
 				next.width = frameWidth_;
 				next.height = frameHeight_;
-				next.pixels.resize(static_cast<size_t>(frameWidth_) * frameHeight_ * 4);
+				next.afState = -1;
+				next.focusFom = -1;
+				next.lensPosition = 0.0f;
+				next.exposureTime = 0;
+				next.analogueGain = 0.0f;
+
 				const uint8_t *src = static_cast<const uint8_t *>(map->data);
 				for (int y = 0; y < frameHeight_; y++) {
 					memcpy(next.pixels.data() +
@@ -293,16 +348,23 @@ private:
 					next.analogueGain = *value;
 
 				std::lock_guard<std::mutex> lock(mutex_);
-				next.sequence = frame_.sequence + 1;
-				frame_ = std::move(next);
+				next.sequence = frameSlots_[activeSlot_].sequence + 1;
+				activeSlot_ = writeSlot;
 			}
 		}
 
-		if (!running_.load(std::memory_order_acquire))
-			return;
+		{
+			std::lock_guard<std::mutex> lock(callbackMutex_);
+			if (!acceptingCallbacks_)
+				return;
+		}
 		req->reuse(Request::ReuseBuffers);
 		applyControls(req);
-		camera_->queueRequest(req);
+		std::lock_guard<std::mutex> lock(callbackMutex_);
+		if (!acceptingCallbacks_)
+			return;
+		if (camera_->queueRequest(req) < 0)
+			g_printerr("pipa-camera-app: queueRequest failed\n");
 	}
 
 	bool startStream()
@@ -347,6 +409,12 @@ private:
 		hasExposure_ = hasControl(controls::ExposureTime) &&
 			       hasControl(controls::ExposureTimeMode) &&
 			       hasControl(controls::AnalogueGainMode);
+		hasFrameDuration_ = hasControl(controls::FrameDurationLimits);
+		const auto location = camera_->properties().get(properties::Location);
+		const bool frontCamera = location &&
+					 *location == properties::LocationFront;
+		rotation_ = frontCamera ? 180 : 0;
+		mirror_ = frontCamera;
 		updateControlSensitivity();
 
 		stream_ = cfg.stream();
@@ -384,15 +452,38 @@ private:
 
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
-			frame_ = FrameData{};
+			const size_t needed = static_cast<size_t>(frameWidth_) *
+					      frameHeight_ * 4;
+			for (FrameData &slot : frameSlots_) {
+				slot.width = frameWidth_;
+				slot.height = frameHeight_;
+				slot.sequence = 0;
+				slot.afState = -1;
+				slot.focusFom = -1;
+				slot.lensPosition = 0.0f;
+				slot.exposureTime = 0;
+				slot.analogueGain = 0.0f;
+				if (slot.pixels.size() != needed)
+					slot.pixels.resize(needed);
+			}
+			activeSlot_ = 0;
 			displayedSequence_ = 0;
 		}
 
-		running_.store(true, std::memory_order_release);
+		{
+			std::lock_guard<std::mutex> lock(callbackMutex_);
+			acceptingCallbacks_ = true;
+		}
 		camera_->requestCompleted.connect(this, &CameraApp::onRequestComplete);
 		if (camera_->start() < 0) {
-			running_.store(false, std::memory_order_release);
 			camera_->requestCompleted.disconnect(this);
+			{
+				std::unique_lock<std::mutex> lock(callbackMutex_);
+				acceptingCallbacks_ = false;
+				callbackCv_.wait(lock, [this] {
+					return callbacksInFlight_ == 0;
+				});
+			}
 			setStatus("Failed to start camera");
 			stopStream(false);
 			return false;
@@ -400,7 +491,8 @@ private:
 		streaming_ = true;
 		for (auto &req : requests_) {
 			applyControls(req.get());
-			camera_->queueRequest(req.get());
+			if (camera_->queueRequest(req.get()) < 0)
+				g_printerr("pipa-camera-app: initial queueRequest failed\n");
 		}
 
 		char text[128];
@@ -414,13 +506,22 @@ private:
 
 	void stopStream(bool releaseCamera)
 	{
-		running_.store(false, std::memory_order_release);
+		{
+			std::lock_guard<std::mutex> lock(callbackMutex_);
+			acceptingCallbacks_ = false;
+		}
 		if (camera_ && streaming_) {
 			camera_->stop();
 			streaming_ = false;
 		}
 		if (camera_)
 			camera_->requestCompleted.disconnect(this);
+		{
+			std::unique_lock<std::mutex> lock(callbackMutex_);
+			callbackCv_.wait(lock, [this] {
+				return callbacksInFlight_ == 0;
+			});
+		}
 		requests_.clear();
 		for (const BufferMap &map : mappings_)
 			munmap(map.data, map.length);
@@ -433,6 +534,9 @@ private:
 		frameStride_ = 0;
 		hasFocus_ = false;
 		hasExposure_ = false;
+		hasFrameDuration_ = false;
+		rotation_ = 0;
+		mirror_ = false;
 		updateControlSensitivity();
 		if (releaseCamera && camera_ && acquired_) {
 			camera_->release();
@@ -465,11 +569,12 @@ private:
 		FrameData snapshot;
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
-			if (frame_.pixels.empty()) {
+			const FrameData &frame = frameSlots_[activeSlot_];
+			if (frame.pixels.empty() || frame.sequence == 0) {
 				setStatus("No frame to capture");
 				return;
 			}
-			snapshot = frame_;
+			snapshot = frame;
 		}
 
 		GdkPixbuf *pixbuf = gdk_pixbuf_new(GDK_COLORSPACE_RGB, FALSE, 8,
@@ -481,14 +586,18 @@ private:
 		const int rowstride = gdk_pixbuf_get_rowstride(pixbuf);
 		guchar *dst = gdk_pixbuf_get_pixels(pixbuf);
 		for (int y = 0; y < snapshot.height; y++) {
+			const int sy = rotation_ == 180 ?
+				       snapshot.height - 1 - y : y;
 			const uint8_t *src = snapshot.pixels.data() +
-					     static_cast<size_t>(y) * snapshot.width * 4;
+					     static_cast<size_t>(sy) * snapshot.width * 4;
 			guchar *row = dst + static_cast<size_t>(y) * rowstride;
 			for (int x = 0; x < snapshot.width; x++) {
 				/* XRGB8888 is B,G,R,X in memory. */
-				row[x * 3 + 0] = src[x * 4 + 2];
-				row[x * 3 + 1] = src[x * 4 + 1];
-				row[x * 3 + 2] = src[x * 4 + 0];
+				const int sx = rotation_ == 180 ?
+					       snapshot.width - 1 - x : x;
+				row[x * 3 + 0] = src[sx * 4 + 2];
+				row[x * 3 + 1] = src[sx * 4 + 1];
+				row[x * 3 + 2] = src[sx * 4 + 0];
 			}
 		}
 
@@ -496,12 +605,19 @@ private:
 		std::string dir = pictures ? pictures : (std::string(g_get_home_dir()) + "/Pictures");
 		dir += "/Camera";
 		g_mkdir_with_parents(dir.c_str(), 0755);
-		char stamp[32];
-		time_t now = time(nullptr);
+		struct timespec now;
+		clock_gettime(CLOCK_REALTIME, &now);
 		struct tm tm;
-		localtime_r(&now, &tm);
+		localtime_r(&now.tv_sec, &tm);
+		char stamp[48];
 		strftime(stamp, sizeof(stamp), "%Y-%m-%d %H-%M-%S", &tm);
-		std::string path = dir + "/Pipa Camera " + stamp + ".png";
+		snprintf(stamp + strlen(stamp), sizeof(stamp) - strlen(stamp),
+			 ".%03ld", now.tv_nsec / 1000000);
+		std::string base = dir + "/Pipa Camera " + stamp;
+		std::string path = base + ".png";
+		for (int suffix = 1; g_file_test(path.c_str(), G_FILE_TEST_EXISTS);
+		     suffix++)
+			path = base + "-" + std::to_string(suffix) + ".png";
 		GError *error = nullptr;
 		if (!gdk_pixbuf_save(pixbuf, path.c_str(), "png", &error, NULL)) {
 			setStatus(std::string("Save failed: ") + (error ? error->message : "unknown"));
@@ -516,7 +632,13 @@ private:
 
 	static void onActivate(GtkApplication *app, gpointer data)
 	{
-		static_cast<CameraApp *>(data)->createWindow(app);
+		CameraApp *self = static_cast<CameraApp *>(data);
+		if (self->window_) {
+			gtk_window_present(GTK_WINDOW(self->window_));
+			return;
+		}
+		self->destroyed_ = false;
+		self->createWindow(app);
 	}
 
 	static void onWindowDestroy(GtkWidget *, gpointer data)
@@ -541,6 +663,11 @@ private:
 		}
 		self->stopStream(true);
 		self->manager_.stop();
+		self->window_ = nullptr;
+		self->cameraDrop_ = nullptr;
+		self->resolutionDrop_ = nullptr;
+		self->fpsDrop_ = nullptr;
+		self->fpsLabel_ = nullptr;
 	}
 
 	static void onCameraChanged(GObject *obj, GParamSpec *, gpointer data)
@@ -563,6 +690,19 @@ private:
 		if (selected == GTK_INVALID_LIST_POSITION)
 			return;
 		self->selectResolution(static_cast<int>(selected));
+	}
+
+	static void onFpsChanged(GObject *obj, GParamSpec *, gpointer data)
+	{
+		CameraApp *self = static_cast<CameraApp *>(data);
+		if (self->suppressUi_)
+			return;
+		guint selected = gtk_drop_down_get_selected(GTK_DROP_DOWN(obj));
+		if (selected == GTK_INVALID_LIST_POSITION ||
+		    selected >= G_N_ELEMENTS(kFpsOptions))
+			return;
+		std::lock_guard<std::mutex> lock(self->mutex_);
+		self->selectedFpsIndex_ = static_cast<int>(selected);
 	}
 
 	static void onAfOnceClicked(GtkButton *, gpointer data)
@@ -617,10 +757,11 @@ private:
 			std::lock_guard<std::mutex> lock(self->mutex_);
 			self->autoExposure_ = active;
 			if (!active) {
-				if (self->frame_.exposureTime > 0)
-					self->manualExposureTime_ = self->frame_.exposureTime;
-				if (self->frame_.analogueGain > 0.0f)
-					self->manualAnalogueGain_ = self->frame_.analogueGain;
+				const FrameData &frame = self->frameSlots_[self->activeSlot_];
+				if (frame.exposureTime > 0)
+					self->manualExposureTime_ = frame.exposureTime;
+				if (frame.analogueGain > 0.0f)
+					self->manualAnalogueGain_ = frame.analogueGain;
 			}
 		}
 		self->suppressUi_ = true;
@@ -647,22 +788,25 @@ private:
 		cairo_paint(cr);
 
 		std::lock_guard<std::mutex> lock(self->mutex_);
-		if (self->frame_.pixels.empty() || self->frame_.width <= 0)
+		FrameData &frame = self->frameSlots_[self->activeSlot_];
+		if (frame.pixels.empty() || frame.width <= 0)
 			return;
 		cairo_surface_t *surface = cairo_image_surface_create_for_data(
-			self->frame_.pixels.data(), CAIRO_FORMAT_RGB24,
-			self->frame_.width, self->frame_.height,
-			self->frame_.width * 4);
+			frame.pixels.data(), CAIRO_FORMAT_RGB24,
+			frame.width, frame.height, frame.width * 4);
 		if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
 			cairo_surface_destroy(surface);
 			return;
 		}
-		const double scale = std::min(static_cast<double>(width) / self->frame_.width,
-					      static_cast<double>(height) / self->frame_.height);
-		const double drawW = self->frame_.width * scale;
-		const double drawH = self->frame_.height * scale;
-		cairo_translate(cr, (width - drawW) / 2.0, (height - drawH) / 2.0);
+		const double scale = std::min(static_cast<double>(width) / frame.width,
+					      static_cast<double>(height) / frame.height);
+		cairo_translate(cr, width / 2.0, height / 2.0);
 		cairo_scale(cr, scale, scale);
+		if (self->rotation_ == 180)
+			cairo_scale(cr, -1.0, -1.0);
+		if (self->mirror_)
+			cairo_scale(cr, -1.0, 1.0);
+		cairo_translate(cr, -frame.width / 2.0, -frame.height / 2.0);
 		cairo_set_source_surface(cr, surface, 0, 0);
 		cairo_paint(cr);
 		cairo_surface_destroy(surface);
@@ -691,16 +835,17 @@ private:
 
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
+			const FrameData &frame = frameSlots_[activeSlot_];
 			hasFocus = hasFocus_;
-			seq = frame_.sequence;
+			seq = frame.sequence;
 			if (seq != displayedSequence_ && seq != 0) {
 				displayedSequence_ = seq;
 				newFrame = true;
 			}
-			afState = frame_.afState;
-			lens = frame_.lensPosition;
-			exposure = frame_.exposureTime;
-			gain = frame_.analogueGain;
+			afState = frame.afState;
+			lens = frame.lensPosition;
+			exposure = frame.exposureTime;
+			gain = frame.analogueGain;
 			autoExposure = autoExposure_;
 			manualExposure = manualExposureTime_;
 			manualGain = manualAnalogueGain_;
@@ -709,6 +854,20 @@ private:
 
 		if (newFrame)
 			gtk_widget_queue_draw(drawArea_);
+
+		gint64 now = g_get_monotonic_time();
+		if (fpsLastTime_ == 0 || seq < fpsLastSequence_) {
+			fpsLastTime_ = now;
+			fpsLastSequence_ = seq;
+		} else if (now - fpsLastTime_ >= 500000) {
+			const double elapsed = (now - fpsLastTime_) / 1000000.0;
+			const double fps = (seq - fpsLastSequence_) / elapsed;
+			char fpsText[64];
+			snprintf(fpsText, sizeof(fpsText), "FPS: %.1f", fps);
+			gtk_label_set_text(GTK_LABEL(fpsLabel_), fpsText);
+			fpsLastTime_ = now;
+			fpsLastSequence_ = seq;
+		}
 
 		char text[128];
 		if (hasFocus) {
@@ -773,8 +932,9 @@ private:
 				focusMode_ = FocusMode::Manual;
 				manualLensPosition_ = 300.0f;
 				autoExposure_ = false;
-				manualExposureTime_ = 60000;
+				manualExposureTime_ = 30000;
 				manualAnalogueGain_ = 10.0f;
+				selectedFpsIndex_ = 0;
 			}
 			scheduleSmokeStep(1500);
 			return;
@@ -792,13 +952,14 @@ private:
 			int afState = -1;
 			{
 				std::lock_guard<std::mutex> lock(mutex_);
-				lens = static_cast<int>(std::lround(frame_.lensPosition));
-				exposure = frame_.exposureTime;
-				gain = frame_.analogueGain;
-				afState = frame_.afState;
+				const FrameData &frame = frameSlots_[activeSlot_];
+				lens = static_cast<int>(std::lround(frame.lensPosition));
+				exposure = frame.exposureTime;
+				gain = frame.analogueGain;
+				afState = frame.afState;
 			}
 			smokeOk_ = hasFocus_ && std::abs(lens - 300) <= 3 &&
-				   std::abs(exposure - 60000) <= 4000 &&
+				   std::abs(exposure - 30000) <= 2500 &&
 				   std::abs(gain - 10.0f) <= 0.5f;
 			g_printerr("smoke controls: focus=%d lens=%d exposure=%d gain=%.2f afState=%d result=%s\n",
 				   hasFocus_ ? 1 : 0, lens, exposure, gain, afState,
@@ -812,18 +973,56 @@ private:
 			scheduleSmokeStep(1500);
 			return;
 		}
+		if (smokeStep_ == 3) {
+			int width = 0;
+			int height = 0;
+			{
+				std::lock_guard<std::mutex> lock(mutex_);
+				const FrameData &frame = frameSlots_[activeSlot_];
+				width = frame.width;
+				height = frame.height;
+			}
+			const bool resOk = width == 3840 && height == 2160;
+			smokeOk_ = smokeOk_ && resOk;
+			g_printerr("smoke 4k: width=%d height=%d result=%s\n", width, height,
+				   resOk ? "PASS" : "FAIL");
+			if (!resOk) {
+				gtk_window_close(GTK_WINDOW(window_));
+				return;
+			}
+			{
+				std::lock_guard<std::mutex> lock(mutex_);
+				autoExposure_ = true;
+				selectedFpsIndex_ = 1;
+			}
+			smokeStep_ = 4;
+			selectResolution(1);
+			scheduleSmokeStep(1500);
+			return;
+		}
+		if (smokeStep_ == 4) {
+			std::lock_guard<std::mutex> lock(mutex_);
+			smokeStartSeq_ = frameSlots_[activeSlot_].sequence;
+			smokeStartTime_ = g_get_monotonic_time();
+			smokeStep_ = 5;
+			scheduleSmokeStep(1000);
+			return;
+		}
 
-		int width = 0;
-		int height = 0;
+		uint64_t endSeq;
+		gint64 now = g_get_monotonic_time();
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
-			width = frame_.width;
-			height = frame_.height;
+			endSeq = frameSlots_[activeSlot_].sequence;
 		}
-		const bool resOk = width == 3840 && height == 2160;
-		smokeOk_ = smokeOk_ && resOk;
-		g_printerr("smoke 4k: width=%d height=%d result=%s\n", width, height,
-			   resOk ? "PASS" : "FAIL");
+		const double elapsed = (now - smokeStartTime_) / 1000000.0;
+		const double fps = elapsed > 0.0 ?
+			(static_cast<double>(endSeq - smokeStartSeq_) / elapsed) : 0.0;
+		const bool fpsOk = fps >= 50.0;
+		smokeOk_ = smokeOk_ && fpsOk;
+		g_printerr("smoke 60fps: frames=%llu elapsed=%.2f fps=%.1f result=%s\n",
+			   static_cast<unsigned long long>(endSeq - smokeStartSeq_),
+			   elapsed, fps, fpsOk ? "PASS" : "FAIL");
 		g_printerr("smoke: result=%s\n", smokeOk_ ? "PASS" : "FAIL");
 		gtk_window_close(GTK_WINDOW(window_));
 	}
@@ -885,6 +1084,18 @@ private:
 		resolutionDrop_ = gtk_drop_down_new(G_LIST_MODEL(resList), nullptr);
 		gtk_box_append(GTK_BOX(top), makeLabel("Resolution:"));
 		gtk_box_append(GTK_BOX(top), resolutionDrop_);
+
+		GtkStringList *fpsList = gtk_string_list_new(nullptr);
+		for (int fpsOption : kFpsOptions) {
+			char label[16];
+			snprintf(label, sizeof(label), "%d fps", fpsOption);
+			gtk_string_list_append(fpsList, label);
+		}
+		fpsDrop_ = gtk_drop_down_new(G_LIST_MODEL(fpsList), nullptr);
+		gtk_box_append(GTK_BOX(top), makeLabel("FPS:"));
+		gtk_box_append(GTK_BOX(top), fpsDrop_);
+		fpsLabel_ = makeLabel("FPS: -");
+		gtk_box_append(GTK_BOX(top), fpsLabel_);
 
 		/* Viewfinder */
 		drawArea_ = gtk_drawing_area_new();
@@ -954,6 +1165,8 @@ private:
 				 G_CALLBACK(onCameraChanged), this);
 		g_signal_connect(resolutionDrop_, "notify::selected",
 				 G_CALLBACK(onResolutionChanged), this);
+		g_signal_connect(fpsDrop_, "notify::selected",
+				 G_CALLBACK(onFpsChanged), this);
 		g_signal_connect(window_, "destroy", G_CALLBACK(onWindowDestroy), this);
 
 		selectedCamera_ = defaultCameraIndex;
@@ -963,6 +1176,8 @@ private:
 						   selectedCamera_);
 			gtk_drop_down_set_selected(GTK_DROP_DOWN(resolutionDrop_),
 						   selectedResolution_);
+			gtk_drop_down_set_selected(GTK_DROP_DOWN(fpsDrop_),
+						   selectedFpsIndex_);
 			suppressUi_ = false;
 			camera_ = cameras_[selectedCamera_];
 		}
