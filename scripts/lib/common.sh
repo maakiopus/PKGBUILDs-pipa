@@ -68,16 +68,36 @@ init_rootfs() {
     log "Unpacked ALARM rootfs into $rootfs"
 }
 
+# Insert a local repository before the ALARM repositories. pacman selects the
+# first repository containing a package name regardless of version; appending
+# would prefer ALARM packages (e.g. pipewire-audio) over locally rebuilt ones.
+prepend_repo() {
+    local conf="$1" name="$2" dir="$3" tmp
+    tmp="$(mktemp)"
+    awk -v name="$name" -v dir="$dir" '
+        BEGIN { done = 0 }
+        /^\[[^]]+\][[:space:]]*$/ {
+            if (!done && $0 !~ /^\[options\][[:space:]]*$/) {
+                printf "[%s]\nSigLevel = Optional TrustAll\nServer = file://%s\n\n", name, dir
+                done = 1
+            }
+        }
+        { print }
+        END {
+            if (!done)
+                printf "\n[%s]\nSigLevel = Optional TrustAll\nServer = file://%s\n", name, dir
+        }
+    ' "$conf" > "$tmp"
+    mv "$tmp" "$conf"
+}
+
 # Add the staged pipa repo and make package installs non-flashing.
 configure_rootfs() {
     local rootfs="$1" repo_dir="$2" repo_name="$3"
     [[ -d "$rootfs/etc" && -d "$repo_dir" ]] || die "bad rootfs or repo dir"
 
+    prepend_repo "$rootfs/etc/pacman.conf" "$repo_name" "$repo_dir"
     cat >> "$rootfs/etc/pacman.conf" <<EOF
-
-[$repo_name]
-SigLevel = Optional TrustAll
-Server = file://$repo_dir
 
 [options]
 NoExtract = usr/share/libalpm/hooks/*

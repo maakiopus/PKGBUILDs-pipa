@@ -78,12 +78,24 @@ jobs:
         if: steps.base_check.outputs.changed == 'true'
         run: |
           set -euo pipefail
+          # pacman gives the first repository with a package name precedence
+          # regardless of version, so put pipa-alarm before ALARM repos.
+          awk -v dir="$REPO_DIR" '
+            BEGIN { done = 0 }
+            /^\[[^]]+\][[:space:]]*$/ {
+              if (!done && $0 !~ /^\[options\][[:space:]]*$/) {
+                printf "[pipa-alarm]\nSigLevel = Optional TrustAll\nServer = file://%s\n\n", dir
+                done = 1
+              }
+            }
+            { print }
+            END {
+              if (!done)
+                printf "\n[pipa-alarm]\nSigLevel = Optional TrustAll\nServer = file://%s\n", dir
+            }
+          ' /etc/pacman.conf > /tmp/pacman.conf
+          mv /tmp/pacman.conf /etc/pacman.conf
           cat >> /etc/pacman.conf <<EOF
-
-          [pipa-alarm]
-          SigLevel = Optional TrustAll
-          Server = file://$REPO_DIR
-
           [options]
           DisableSandbox
           EOF
