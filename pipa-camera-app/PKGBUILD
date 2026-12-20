@@ -1,7 +1,7 @@
 pkgname=pipa-camera-app
 pkgdesc="Simple libcamera client for Xiaomi Pad 6 with manual focus/exposure and high-resolution modes"
 pkgver=0.1.0
-pkgrel=1
+pkgrel=2
 url="https://github.com/maakiopus/PKGBUILDs-pipa"
 license=('GPL-2.0-or-later')
 arch=('aarch64')
@@ -12,7 +12,7 @@ source=(
 	'pipa-camera-app.desktop'
 )
 sha512sums=(
-	'fb33342cc0fa0c88d878b6656d3cd4af8de00462e15bcdc06db0dad795a40f54dfe05e89052933b352dc4ec4b21a6615bea0a3d9bfe8e457d93b41ff6a1ce31c'
+	'36a7ff428e55af089092629ffb35cb5d693f272d1c573f4db38186d6ffaa4c8f8e9ef7fac87d58fa3cf1eee0e3c91dc8828109960ee34ffefa66275b7fca9f7d'
 	'2400d9d676a4525f1bcf6c4fd668dc60b778766c462f55e39edb01dd1457cd44364481b7e54c4330617f46045ef2c2aa0cafd23203d0bbe4ef04c741a7d340e0'
 )
 
