@@ -5,6 +5,7 @@ version: 1
 algorithms:
   - BlackLevel:
       blackLevel: 4096
+  - Af:
   - Awb:
   - Adjust:
   - Agc:
