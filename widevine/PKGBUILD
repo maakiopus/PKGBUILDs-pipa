@@ -14,7 +14,7 @@ _lacros_version=128.0.6613.137
 pkgname=widevine
 pkgdesc='A browser plugin designed for the viewing of premium video content.  System-wide installation with automated registering for chromium and firefox.'
 pkgver=4.10.2710.0
-pkgrel=8
+pkgrel=9
 arch=('x86_64' 'aarch64' 'armv7h')
 url='https://www.widevine.com/'
 license=('custom')
@@ -81,6 +81,9 @@ prepare() {
   # Create shell file to add widevine plugin to firefox system-wide plugins
   echo 'MOZ_GMP_PATH="$MOZ_GMP_PATH${MOZ_GMP_PATH:+:}/opt/WidevineCdm/firefox/gmp-widevinecdm/system-installed"' > firefox_widevine.sh
   echo "export MOZ_GMP_PATH" >> firefox_widevine.sh
+
+  # Expose the system-installed Widevine GMP to graphical sessions (systemd user)
+  echo 'MOZ_GMP_PATH=${MOZ_GMP_PATH:+$MOZ_GMP_PATH:}/opt/WidevineCdm/firefox/gmp-widevinecdm/system-installed' > 30-widevine.conf
 }
 
 build() {
@@ -132,4 +135,5 @@ package() {
   ln -s "../../../chromium/manifest.json" "${pkgdir}/opt/WidevineCdm/firefox/gmp-widevinecdm/system-installed/manifest.json"
   install -Dm644 widevine.js -t "${pkgdir}/usr/lib/firefox/browser/defaults/preferences/"
   install -Dm644 firefox_widevine.sh -t "${pkgdir}/etc/profile.d/"
+  install -Dm644 30-widevine.conf -t "${pkgdir}/usr/lib/environment.d/"
 }
