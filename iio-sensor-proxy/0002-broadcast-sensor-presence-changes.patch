@@ -1,0 +1,104 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Maaki <maaki@localhost>
+Date: Sat, 19 Dec 2026 21:00:00 +0530
+Subject: [PATCH] iio-sensor-proxy: broadcast sensor presence changes
+
+send_driver_changed_dbus_event() only sends PropertiesChanged to clients
+that already claimed the sensor. Clients that connected before sensor
+discovery (such as Mutter's MetaOrientationManager) keep a cached
+HasAccelerometer=false and never learn the sensor appeared, unless they
+happened to claim before discovery. If orientation-lock is set at login,
+Mutter does not claim, so GNOME's panel-orientation-managed stays false
+and the Auto Rotate toggle never appears.
+
+Broadcast the Has* presence property to all D-Bus peers when a driver
+is added or removed, and once after initial discovery completes, without
+exposing orientation/measurement values to unclaimed clients. Claimed
+clients still get their existing unicast notification.
+---
+ src/iio-sensor-proxy.c | 56 ++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 56 insertions(+)
+
+--- a/src/iio-sensor-proxy.c
++++ b/src/iio-sensor-proxy.c
+@@ -374,9 +374,61 @@
+ }
+ 
+ static void
++send_driver_changed_broadcast (SensorData *data,
++			       DriverType  driver_type)
++{
++	const char *property_name;
++	const char *interface_name;
++	const char *object_path;
++	gboolean present;
++	GVariantBuilder props_builder;
++	GVariant *props_changed;
++
++	switch (driver_type) {
++	case DRIVER_TYPE_ACCEL:
++		property_name = "HasAccelerometer";
++		present = driver_type_exists (data, DRIVER_TYPE_ACCEL);
++		break;
++	case DRIVER_TYPE_LIGHT:
++		property_name = "HasAmbientLight";
++		present = driver_type_exists (data, DRIVER_TYPE_LIGHT);
++		break;
++	case DRIVER_TYPE_PROXIMITY:
++		property_name = "HasProximity";
++		present = driver_type_exists (data, DRIVER_TYPE_PROXIMITY);
++		break;
++	case DRIVER_TYPE_COMPASS:
++		property_name = "HasCompass";
++		present = driver_type_exists (data, DRIVER_TYPE_COMPASS);
++		break;
++	default:
++		g_assert_not_reached ();
++		return;
++	}
++
++	interface_name = driver_type == DRIVER_TYPE_COMPASS ?
++		SENSOR_PROXY_COMPASS_IFACE_NAME : SENSOR_PROXY_IFACE_NAME;
++	object_path = driver_type == DRIVER_TYPE_COMPASS ?
++		SENSOR_PROXY_COMPASS_DBUS_PATH : SENSOR_PROXY_DBUS_PATH;
++
++	g_variant_builder_init (&props_builder, G_VARIANT_TYPE ("a{sv}"));
++	g_variant_builder_add (&props_builder, "{sv}", property_name,
++			       g_variant_new_boolean (present));
++	props_changed = g_variant_new ("(s@a{sv}@as)", interface_name,
++				       g_variant_builder_end (&props_builder),
++				       g_variant_new_strv (NULL, 0));
++
++	g_dbus_connection_emit_signal (data->connection, NULL, object_path,
++				       "org.freedesktop.DBus.Properties",
++				       "PropertiesChanged", props_changed, NULL);
++}
++
++static void
+ send_driver_changed_dbus_event (SensorData   *data,
+ 				DriverType    driver_type)
+ {
++	send_driver_changed_broadcast (data, driver_type);
++
+ 	if (driver_type == DRIVER_TYPE_ACCEL)
+ 		send_dbus_event (data, PROP_HAS_ACCELEROMETER);
+ 	else if (driver_type == DRIVER_TYPE_LIGHT)
+@@ -786,6 +838,15 @@
+ 
+ 	send_dbus_event (data, PROP_ALL);
+ 	send_dbus_event (data, PROP_ALL_COMPASS);
++
++	/* The bus name is owned before discovery runs, so clients may have
++	 * fetched properties while discovery was in progress (libssc sync
++	 * calls iterate the main context). Broadcast the final presence
++	 * state to all peers, including clients that have not claimed yet. */
++	for (i = 0; i < NUM_SENSOR_TYPES; i++) {
++		if (driver_type_exists (data, i))
++			send_driver_changed_broadcast (data, i);
++	}
+ 	return;
+ 
+ bail:
+-- 
+2.52.0
+
