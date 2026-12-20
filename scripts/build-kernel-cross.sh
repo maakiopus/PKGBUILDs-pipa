@@ -62,26 +62,57 @@ mapfile -t _vals < <(bash -c '
     source "$1" >/dev/null 2>&1
     printf "%s\n" "$pkgbase" "$pkgver" "$pkgrel" "$_srcname"
     printf "%s\n" "${source[@]}"
+    printf -- "--SUMS--\n"
+    printf "%s\n" "${sha512sums[@]}"
 ' _ "$PKGBUILD")
 pkgbase="${_vals[0]:-}"
 pkgver="${_vals[1]:-}"
 pkgrel="${_vals[2]:-}"
 srcname="${_vals[3]:-}"
-sources=("${_vals[@]:4}")
+marker=$(printf '%s\n' "${_vals[@]}" | grep -nx -- '--SUMS--' | cut -d: -f1)
+(( marker > 4 )) || die "failed to parse PKGBUILD sha512sums"
+sources=("${_vals[@]:4:marker-5}")
+sums=("${_vals[@]:marker}")
 [[ -n "$pkgbase" && -n "$pkgver" && -n "$pkgrel" && -n "$srcname" ]] || die "failed to parse PKGBUILD"
 (( ${#sources[@]} )) || die "PKGBUILD has no sources"
+(( ${#sources[@]} == ${#sums[@]} )) || die "PKGBUILD source/sha512sums count mismatch"
 
 BUILD_DIR="${BUILD_DIR:-$ROOT_DIR/build/$pkgbase}"
 WORK_DIR="${WORK_DIR:-$ROOT_DIR/build/${pkgbase}-pkgwork}"
+PATCH_DIR="${PATCH_DIR:-$ROOT_DIR/build/${pkgbase}-patches}"
 
 # First source is the kernel tarball ("name::url" renames handled). Later
-# *.patch entries apply to the extracted tree, in source order.
+# *.patch entries apply to the extracted tree, in source order. A remote
+# patch archive with an apply.sh/series pair (e.g. linux-pipa-patches) is
+# extracted and its series applied first.
 archive_url="${sources[0]##*::}"
 tarball="$SRC_DEST/${archive_url##*/}"
+kernel_sum="${sums[0]:-SKIP}"
 patches=()
-for entry in "${sources[@]:1}"; do
-    case "${entry%%::*}" in
-        *.patch) patches+=("${entry%%::*}") ;;
+patch_archive_file=""
+patch_archive_url=""
+patch_archive_sum=""
+for idx in "${!sources[@]}"; do
+    (( idx == 0 )) && continue
+    entry="${sources[$idx]}"
+    if [[ "$entry" == *"::"* ]]; then
+        name="${entry%%::*}"
+        url="${entry#*::}"
+    else
+        name="${entry##*/}"
+        url="$entry"
+    fi
+    case "$name" in
+        *.patch)
+            patches+=("$name")
+            ;;
+        *.tar.gz|*.tar.xz|*.tar.zst|*.tgz)
+            [[ "$url" == *"://"* ]] || continue
+            [[ -z "$patch_archive_file" ]] || die "multiple patch archives not supported"
+            patch_archive_file="$SRC_DEST/$name"
+            patch_archive_url="$url"
+            patch_archive_sum="${sums[$idx]}"
+            ;;
     esac
 done
 
@@ -92,14 +123,13 @@ if (( SKIP_BUILD == 0 )); then
     # SKIP means a mutable branch archive: always re-fetch (ccache keeps the
     # rebuild cheap). Downloads land in a temp file first so a failed or
     # corrupt fetch never poisons the cache.
-    sum0="$(bash -c 'source "$1" >/dev/null 2>&1; printf %s "${sha512sums[0]:-SKIP}"' _ "$PKGBUILD")"
     need_download=0
     if [[ ! -f "$tarball" ]]; then
         need_download=1
-    elif [[ "$sum0" == SKIP ]]; then
+    elif [[ "$kernel_sum" == SKIP ]]; then
         need_download=1
         log "source checksum is SKIP (mutable archive); refreshing $tarball"
-    elif [[ "$(sha512sum "$tarball" | cut -d' ' -f1)" != "$sum0" ]]; then
+    elif [[ "$(sha512sum "$tarball" | cut -d' ' -f1)" != "$kernel_sum" ]]; then
         need_download=1
         log "cached tarball failed checksum; re-downloading"
     fi
@@ -107,17 +137,43 @@ if (( SKIP_BUILD == 0 )); then
         log "downloading $archive_url"
         tmp_tarball="$tarball.tmp.$$"
         curl -fsSL --retry 3 -o "$tmp_tarball" "$archive_url"
-        if [[ "$sum0" != SKIP && "$(sha512sum "$tmp_tarball" | cut -d' ' -f1)" != "$sum0" ]]; then
+        if [[ "$kernel_sum" != SKIP && "$(sha512sum "$tmp_tarball" | cut -d' ' -f1)" != "$kernel_sum" ]]; then
             rm -f "$tmp_tarball"
             die "downloaded tarball checksum mismatch: $archive_url"
         fi
         mv "$tmp_tarball" "$tarball"
     fi
 
-    # Stamp the build tree with tarball + patch hashes. Any mismatch (new
-    # version, changed patch set, half-applied patches) forces re-extract
-    # instead of silently building a stale or unpatched tree.
+    if [[ -n "$patch_archive_file" ]]; then
+        need_download=0
+        if [[ ! -f "$patch_archive_file" ]]; then
+            need_download=1
+        elif [[ "$patch_archive_sum" == SKIP ]]; then
+            need_download=1
+            log "patch archive checksum is SKIP (mutable archive); refreshing $patch_archive_file"
+        elif [[ "$(sha512sum "$patch_archive_file" | cut -d' ' -f1)" != "$patch_archive_sum" ]]; then
+            need_download=1
+            log "cached patch archive failed checksum; re-downloading"
+        fi
+        if (( need_download )); then
+            log "downloading $patch_archive_url"
+            tmp_archive="$patch_archive_file.tmp.$$"
+            curl -fsSL --retry 3 -o "$tmp_archive" "$patch_archive_url"
+            if [[ "$patch_archive_sum" != SKIP && "$(sha512sum "$tmp_archive" | cut -d' ' -f1)" != "$patch_archive_sum" ]]; then
+                rm -f "$tmp_archive"
+                die "downloaded patch archive checksum mismatch: $patch_archive_url"
+            fi
+            mv "$tmp_archive" "$patch_archive_file"
+        fi
+    fi
+
+    # Stamp the build tree with tarball + patch archive + patch hashes. Any
+    # mismatch (new version, changed patch set, half-applied patches) forces
+    # re-extract instead of silently building a stale or unpatched tree.
     stamp="$srcname $(sha512sum "$tarball" | cut -d' ' -f1)"
+    if [[ -n "$patch_archive_file" ]]; then
+        stamp+=" patches:$(sha512sum "$patch_archive_file" | cut -d' ' -f1)"
+    fi
     for p in "${patches[@]}"; do
         stamp+=" $p:$(sha512sum "$PKGBUILD_DIR/$p" | cut -d' ' -f1)"
     done
@@ -137,9 +193,17 @@ if (( SKIP_BUILD == 0 )); then
     # Patches apply once, on the freshly extracted tree; the stamp is written
     # only after every patch succeeds.
     if (( fresh )); then
+        if [[ -n "$patch_archive_file" ]]; then
+            log "extracting patch archive $(basename "$patch_archive_file")"
+            rm -rf "$PATCH_DIR"
+            mkdir -p "$PATCH_DIR"
+            tar -xf "$patch_archive_file" -C "$PATCH_DIR"
+            log "applying patch series from $PATCH_DIR"
+            sh "$PATCH_DIR/apply.sh" "$BUILD_DIR"
+        fi
         for p in "${patches[@]}"; do
             log "applying $p"
-            patch -p1 -i "$PKGBUILD_DIR/$p"
+            patch -d "$BUILD_DIR" -p1 -i "$PKGBUILD_DIR/$p"
         done
         printf '%s\n' "$stamp" > "$stamp_file"
     fi
