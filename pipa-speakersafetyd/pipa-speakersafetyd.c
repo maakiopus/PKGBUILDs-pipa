@@ -81,13 +81,13 @@ static struct config cfg = {
 	.rms_tau = 0.15,
 };
 
-// Output channel/slot order is the DT order: slot 0 = @34 (top-left),
-// slot 1 = @35 (bottom-left), slot 2 = @36 (top-right),
+// Output channel/slot order is the DT order: slot 0 = @34 (bottom-left),
+// slot 1 = @35 (top-left), slot 2 = @36 (top-right),
 // slot 3 = @37 (bottom-right). ALSA channel suffix comes from
 // awinic,audio-channel in the DTS.
 static struct speaker speakers[] = {
-	{ .name = "top-left", .i2c_path = "/dev/i2c-3", .i2c_addr = 0x34, .alsa_chan = 2, .fd = -1, .last_ctl = -1 },
-	{ .name = "bottom-left", .i2c_path = "/dev/i2c-3", .i2c_addr = 0x35, .alsa_chan = 3, .fd = -1, .last_ctl = -1 },
+	{ .name = "bottom-left", .i2c_path = "/dev/i2c-3", .i2c_addr = 0x34, .alsa_chan = 2, .fd = -1, .last_ctl = -1 },
+	{ .name = "top-left", .i2c_path = "/dev/i2c-3", .i2c_addr = 0x35, .alsa_chan = 3, .fd = -1, .last_ctl = -1 },
 	{ .name = "top-right", .i2c_path = "/dev/i2c-1", .i2c_addr = 0x36, .alsa_chan = 0, .fd = -1, .last_ctl = -1 },
 	{ .name = "bottom-right", .i2c_path = "/dev/i2c-1", .i2c_addr = 0x37, .alsa_chan = 1, .fd = -1, .last_ctl = -1 },
 };

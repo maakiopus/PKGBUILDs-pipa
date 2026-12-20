@@ -58,15 +58,15 @@ enum SpeakerSide {
 }
 
 // Output channels 0..3 drive the four amp TDM slots in DT order:
-// slot 0 = @34 left column, slot 1 = @35 left column,
-// slot 2 = @36 right column, slot 3 = @37 right column in landscape cam-up.
+// slot 0 = @34 bottom-left, slot 1 = @35 top-left,
+// slot 2 = @36 top-right, slot 3 = @37 bottom-right in landscape cam-up.
 // Values are the stereo side sent to each corner for each display transform.
 fn speaker_routes(transform: u8) -> [SpeakerSide; 4] {
     use SpeakerSide::{Left, Right};
     match transform {
-        0 => [Right, Left, Right, Left],
+        0 => [Left, Right, Right, Left],
         1 => [Right, Right, Left, Left],
-        2 => [Left, Right, Left, Right],
+        2 => [Right, Left, Left, Right],
         3 => [Left, Left, Right, Right],
         _ => [Left, Left, Right, Right],
     }
@@ -559,9 +559,9 @@ mod tests {
     #[test]
     fn speaker_routes_match_all_wl_transforms() {
         use SpeakerSide::{Left, Right};
-        assert_eq!(speaker_routes(0), [Right, Left, Right, Left]);
+        assert_eq!(speaker_routes(0), [Left, Right, Right, Left]);
         assert_eq!(speaker_routes(1), [Right, Right, Left, Left]);
-        assert_eq!(speaker_routes(2), [Left, Right, Left, Right]);
+        assert_eq!(speaker_routes(2), [Right, Left, Left, Right]);
         assert_eq!(speaker_routes(3), [Left, Left, Right, Right]);
     }
 
