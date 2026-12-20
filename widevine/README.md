@@ -1,5 +1,5 @@
-This package provides the widevine library for use with chromium and firefox on x86_64, armv7h and aarch64.
+Widevine library for Chromium and Firefox on x86_64, armv7h, and aarch64.
 
-After first installation, you will need to log out and back in. It might also be required to restart the browser up to 2 times before the widevine library is fully recognized and registered.
-
-Please test the setup by browsing to https://bitmovin.com/demos/drm
+After installation, log out and back in. Restart the browser up to two more
+times if Widevine does not load. Test playback at
+https://bitmovin.com/demos/drm.
