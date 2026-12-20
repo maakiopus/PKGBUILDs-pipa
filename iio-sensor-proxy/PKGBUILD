@@ -3,11 +3,15 @@
 # before SSC discovery finishes only bumps the refcount, so the sensor
 # was never enabled for the whole session (accel orientation stuck at
 # 'undefined'; GNOME autorotation dead). Enable polling at device open
-# when clients are already waiting. pkgrel bumped vs ALARM 3.9-1.
+# when clients are already waiting.
+# 0002-broadcast-sensor-presence-changes.patch — broadcast Has* changes to
+# unclaimed clients, so Mutter caches HasAccelerometer=true (and exposes the
+# Auto Rotate toggle) even when orientation-lock is enabled at login.
+# pkgrel bumped vs ALARM 3.9-1.
 
 pkgname=iio-sensor-proxy
 pkgver=3.9
-pkgrel=6
+pkgrel=7
 pkgdesc='IIO accelerometer sensor to input device proxy'
 arch=('aarch64')
 url='https://gitlab.freedesktop.org/hadess/iio-sensor-proxy/'
@@ -29,13 +33,16 @@ checkdepends=(python-dbusmock
               python-psutil
               umockdev)
 source=(git+https://gitlab.freedesktop.org/hadess/iio-sensor-proxy#tag=$pkgver
-        0001-enable-claimed-sensors-on-open.patch)
+        0001-enable-claimed-sensors-on-open.patch
+        0002-broadcast-sensor-presence-changes.patch)
 sha512sums=('SKIP'
-            'f8ae09890838e5baf6102b8907480bf3a6dd5b832fda669fb23948e1b383b6e80edab632af6230df5d1bc02cdae5710c8db13a7c032929f41f4fae6da68637fb')
+            'f8ae09890838e5baf6102b8907480bf3a6dd5b832fda669fb23948e1b383b6e80edab632af6230df5d1bc02cdae5710c8db13a7c032929f41f4fae6da68637fb'
+            'e5d452037649b1116d4f90844d09000c24ff9b90832237de1b45ed129ce63db3580f407b9d9eb90b90e4de793524c02c3aa9434d94f86968456f47fba228bfbd')
 
 prepare() {
   cd $pkgname
   patch -p1 -i ../0001-enable-claimed-sensors-on-open.patch
+  patch -p1 -i ../0002-broadcast-sensor-presence-changes.patch
 }
 
 build() {

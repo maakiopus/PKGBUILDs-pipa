@@ -1,0 +1,58 @@
+# Maintainer: Maaki
+pkgname=pipa-orientation
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Display-orientation manager for pipa audio channels and camera transforms"
+url="https://github.com/maakiopus/PKGBUILDs-pipa"
+license=('MIT')
+arch=('aarch64')
+replaces=('pipa-audio-config' 'pipa-camera-orientation' 'pipa-display-state')
+conflicts=('pipa-audio-config' 'pipa-camera-orientation' 'pipa-display-state')
+depends=(
+	'glibc'
+	'gcc-libs'
+	'libpipewire'
+	'pipewire'
+	'pipewire-pulse'
+	'wayland'
+	'wireplumber'
+)
+makedepends=(
+	'clang'
+	'pkgconf'
+	'rust'
+)
+source=(
+	'Cargo.toml'
+	'Cargo.lock'
+	'main.rs'
+	'pipa-orientation.service'
+)
+sha512sums=(
+	'db3b55ece393fc7cb2d1cccf032fa9089daee31ddafc4f731e8658ff9d3f115f8ff3dfe2a8cc715cb43fb58604bf986718510569192d098be5c23b1415cf5a82'
+	'f460686c9b8100e45062425c87ad48acfc4d1349ed7e8ad91e5bcd4cba02d3be08845488b4eea6670dfed4bd6fea22862b32d1491e8b7422b5665805bf2e8b74'
+	'333e0c1238b013cbf990709f68e7abd68aea316297deb2184f542f0810ab896f0be8b8d420a67155fc0d5d7155544bad0581c62f5b6b73d8d7bd57f0373803f7'
+	'73f83da727a0866d566c10c244ab40d5f9f86cdaccc7553e50c77cac1ee1e28fd45ac17ff0b24c1c8fe33194cb66dcecc0fe91c8dfb6c536fe29ab4de9b4388c'
+)
+
+prepare() {
+	cd "$srcdir"
+	cargo fetch --locked
+}
+
+build() {
+	cd "$srcdir"
+	cargo build --release --locked --frozen --offline
+}
+
+check() {
+	cd "$srcdir"
+	cargo test --release --locked --frozen --offline
+}
+
+package() {
+	install -Dm755 "$srcdir/target/release/pipa-orientation" \
+		"$pkgdir/usr/bin/pipa-orientation"
+	install -Dm644 "$srcdir/pipa-orientation.service" \
+		"$pkgdir/usr/lib/systemd/user/pipa-orientation.service"
+}

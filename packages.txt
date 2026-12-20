@@ -18,11 +18,10 @@ hexagonrpcd                   # requires: linux-pipa
 bootmac
 pipa-kernel-hooks             # requires: linux-pipa mkbootimg-pipa qbootctl firmware-xiaomi-pipa
 pipewire
-pipa-audio-config
+pipa-orientation              # requires: pipewire
 pipa-camera
-pipa-camera-orientation       # requires: pipewire
 iio-sensor-proxy
-device-xiaomi-pipa            # requires: bootmac hexagonrpcd pipa-kernel-hooks qbootctl pipewire pipa-audio-config pipa-camera pipa-camera-orientation
+device-xiaomi-pipa            # requires: bootmac hexagonrpcd pipa-kernel-hooks qbootctl pipewire pipa-orientation pipa-camera
 box64
 mangohud-git
 widevine

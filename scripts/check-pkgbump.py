@@ -36,13 +36,14 @@ def main() -> int:
             "pipa-camera/*.rules",
             "pipa-camera/LICENSE",
         ),
-        "pipa-audio-config": (
-            "pipa-audio-config/pipa-audio-orientation",
-            "pipa-audio-config/*.service",
+        "pipa-orientation": (
+            "pipa-orientation/main.rs",
+            "pipa-orientation/Cargo.toml",
+            "pipa-orientation/Cargo.lock",
+            "pipa-orientation/*.service",
         ),
-        "pipa-camera-orientation": (
-            "pipa-camera-orientation/pipa-camera-orientation",
-            "pipa-camera-orientation/*.service",
+        "iio-sensor-proxy": (
+            "iio-sensor-proxy/*.patch",
         ),
         "pipewire": (
             "pipewire/*.patch",
