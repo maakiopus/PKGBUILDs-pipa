@@ -46,7 +46,7 @@ const Resolution kResolutions[] = {
 	{ "3840x2160", 3840, 2160 },
 };
 
-constexpr int kDefaultResolution = 2;
+constexpr int kDefaultResolution = 1;
 constexpr int kDefaultCamera = 0;
 
 const int kFpsOptions[] = { 30, 60, 120 };
@@ -124,8 +124,9 @@ private:
 
 	/* Shared UI/camera state */
 	std::mutex mutex_;
-	FrameData frameSlots_[2];
+	FrameData frameSlots_[3];
 	int activeSlot_ = 0;
+	int displaySlot_ = 0;
 	uint64_t displayedSequence_ = 0;
 	FocusMode focusMode_ = FocusMode::Continuous;
 	float manualLensPosition_ = 0.0f;
@@ -309,11 +310,18 @@ private:
 				}
 			}
 			if (map && frameWidth_ > 0 && frameHeight_ > 0) {
-				int writeSlot;
+				int writeSlot = -1;
 				{
 					std::lock_guard<std::mutex> lock(mutex_);
-					writeSlot = 1 - activeSlot_;
+					for (int slot = 0; slot < 3; slot++) {
+						if (slot != activeSlot_ && slot != displaySlot_) {
+							writeSlot = slot;
+							break;
+						}
+					}
 				}
+				if (writeSlot < 0)
+					writeSlot = (activeSlot_ + 1) % 3;
 				FrameData &next = frameSlots_[writeSlot];
 				const size_t needed = static_cast<size_t>(frameWidth_) *
 						      frameHeight_ * 4;
@@ -467,6 +475,7 @@ private:
 					slot.pixels.resize(needed);
 			}
 			activeSlot_ = 0;
+			displaySlot_ = 0;
 			displayedSequence_ = 0;
 		}
 
@@ -787,26 +796,41 @@ private:
 		cairo_set_source_rgb(cr, 0.06, 0.06, 0.07);
 		cairo_paint(cr);
 
-		std::lock_guard<std::mutex> lock(self->mutex_);
-		FrameData &frame = self->frameSlots_[self->activeSlot_];
-		if (frame.pixels.empty() || frame.width <= 0)
+		int frameWidth = 0;
+		int frameHeight = 0;
+		uint8_t *pixels = nullptr;
+		int rotation = 0;
+		bool mirror = false;
+		{
+			std::lock_guard<std::mutex> lock(self->mutex_);
+			self->displaySlot_ = self->activeSlot_;
+			FrameData &frame = self->frameSlots_[self->displaySlot_];
+			frameWidth = frame.width;
+			frameHeight = frame.height;
+			pixels = frame.pixels.empty() ? nullptr : frame.pixels.data();
+			rotation = self->rotation_;
+			mirror = self->mirror_;
+		}
+		if (!pixels || frameWidth <= 0 || frameHeight <= 0)
 			return;
+
+		/* Callback slots never overwrite displaySlot_, so paint unlocked. */
 		cairo_surface_t *surface = cairo_image_surface_create_for_data(
-			frame.pixels.data(), CAIRO_FORMAT_RGB24,
-			frame.width, frame.height, frame.width * 4);
+			pixels, CAIRO_FORMAT_RGB24, frameWidth, frameHeight,
+			frameWidth * 4);
 		if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
 			cairo_surface_destroy(surface);
 			return;
 		}
-		const double scale = std::min(static_cast<double>(width) / frame.width,
-					      static_cast<double>(height) / frame.height);
+		const double scale = std::min(static_cast<double>(width) / frameWidth,
+					      static_cast<double>(height) / frameHeight);
 		cairo_translate(cr, width / 2.0, height / 2.0);
 		cairo_scale(cr, scale, scale);
-		if (self->rotation_ == 180)
+		if (rotation == 180)
 			cairo_scale(cr, -1.0, -1.0);
-		if (self->mirror_)
+		if (mirror)
 			cairo_scale(cr, -1.0, 1.0);
-		cairo_translate(cr, -frame.width / 2.0, -frame.height / 2.0);
+		cairo_translate(cr, -frameWidth / 2.0, -frameHeight / 2.0);
 		cairo_set_source_surface(cr, surface, 0, 0);
 		cairo_paint(cr);
 		cairo_surface_destroy(surface);
