@@ -1,7 +1,7 @@
 pkgname=device-xiaomi-pipa
 pkgdesc="Package containing configurations for Xiaomi Pad 6"
 pkgver=3
-pkgrel=20
+pkgrel=21
 url="https://postmarketos.org"
 license=('MIT')
 arch=('aarch64')
@@ -22,6 +22,7 @@ depends=(
 	'pipa-speakersafetyd'
 	'pipa-camera'
 	'lsp-plugins-lv2'
+	'bankstown'
 )
 source=(
 	'81-libssc-xiaomi-pipa.rules'
@@ -51,7 +52,7 @@ sha512sums=(
 	'3a94070fc23b4cc97d0c97601e9e1c50f8fb659e47c08d4ad07bfd2057f599b7dafeaad574ec4c4c411a66b10b9d66970dac7070de752e0013c1fedf297a197e'
 	'a4e581c2c025146369f5d9c4bec4aa8c18a05241c99d4f75d2c20cbe604bb02121db4a5f56a02b483596f6619525e83f13bbf5bf3994646b053a9ac2e3621f46'
 	'f52a42f661fd05ac18c6b0d3c39dda25169398f9b6074cde26aecb51a0e894237a67ed3d5d39ff39b0d941631c403e372e6db8106fa5eb25edf4385874e61f4e'
-	'9b00fe90c17d03bedcdb3169837f65cf8fcc1cbb9679c03f0b2e810f21f816ed96f68ea737ae24126a9c7b8254fd025b8a20439138816c234e6631136deaa76d'
+	'0e61c85ca9b13207a5e773583b06b602a6127e78744cfe17532635866436f3d4f918b414856ed48175300c28c579561f7199a5fae4c91359f6335cf719192e4e'
 )
 
 package() {
