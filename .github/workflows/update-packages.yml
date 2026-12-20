@@ -2,6 +2,7 @@ name: Update packages
 
 on:
   push:
+    branches: [main]
     paths:
       - '*/PKGBUILD'
       - 'pipa-camera/*.yaml'
@@ -18,6 +19,11 @@ on:
   schedule:
     - cron: '17 3 * * 1'
   workflow_dispatch:
+    inputs:
+      base_sha:
+        description: 'Optional base commit for a selective rebuild (empty rebuilds all packages)'
+        required: false
+        type: string
 
 concurrency:
   group: pipa-update-packages
@@ -41,7 +47,8 @@ jobs:
       # Publish target in pipa-alarm: same name as the source branch.
       # Schedule/dispatch run on the default branch, so that stays main.
       TARGET_BRANCH: ${{ github.ref_name }}
-      BASE_SHA: ${{ github.event.before }}
+      EVENT_NAME: ${{ github.event_name }}
+      BASE_SHA: ${{ inputs.base_sha || github.event.before }}
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       HAS_TOKEN: ${{ secrets.PIPA_ALARM_TOKEN != '' }}
 
