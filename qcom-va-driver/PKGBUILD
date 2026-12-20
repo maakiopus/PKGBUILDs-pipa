@@ -1,0 +1,85 @@
+# Pipa: requires a kernel with Iris Gen1 display-delay support (linux-pipa-dev
+# 7.4-rc7+), enforced by the unversioned capability dependency below. The base
+# linux-pipa 6.18 kernel lacks the decoder display-delay controls and still
+# enables Venus, so this package is intentionally NOT installed by default in
+# base images or device-xiaomi-pipa until the base kernel moves to the v7.4
+# patch series. Install manually with linux-pipa-dev.
+# Maintainer: Maaki <maaki@duck.com>
+pkgname=qcom-va-driver
+pkgver=1.2.0
+pkgrel=1
+pkgdesc="VA-API backend for Qualcomm Iris stateful V4L2 M2M decoding and H.264/HEVC encoding"
+arch=('aarch64')
+url="https://github.com/radxa-pkg/qcom-va-driver"
+license=('MIT')
+provides=("libva-v4l2=$pkgver")
+conflicts=('libva-v4l2')
+replaces=('libva-v4l2')
+depends=(
+  'pipa-kernel-iris-gen1'
+  'glibc'
+  'gcc-libs'
+  'libva'
+  'libdrm'
+  'mesa'
+  'libglvnd'
+  'vulkan-icd-loader'
+  'vulkan-freedreno'
+)
+makedepends=(
+  'meson'
+  'ninja'
+  'pkgconf'
+  'vulkan-headers'
+  'glslang'
+)
+_commit=38b59e5ed90dc64520ac550f05f6230e48d9f441
+_srcname="$pkgname-$_commit"
+source=(
+  "$pkgname-$pkgver.tar.gz::$url/archive/$_commit.tar.gz"
+  'gen1-encoder.patch'
+  'encoder-rate-controls.patch'
+  'async-gpu-copy.patch'
+)
+sha512sums=(
+  'ce209f89776ebdb77f05c35767023427b0f66b9dc972e394859b9bfbd33ed6bd1c64267dc0e586da1b8bac6e85c1918ab732c1342f42296280076f14f68084b3'
+  '3fffcce58e7556102cfefeb06c310e7a3f86f4efba425de0cae581b143f46bab18c8f10f637beebcf531d6c02e2c212428d11376e1ae24666e1994e529281197'
+  '43d6f698767caa97c42fa06777a8ab5b9268272d21d1d1ad26b5469eead02bde8310149661faec623797cb0ae039c48b81895367b8e0e632170ae40014919783'
+  'a39632c20d1a4ec6c832d140f443a0df805eaa26a718a4c122e69c9fb298b2f8637e009855296266146897b021850e04b4458edb14c90a05248bf4191743e431'
+)
+
+prepare() {
+  cd "$_srcname"
+  patch -Np1 -i "$srcdir/gen1-encoder.patch"
+  patch -Np1 -i "$srcdir/encoder-rate-controls.patch"
+  patch -Np1 -i "$srcdir/async-gpu-copy.patch"
+}
+
+build() {
+  cd "$_srcname"
+  meson setup build \
+    --prefix=/usr \
+    --libdir=lib \
+    --buildtype=plain \
+    -Dgpu_copy=enabled \
+    -Dcdsp_vpp=disabled \
+    -Dvulkan_vpp=enabled
+  meson compile -C build
+}
+
+package() {
+  cd "$_srcname"
+  DESTDIR="$pkgdir" meson install -C build --no-rebuild
+
+  # Enable and prefer GStreamer VA elements in user sessions and login shells.
+  local feature_rank='vah264dec:1000,vah264enc:1000,vah265dec:1000,vah265enc:1000,vavp9dec:1000'
+  install -d "$pkgdir/usr/lib/environment.d" "$pkgdir/etc/profile.d"
+  printf '%s\n' 'GST_VA_ALL_DRIVERS=1' \
+    "GST_PLUGIN_FEATURE_RANK=$feature_rank" \
+    > "$pkgdir/usr/lib/environment.d/60-libva-v4l2.conf"
+  printf '%s\n' 'export GST_VA_ALL_DRIVERS=1' \
+    "export GST_PLUGIN_FEATURE_RANK=$feature_rank" \
+    > "$pkgdir/etc/profile.d/libva-v4l2.sh"
+  chmod 644 "$pkgdir/usr/lib/environment.d/60-libva-v4l2.conf" \
+    "$pkgdir/etc/profile.d/libva-v4l2.sh"
+}

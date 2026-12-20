@@ -22,6 +22,7 @@ pipa-orientation              # requires: pipewire
 pipa-camera
 iio-sensor-proxy
 device-xiaomi-pipa            # requires: bootmac hexagonrpcd pipa-kernel-hooks qbootctl pipewire pipa-orientation pipa-camera
+qcom-va-driver
 box64
 mangohud-git
 widevine
