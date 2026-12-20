@@ -88,6 +88,7 @@ prepend_repo() {
                 printf "\n[%s]\nSigLevel = Optional TrustAll\nServer = file://%s\n", name, dir
         }
     ' "$conf" > "$tmp"
+    chmod 0644 "$tmp"
     mv "$tmp" "$conf"
 }
 
