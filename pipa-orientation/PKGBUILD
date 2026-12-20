@@ -1,7 +1,7 @@
 # Maintainer: Maaki
 pkgname=pipa-orientation
 pkgver=0.1.0
-pkgrel=3
+pkgrel=4
 pkgdesc="Display-orientation manager for pipa audio channels and camera transforms"
 url="https://github.com/maakiopus/PKGBUILDs-pipa"
 license=('MIT')
@@ -31,7 +31,7 @@ source=(
 sha512sums=(
 	'db3b55ece393fc7cb2d1cccf032fa9089daee31ddafc4f731e8658ff9d3f115f8ff3dfe2a8cc715cb43fb58604bf986718510569192d098be5c23b1415cf5a82'
 	'f460686c9b8100e45062425c87ad48acfc4d1349ed7e8ad91e5bcd4cba02d3be08845488b4eea6670dfed4bd6fea22862b32d1491e8b7422b5665805bf2e8b74'
-	'9367adec8bc0bc9bb825d55b4cd0cd903cd8dfadeeb35bf9b7a5d28e48699037c6214c7a743f0867cc6b296517c1748c7910e580174721284869fe5e43a0bf2d'
+	'4bdbae24586197fafefdf581cd7ecdfe21bca8ac548915d8449a8510d3acf9aec6fe33917cf7d5409bc093ab4c5a40d62664e3c1dae236ce3aff455edb0760f4'
 	'73f83da727a0866d566c10c244ab40d5f9f86cdaccc7553e50c77cac1ee1e28fd45ac17ff0b24c1c8fe33194cb66dcecc0fe91c8dfb6c536fe29ab4de9b4388c'
 )
 

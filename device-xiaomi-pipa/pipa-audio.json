@@ -25,7 +25,7 @@
             },
             {
                 "type": "builtin",
-                "name": "hp0",
+                "name": "hpL",
                 "label": "bq_highpass",
                 "control": {
                     "Freq": 100.0,
@@ -34,104 +34,108 @@
             },
             {
                 "type": "builtin",
-                "name": "hp1",
+                "name": "hpR",
                 "label": "bq_highpass",
                 "control": {
                     "Freq": 100.0,
                     "Q": 0.70710678
+                }
+            },
+            {
+                "type": "lv2",
+                "plugin": "http://lsp-plug.in/plugins/lv2/limiter_mono",
+                "name": "limL",
+                "control": {
+                    "enabled": 1,
+                    "alr": 0,
+                    "th": 0.70794578,
+                    "knee": 1.0,
+                    "boost": 1,
+                    "lk": 5.0,
+                    "at": 5.0,
+                    "rt": 5.0
+                }
+            },
+            {
+                "type": "lv2",
+                "plugin": "http://lsp-plug.in/plugins/lv2/limiter_mono",
+                "name": "limR",
+                "control": {
+                    "enabled": 1,
+                    "alr": 0,
+                    "th": 0.70794578,
+                    "knee": 1.0,
+                    "boost": 1,
+                    "lk": 5.0,
+                    "at": 5.0,
+                    "rt": 5.0
                 }
             },
             {
                 "type": "builtin",
-                "name": "hp2",
-                "label": "bq_highpass",
+                "name": "copyL",
+                "label": "copy"
+            },
+            {
+                "type": "builtin",
+                "name": "copyR",
+                "label": "copy"
+            },
+            {
+                "type": "builtin",
+                "name": "mix0",
+                "label": "mixer",
                 "control": {
-                    "Freq": 100.0,
-                    "Q": 0.70710678
+                    "Gain 1": 1.0,
+                    "Gain 2": 0.0
                 }
             },
             {
                 "type": "builtin",
-                "name": "hp3",
-                "label": "bq_highpass",
+                "name": "mix1",
+                "label": "mixer",
                 "control": {
-                    "Freq": 100.0,
-                    "Q": 0.70710678
+                    "Gain 1": 1.0,
+                    "Gain 2": 0.0
                 }
             },
             {
-                "type": "lv2",
-                "plugin": "http://lsp-plug.in/plugins/lv2/limiter_mono",
-                "name": "lim0",
+                "type": "builtin",
+                "name": "mix2",
+                "label": "mixer",
                 "control": {
-                    "enabled": 1,
-                    "alr": 0,
-                    "th": 0.70794578,
-                    "knee": 1.0,
-                    "boost": 1,
-                    "lk": 5.0,
-                    "at": 5.0,
-                    "rt": 5.0
+                    "Gain 1": 0.0,
+                    "Gain 2": 1.0
                 }
             },
             {
-                "type": "lv2",
-                "plugin": "http://lsp-plug.in/plugins/lv2/limiter_mono",
-                "name": "lim1",
+                "type": "builtin",
+                "name": "mix3",
+                "label": "mixer",
                 "control": {
-                    "enabled": 1,
-                    "alr": 0,
-                    "th": 0.70794578,
-                    "knee": 1.0,
-                    "boost": 1,
-                    "lk": 5.0,
-                    "at": 5.0,
-                    "rt": 5.0
-                }
-            },
-            {
-                "type": "lv2",
-                "plugin": "http://lsp-plug.in/plugins/lv2/limiter_mono",
-                "name": "lim2",
-                "control": {
-                    "enabled": 1,
-                    "alr": 0,
-                    "th": 0.70794578,
-                    "knee": 1.0,
-                    "boost": 1,
-                    "lk": 5.0,
-                    "at": 5.0,
-                    "rt": 5.0
-                }
-            },
-            {
-                "type": "lv2",
-                "plugin": "http://lsp-plug.in/plugins/lv2/limiter_mono",
-                "name": "lim3",
-                "control": {
-                    "enabled": 1,
-                    "alr": 0,
-                    "th": 0.70794578,
-                    "knee": 1.0,
-                    "boost": 1,
-                    "lk": 5.0,
-                    "at": 5.0,
-                    "rt": 5.0
+                    "Gain 1": 0.0,
+                    "Gain 2": 1.0
                 }
             }
         ],
         "links": [
-            { "output": "volL:out", "input": "hp0:In" },
-            { "output": "volL:out", "input": "hp2:In" },
-            { "output": "volR:out", "input": "hp1:In" },
-            { "output": "volR:out", "input": "hp3:In" },
-            { "output": "hp0:Out", "input": "lim0:in" },
-            { "output": "hp1:Out", "input": "lim1:in" },
-            { "output": "hp2:Out", "input": "lim2:in" },
-            { "output": "hp3:Out", "input": "lim3:in" }
+            { "output": "volL:out", "input": "hpL:In" },
+            { "output": "volR:out", "input": "hpR:In" },
+            { "output": "hpL:Out", "input": "limL:in" },
+            { "output": "hpR:Out", "input": "limR:in" },
+            { "output": "limL:out", "input": "copyL:In" },
+            { "output": "limR:out", "input": "copyR:In" },
+            { "output": "copyL:Out", "input": "mix0:In 1" },
+            { "output": "copyR:Out", "input": "mix0:In 2" },
+            { "output": "copyL:Out", "input": "mix1:In 1" },
+            { "output": "copyR:Out", "input": "mix1:In 2" },
+            { "output": "copyL:Out", "input": "mix2:In 1" },
+            { "output": "copyR:Out", "input": "mix2:In 2" },
+            { "output": "copyL:Out", "input": "mix3:In 1" },
+            { "output": "copyR:Out", "input": "mix3:In 2" }
         ],
         "inputs": [ "volL:in", "volR:in" ],
-        "outputs": [ "lim0:out", "lim1:out", "lim2:out", "lim3:out" ],
+        "outputs": [ "mix0:Out", "mix1:Out", "mix2:Out", "mix3:Out" ],
         "capture.volumes": [
             {
                 "control": "volL:volume",

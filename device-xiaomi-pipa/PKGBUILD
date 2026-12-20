@@ -1,7 +1,7 @@
 pkgname=device-xiaomi-pipa
 pkgdesc="Package containing configurations for Xiaomi Pad 6"
 pkgver=3
-pkgrel=19
+pkgrel=20
 url="https://postmarketos.org"
 license=('MIT')
 arch=('aarch64')
@@ -19,6 +19,7 @@ depends=(
 	'pipa-sensors'
 	'swclock-offset'
 	'pipa-orientation'
+	'pipa-speakersafetyd'
 	'pipa-camera'
 	'lsp-plugins-lv2'
 )
@@ -50,7 +51,7 @@ sha512sums=(
 	'3a94070fc23b4cc97d0c97601e9e1c50f8fb659e47c08d4ad07bfd2057f599b7dafeaad574ec4c4c411a66b10b9d66970dac7070de752e0013c1fedf297a197e'
 	'a4e581c2c025146369f5d9c4bec4aa8c18a05241c99d4f75d2c20cbe604bb02121db4a5f56a02b483596f6619525e83f13bbf5bf3994646b053a9ac2e3621f46'
 	'f52a42f661fd05ac18c6b0d3c39dda25169398f9b6074cde26aecb51a0e894237a67ed3d5d39ff39b0d941631c403e372e6db8106fa5eb25edf4385874e61f4e'
-	'6f32d3e8cbdced5f6fd1a1e1b385b6338cff98203756f8dbe12e9426209aa3848e856716d57c4da277c20c410c700d734b9bc43832283cb0be96b5e2e3c20bcd'
+	'9b00fe90c17d03bedcdb3169837f65cf8fcc1cbb9679c03f0b2e810f21f816ed96f68ea737ae24126a9c7b8254fd025b8a20439138816c234e6631136deaa76d'
 )
 
 package() {
@@ -110,4 +111,9 @@ package() {
 	install -d "$pkgdir"/etc/systemd/user/default.target.wants
 	ln -sf /usr/lib/systemd/user/pipa-orientation.service \
 		"$pkgdir"/etc/systemd/user/default.target.wants/pipa-orientation.service
+
+	# Enable speaker protection daemon (unit ships in pipa-speakersafetyd)
+	install -d "$pkgdir"/etc/systemd/system/multi-user.target.wants
+	ln -sf /usr/lib/systemd/system/pipa-speakersafetyd.service \
+		"$pkgdir"/etc/systemd/system/multi-user.target.wants/pipa-speakersafetyd.service
 }

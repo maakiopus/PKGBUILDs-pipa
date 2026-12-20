@@ -1,0 +1,27 @@
+[Unit]
+Description=Pipa speaker protection daemon (AW88261 current and thermal sense)
+After=sound.target
+ConditionPathExists=/dev/i2c-1
+ConditionPathExists=/dev/i2c-3
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/pipa-speakersafetyd
+DynamicUser=yes
+SupplementaryGroups=audio
+Restart=always
+RestartSec=1
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+DeviceAllow=/dev/i2c-1 rw
+DeviceAllow=/dev/i2c-3 rw
+DeviceAllow=/dev/snd/controlC0 rw
+
+[Install]
+WantedBy=multi-user.target
