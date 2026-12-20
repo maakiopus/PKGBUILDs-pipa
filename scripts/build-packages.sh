@@ -12,7 +12,9 @@
 #   OUT_DIR     staged package output                   (default /work/out)
 #   REPO_NAME   pacman database name                    (default pipa-alarm)
 #   ORDER_FILE  dependency-first build list             (default $SRC_DIR/packages.txt)
-#   BASE_SHA    push base commit; empty means build all  (from workflow)
+#   BASE_SHA    base commit for selective rebuild; empty means build all
+#               (push base or manual workflow_dispatch base_sha)
+#   EVENT_NAME  workflow event name (published-SHA override only on push)
 #   BUILD_USER  unprivileged makepkg user               (default builder)
 #   CCACHE_DIR  persistent ccache directory             (default /work/ccache)
 
@@ -23,6 +25,7 @@ SEED_DIR="${SEED_DIR:-/work/seed}"
 OUT_DIR="${OUT_DIR:-/work/out}"
 REPO_NAME="${REPO_NAME:-pipa-alarm}"
 ORDER_FILE="${ORDER_FILE:-$SRC_DIR/packages.txt}"
+EVENT_NAME="${EVENT_NAME:-}"
 BASE_SHA="${BASE_SHA:-}"
 BUILD_USER="${BUILD_USER:-builder}"
 CCACHE_DIR="${CCACHE_DIR:-/work/ccache}"
@@ -33,10 +36,11 @@ export LANG=C.UTF-8
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 log() { printf '==> %s\n' "$*"; }
 
-# A push can land while the previous run is still publishing. Diff from the
-# source commit recorded in the published package repo so no change is skipped.
+# A push can land while the previous run is still publishing. For pushes, diff
+# from the source commit recorded in the published package repo so no change is
+# skipped. Manual workflow_dispatch base_sha overrides must be honored as given.
 published_msg="$(git -C "$SEED_DIR" log -1 --format=%s 2>/dev/null || true)"
-if [[ -n "$BASE_SHA" && "$published_msg" == *'@'* ]]; then
+if [[ "$EVENT_NAME" == 'push' && -n "$BASE_SHA" && "$published_msg" == *'@'* ]]; then
     published_sha="${published_msg##*@}"
     published_sha="${published_sha%% *}"
     if [[ ${#published_sha} -ge 7 ]] &&
