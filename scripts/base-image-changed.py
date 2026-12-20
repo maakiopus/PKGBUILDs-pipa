@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 # extra. iio-sensor-proxy is published from this repo (claim-race fix) and
 # is refreshed by the full pacman -Syu on every image build like the rest.
 BASE_DIRS = {
-    "linux-pipa",
+    "linux-pipa-dev",
     "firmware-xiaomi-pipa",
     "hexagonrpcd",
     "mkbootimg-pipa",
@@ -30,8 +30,10 @@ BASE_DIRS = {
     "device-xiaomi-pipa",
     "bootmac",
     "swclock-offset",
+    "libcamera",
     "pipewire",
     "pipa-camera",
+    "pipa-camera-app",
     "pipa-orientation",
     "iio-sensor-proxy",
 }
@@ -39,7 +41,10 @@ BASE_DIRS = {
 # Data files whose edits must rebuild the owning package (and the image)
 # even when the PKGBUILD itself is untouched.
 DATA_PATHS = (
+    "libcamera/*.patch",
     "pipa-camera/*.yaml",
+    "pipa-camera-app/*.cpp",
+    "pipa-camera-app/*.desktop",
     "pipa-camera/*.rules",
     "pipa-camera/LICENSE",
     "pipa-orientation/main.rs",
