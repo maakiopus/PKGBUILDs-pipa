@@ -3,7 +3,8 @@
 # is used; dependencies are pulled in automatically by pacman.
 
 # Kernel and firmware (flashkernel.sh hooks are stripped, so nothing is flashed)
-linux-pipa
+# linux-pipa-dev carries the CN3927 camera and SM8250/DP/audio fixes used by the image.
+linux-pipa-dev
 linux-firmware-pipa-adreno
 linux-firmware-pipa-adsp
 linux-firmware-pipa-cdsp

@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 # extra. iio-sensor-proxy is published from this repo (claim-race fix) and
 # is refreshed by the full pacman -Syu on every image build like the rest.
 BASE_DIRS = {
-    "linux-pipa",
+    "linux-pipa-dev",
     "firmware-xiaomi-pipa",
     "hexagonrpcd",
     "mkbootimg-pipa",
