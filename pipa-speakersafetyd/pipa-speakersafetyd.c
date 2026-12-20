@@ -3,11 +3,9 @@
 // pipa-speakersafetyd - speaker protection for Xiaomi Pad 6 (pipa).
 //
 // Reads the four AW88261 current-sense ADC samples over I2C and applies
-// per-speaker attenuation through the amp hardware volume controls. The
-// model follows speakersafetyd: instantaneous coil heating is integrated
-// through voice-coil and magnet thermal time constants. A fast RMS current
-// cap runs in parallel so a hot note cannot exceed the safe electrical
-// limit before the thermal nodes catch up.
+// per-speaker attenuation through the amp hardware volume controls. Only the
+// measured RMS voice-coil current is used. There is no simulated speaker
+// thermal model because speaker Re/Rth/tau have not been calibrated on Pipa.
 
 #include <alsa/asoundlib.h>
 #include <errno.h>
@@ -35,15 +33,6 @@
 struct config {
 	double i_limit_a;
 	double release_db_per_s;
-	double r_e;
-	double t_ambient;
-	double t_limit_coil;
-	double t_limit_magnet;
-	double t_window;
-	double tau_coil;
-	double tau_magnet;
-	double rth_coil;
-	double rth_magnet;
 	double rms_tau;
 };
 
@@ -55,9 +44,6 @@ struct speaker {
 	int fd;
 	double mean_sq_a2;
 	double irms_a;
-	double coil_c;
-	double magnet_c;
-	double i_atten_db;
 	double atten_db;
 	double next_control;
 	int last_ctl;
@@ -67,17 +53,8 @@ struct speaker {
 };
 
 static struct config cfg = {
-	.i_limit_a = 0.85,
+	.i_limit_a = 0.65,
 	.release_db_per_s = 2.0,
-	.r_e = 6.0,
-	.t_ambient = 35.0,
-	.t_limit_coil = 120.0,
-	.t_limit_magnet = 100.0,
-	.t_window = 10.0,
-	.tau_coil = 8.0,
-	.tau_magnet = 60.0,
-	.rth_coil = 8.0,
-	.rth_magnet = 20.0,
 	.rms_tau = 0.15,
 };
 
@@ -141,21 +118,12 @@ static void load_config(const char *path)
 			end--;
 		*end = '\0';
 		double v = strtod(val, NULL);
-		if (v <= 0.0 && strcmp(key, "t_ambient") != 0) {
+		if (v <= 0.0) {
 			fprintf(stderr, "pipa-speakersafetyd: ignoring invalid %s=%s\n", key, val);
 			continue;
 		}
 		if (!strcmp(key, "i_limit_a")) cfg.i_limit_a = v;
 		else if (!strcmp(key, "release_db_per_s")) cfg.release_db_per_s = v;
-		else if (!strcmp(key, "r_e")) cfg.r_e = v;
-		else if (!strcmp(key, "t_ambient")) cfg.t_ambient = v;
-		else if (!strcmp(key, "t_limit_coil")) cfg.t_limit_coil = v;
-		else if (!strcmp(key, "t_limit_magnet")) cfg.t_limit_magnet = v;
-		else if (!strcmp(key, "t_window")) cfg.t_window = v;
-		else if (!strcmp(key, "tau_coil")) cfg.tau_coil = v;
-		else if (!strcmp(key, "tau_magnet")) cfg.tau_magnet = v;
-		else if (!strcmp(key, "rth_coil")) cfg.rth_coil = v;
-		else if (!strcmp(key, "rth_magnet")) cfg.rth_magnet = v;
 		else if (!strcmp(key, "rms_tau")) cfg.rms_tau = v;
 		else fprintf(stderr, "pipa-speakersafetyd: unknown config key %s\n", key);
 	}
@@ -255,8 +223,7 @@ int main(int argc, char **argv)
 
 	setvbuf(stderr, NULL, _IOLBF, 0);
 	load_config(config_path);
-	if (cfg.t_window <= 0.0 || cfg.rms_tau <= 0.0 || cfg.tau_coil <= 0.0 ||
-	    cfg.tau_magnet <= 0.0 || cfg.i_limit_a <= 0.0 || cfg.r_e <= 0.0) {
+	if (cfg.i_limit_a <= 0.0 || cfg.release_db_per_s <= 0.0 || cfg.rms_tau <= 0.0) {
 		fprintf(stderr, "pipa-speakersafetyd: invalid config values\n");
 		return 2;
 	}
@@ -271,18 +238,14 @@ int main(int argc, char **argv)
 		sp->fd = open_i2c(sp->i2c_path);
 		if (sp->fd < 0)
 			return 1;
-		sp->coil_c = cfg.t_ambient;
-		sp->magnet_c = cfg.t_ambient;
 		// Start slightly attenuated and release gradually on startup.
-		sp->i_atten_db = 6.0;
 		sp->atten_db = 6.0;
 		sp->next_control = last_time;
 	}
 
 	fprintf(stderr,
-		"pipa-speakersafetyd: started: I_limit=%.3fA Re=%.1fohm "
-		"coil_limit=%.1fC magnet_limit=%.1fC ambient=%.1fC\n",
-		cfg.i_limit_a, cfg.r_e, cfg.t_limit_coil, cfg.t_limit_magnet, cfg.t_ambient);
+		"pipa-speakersafetyd: started: I_limit=%.3fA\n",
+		cfg.i_limit_a);
 
 	last_time = monotonic_seconds();
 	next_log = last_time + 1.0;
@@ -296,8 +259,7 @@ int main(int argc, char **argv)
 			struct speaker *sp = &speakers[i];
 			int16_t isense = 0, vsense = 0;
 			(void)vsense;
-			double old_coil = sp->coil_c, old_magnet = sp->magnet_c;
-			double pwr, over_c, over_m, target, ctl_db;
+			double ctl_db;
 			int ctl_value;
 
 			if (read_sense(sp, &isense, &vsense) < 0) {
@@ -314,42 +276,26 @@ int main(int argc, char **argv)
 			sp->mean_sq_a2 += alpha * (amp * amp - sp->mean_sq_a2);
 			sp->irms_a = sqrt(sp->mean_sq_a2);
 
-			pwr = sp->irms_a * sp->irms_a * cfg.r_e;
-			sp->magnet_c +=
-				((cfg.t_ambient + pwr * cfg.rth_magnet) - old_magnet) *
-				(1.0 - exp(-dt / cfg.tau_magnet));
-			sp->coil_c +=
-				((old_magnet + pwr * cfg.rth_coil) - old_coil) *
-				(1.0 - exp(-dt / cfg.tau_coil));
-
 			if (now >= sp->next_control) {
 				// Closed-loop current cap: add the attenuation needed for the
 				// measured RMS current. Wait one control period for the RMS
 				// filter to settle before correcting again.
 				if (sp->irms_a > cfg.i_limit_a * CURRENT_HYSTERESIS) {
-					sp->i_atten_db = clampd(sp->i_atten_db +
+					sp->atten_db = clampd(sp->atten_db +
 						20.0 * log10(sp->irms_a / cfg.i_limit_a), 0.0, 60.0);
 					if (!sp->limited || now - sp->last_attack_log >= 2.0) {
 						fprintf(stderr,
 							"pipa-speakersafetyd: limiting %s I=%.3fA limit=%.3fA atten=%.2fdB\n",
-							sp->name, sp->irms_a, cfg.i_limit_a, sp->i_atten_db);
+							sp->name, sp->irms_a, cfg.i_limit_a, sp->atten_db);
 						sp->last_attack_log = now;
 					}
 					sp->limited = true;
 				} else {
-					sp->i_atten_db = clampd(sp->i_atten_db -
+					sp->atten_db = clampd(sp->atten_db -
 						cfg.release_db_per_s * CONTROL_INTERVAL_S, 0.0, 60.0);
 				}
 				sp->next_control = now + CONTROL_INTERVAL_S;
 			}
-			over_c = (sp->coil_c - (cfg.t_limit_coil - cfg.t_window)) / cfg.t_window;
-			over_m = (sp->magnet_c - (cfg.t_limit_magnet - cfg.t_window)) / cfg.t_window;
-			if (over_c > 0.0 || over_m > 0.0)
-				target = fmax(over_c, over_m) * 30.0;
-			else
-				target = 0.0;
-			target = clampd(target, 0.0, 60.0);
-			sp->atten_db = fmax(sp->i_atten_db, target);
 
 			ctl_db = sp->atten_db;
 			ctl_value = VOLUME_MAX - (int)lround(ctl_db / VOLUME_STEP_DB);
@@ -378,10 +324,8 @@ int main(int argc, char **argv)
 				for (size_t i = 0; i < sizeof(speakers) / sizeof(speakers[0]); i++) {
 					struct speaker *sp = &speakers[i];
 					fprintf(stderr,
-						"pipa-speakersafetyd: %s I=%.3fA P=%.2fW coil=%.1fC magnet=%.1fC atten=%.1fdB\n",
-						sp->name, sp->irms_a,
-						sp->irms_a * sp->irms_a * cfg.r_e,
-						sp->coil_c, sp->magnet_c, sp->atten_db);
+						"pipa-speakersafetyd: %s I=%.3fA atten=%.1fdB\n",
+						sp->name, sp->irms_a, sp->atten_db);
 				}
 				next_log = now + 2.0;
 			} else {
