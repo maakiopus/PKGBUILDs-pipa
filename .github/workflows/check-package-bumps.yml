@@ -5,9 +5,12 @@ on:
     types: [opened, synchronize, reopened]
     paths:
       - '*/PKGBUILD'
+      - 'libcamera/*.patch'
       - 'pipa-camera/*.yaml'
       - 'pipa-camera/*.rules'
       - 'pipa-camera/LICENSE'
+      - 'pipa-camera-app/*.cpp'
+      - 'pipa-camera-app/*.desktop'
       - 'pipa-orientation/main.rs'
       - 'pipa-orientation/Cargo.toml'
       - 'pipa-orientation/Cargo.lock'
