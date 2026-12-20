@@ -1,0 +1,29 @@
+pkgname=pipa-camera-app
+pkgdesc="Simple libcamera client for Xiaomi Pad 6 with manual focus/exposure and high-resolution modes"
+pkgver=0.1.0
+pkgrel=1
+url="https://github.com/maakiopus/PKGBUILDs-pipa"
+license=('GPL-2.0-or-later')
+arch=('aarch64')
+depends=('glib2' 'glibc' 'gtk4' 'libcamera' 'cairo' 'gdk-pixbuf2' 'gcc-libs')
+makedepends=('gcc' 'pkgconf' 'gtk4' 'libcamera' 'gdk-pixbuf2')
+source=(
+	'pipa-camera-app.cpp'
+	'pipa-camera-app.desktop'
+)
+sha512sums=(
+	'd3ac2193ee22b6c556ce5131ab54fa87db28a35807613bd3b36e912410dfe98c5f3c68e62fd5c3ee95f934e96f92210c6420405affb08eed8a5145fddabc70aa'
+	'2400d9d676a4525f1bcf6c4fd668dc60b778766c462f55e39edb01dd1457cd44364481b7e54c4330617f46045ef2c2aa0cafd23203d0bbe4ef04c741a7d340e0'
+)
+
+build() {
+	cd "$srcdir"
+	g++ -O2 -std=c++20 -Wall -Wextra -o pipa-camera-app pipa-camera-app.cpp \
+		$(pkg-config --cflags --libs gtk4 libcamera gdk-pixbuf-2.0)
+}
+
+package() {
+	install -Dm755 pipa-camera-app "$pkgdir/usr/bin/pipa-camera-app"
+	install -Dm644 pipa-camera-app.desktop \
+		"$pkgdir/usr/share/applications/pipa-camera-app.desktop"
+}

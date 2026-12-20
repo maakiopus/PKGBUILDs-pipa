@@ -21,6 +21,7 @@ libcamera
 pipewire                      # requires: libcamera
 pipa-orientation              # requires: pipewire
 pipa-camera                   # requires: libcamera
+pipa-camera-app               # requires: libcamera
 iio-sensor-proxy
 device-xiaomi-pipa            # requires: bootmac hexagonrpcd pipa-kernel-hooks qbootctl pipewire pipa-orientation pipa-camera
 box64

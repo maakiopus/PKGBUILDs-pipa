@@ -33,6 +33,7 @@ BASE_DIRS = {
     "libcamera",
     "pipewire",
     "pipa-camera",
+    "pipa-camera-app",
     "pipa-orientation",
     "iio-sensor-proxy",
 }
@@ -42,6 +43,8 @@ BASE_DIRS = {
 DATA_PATHS = (
     "libcamera/*.patch",
     "pipa-camera/*.yaml",
+    "pipa-camera-app/*.cpp",
+    "pipa-camera-app/*.desktop",
     "pipa-camera/*.rules",
     "pipa-camera/LICENSE",
     "pipa-orientation/main.rs",

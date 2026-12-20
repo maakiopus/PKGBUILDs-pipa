@@ -39,6 +39,10 @@ def main() -> int:
             "pipa-camera/*.rules",
             "pipa-camera/LICENSE",
         ),
+        "pipa-camera-app": (
+            "pipa-camera-app/*.cpp",
+            "pipa-camera-app/*.desktop",
+        ),
         "pipa-orientation": (
             "pipa-orientation/main.rs",
             "pipa-orientation/Cargo.toml",

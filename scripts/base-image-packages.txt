@@ -28,6 +28,7 @@ pipewire-libcamera
 pipewire
 pipa-orientation
 pipa-camera
+pipa-camera-app
 
 # Boot, device config and runtime hooks
 mkbootimg-pipa
