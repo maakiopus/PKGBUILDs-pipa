@@ -5,3 +5,4 @@ iio-sensor-proxy-libssc
 bluez-git
 wine-aarch64
 libssc
+pipa-speakersafetyd
