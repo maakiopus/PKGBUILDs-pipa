@@ -4,12 +4,28 @@
     "filter.graph": {
         "nodes": [
             {
+                "type": "builtin",
+                "name": "gainL",
+                "label": "mixer",
+                "control": {
+                    "Gain 1": 7.943282347242816
+                }
+            },
+            {
+                "type": "builtin",
+                "name": "gainR",
+                "label": "mixer",
+                "control": {
+                    "Gain 1": 7.943282347242816
+                }
+            },
+            {
                 "type": "lv2",
                 "plugin": "http://lsp-plug.in/plugins/lv2/loud_comp_mono",
                 "name": "volL",
                 "control": {
                     "enabled": 1,
-                    "input": 7.943282347242816,
+                    "input": 1.0,
                     "fft": 2
                 }
             },
@@ -19,7 +35,7 @@
                 "name": "volR",
                 "control": {
                     "enabled": 1,
-                    "input": 7.943282347242816,
+                    "input": 1.0,
                     "fft": 2
                 }
             },
@@ -36,6 +52,46 @@
                     "ceil": 200.0,
                     "floor": 20.0,
                     "final_hp": 250.0
+                }
+            },
+            {
+                "type": "lv2",
+                "plugin": "http://lsp-plug.in/plugins/lv2/compressor_mono",
+                "name": "compL",
+                "control": {
+                    "g_in": 1.0,
+                    "g_out": 1.0,
+                    "sct": 0,
+                    "scm": 1,
+                    "cm": 0,
+                    "al": 0.251188643150958,
+                    "cr": 2.0,
+                    "at": 30.0,
+                    "rl": 0.5011872336272722,
+                    "rt": 200.0,
+                    "kn": 6.0,
+                    "mk": 1.5848931924611136,
+                    "enabled": 1
+                }
+            },
+            {
+                "type": "lv2",
+                "plugin": "http://lsp-plug.in/plugins/lv2/compressor_mono",
+                "name": "compR",
+                "control": {
+                    "g_in": 1.0,
+                    "g_out": 1.0,
+                    "sct": 0,
+                    "scm": 1,
+                    "cm": 0,
+                    "al": 0.251188643150958,
+                    "cr": 2.0,
+                    "at": 30.0,
+                    "rl": 0.5011872336272722,
+                    "rt": 200.0,
+                    "kn": 6.0,
+                    "mk": 1.5848931924611136,
+                    "enabled": 1
                 }
             },
             {
@@ -177,6 +233,14 @@
         ],
         "links": [
             {
+                "output": "gainL:Out",
+                "input": "volL:in"
+            },
+            {
+                "output": "gainR:Out",
+                "input": "volR:in"
+            },
+            {
                 "output": "limL:out",
                 "input": "addL:In 1"
             },
@@ -258,16 +322,24 @@
             },
             {
                 "output": "bass:out_l",
-                "input": "limL:in"
+                "input": "compL:in"
             },
             {
                 "output": "bass:out_r",
+                "input": "compR:in"
+            },
+            {
+                "output": "compL:out",
+                "input": "limL:in"
+            },
+            {
+                "output": "compR:out",
                 "input": "limR:in"
             }
         ],
         "inputs": [
-            "volL:in",
-            "volR:in"
+            "gainL:In 1",
+            "gainR:In 1"
         ],
         "outputs": [
             "mix0:Out",
