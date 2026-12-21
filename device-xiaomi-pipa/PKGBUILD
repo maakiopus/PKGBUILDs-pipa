@@ -1,7 +1,7 @@
 pkgname=device-xiaomi-pipa
 pkgdesc="Package containing configurations for Xiaomi Pad 6"
 pkgver=3
-pkgrel=23
+pkgrel=24
 url="https://postmarketos.org"
 license=('MIT')
 arch=('aarch64')
@@ -52,7 +52,7 @@ sha512sums=(
 	'3a94070fc23b4cc97d0c97601e9e1c50f8fb659e47c08d4ad07bfd2057f599b7dafeaad574ec4c4c411a66b10b9d66970dac7070de752e0013c1fedf297a197e'
 	'a4e581c2c025146369f5d9c4bec4aa8c18a05241c99d4f75d2c20cbe604bb02121db4a5f56a02b483596f6619525e83f13bbf5bf3994646b053a9ac2e3621f46'
 	'f52a42f661fd05ac18c6b0d3c39dda25169398f9b6074cde26aecb51a0e894237a67ed3d5d39ff39b0d941631c403e372e6db8106fa5eb25edf4385874e61f4e'
-	'5cb0e48a8b788f9c284822fbc8a1fec70ae4cec151c61476f4d593d63913b6c5c25b415d606d9bfbf14a0983e3a687a9fac5903a122171dc3aca4cd8f0d350a3'
+	'a30decd39594da60642c3ebecbac7a4ce3db0c8d5154889078cd8b5278692be529c2b619cdbfbdf89817bbb21d014ff8b9489ae45bb80d51ac205ac7f4620867'
 )
 
 package() {

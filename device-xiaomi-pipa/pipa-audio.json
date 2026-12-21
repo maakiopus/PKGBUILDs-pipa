@@ -673,7 +673,7 @@
                 "control": {
                     "enabled": 1,
                     "freq": 46.875,
-                    "gain": 0.0150646,
+                    "gain": 0.0602584,
                     "dcoff": 0.0,
                     "iniph": 0.0
                 }
@@ -685,7 +685,7 @@
                 "control": {
                     "enabled": 1,
                     "freq": 46.875,
-                    "gain": 0.0150646,
+                    "gain": 0.0602584,
                     "dcoff": 0.0,
                     "iniph": 0.0
                 }
