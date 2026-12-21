@@ -175,27 +175,21 @@
                 }
             },
             {
-                "type": "lv2",
-                "plugin": "http://lsp-plug.in/plugins/lv2/filter_mono",
+                "type": "builtin",
                 "name": "hpL",
+                "label": "bq_highpass",
                 "control": {
-                    "enabled": 1,
-                    "mode": 0,
-                    "ft": 1,
-                    "f": 100.0,
-                    "q": 0.70710678
+                    "Freq": 150.0,
+                    "Q": 0.70710678
                 }
             },
             {
-                "type": "lv2",
-                "plugin": "http://lsp-plug.in/plugins/lv2/filter_mono",
+                "type": "builtin",
                 "name": "hpR",
+                "label": "bq_highpass",
                 "control": {
-                    "enabled": 1,
-                    "mode": 0,
-                    "ft": 1,
-                    "f": 100.0,
-                    "q": 0.70710678
+                    "Freq": 150.0,
+                    "Q": 0.70710678
                 }
             }
         ],
@@ -282,18 +276,18 @@
             },
             {
                 "output": "volL:out",
-                "input": "hpL:in"
+                "input": "hpL:In"
             },
             {
                 "output": "volR:out",
-                "input": "hpR:in"
+                "input": "hpR:In"
             },
             {
-                "output": "hpL:out",
+                "output": "hpL:Out",
                 "input": "bass:in_l"
             },
             {
-                "output": "hpR:out",
+                "output": "hpR:Out",
                 "input": "bass:in_r"
             }
         ],
