@@ -1,2 +1,0 @@
-SUBSYSTEM=="i2c-dev", KERNEL=="i2c-1", GROUP="audio", MODE="0660"
-SUBSYSTEM=="i2c-dev", KERNEL=="i2c-3", GROUP="audio", MODE="0660"

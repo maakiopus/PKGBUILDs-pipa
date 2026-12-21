@@ -1,7 +1,7 @@
 # Maintainer: Maaki
 pkgname=pipa-speakersafetyd
 pkgver=0.1.0
-pkgrel=9
+pkgrel=12
 pkgdesc="Speaker current and thermal protection daemon for Xiaomi Pad 6 (AW88261)"
 url="https://github.com/maakiopus/PKGBUILDs-pipa"
 license=('GPL-2.0-only')
@@ -12,13 +12,11 @@ source=(
 	'pipa-speakersafetyd.c'
 	'pipa-speakersafetyd.conf'
 	'pipa-speakersafetyd.service'
-	'70-pipa-speakersafetyd.rules'
 )
 sha512sums=(
-	'42c4d50651ee8c693f9b8f4bd59bcd2be9f5f5a03cc80d8c7c18169894f56e73385bb342776c0d663c8f378b1c7853c5ab085badae3ba87bed9cd7c8725347e1'
-	'cea8ce5ecdbdb347faa43da1dbb6ac75645d0e9887a5cd0744143c0156b286f4859af3cdb63f85518a32b71504c25e2c2d594709ae184806151ed53aa435d152'
-	'264da80d686d0ee28053061e9cd0ab4360fd733a46eca5fca58d40d30ace0c069c1ca204805232ff62d55ba0abd30aa6d83c645845a07f9732f573ab9df7dcf8'
-	'55a57092ebe27d4d94820a6f3d0e9f4eff2f9fef2b0f1e8192f1b820558d4dc12d758d4dd521d24e89ad20b4c1adf8b6c7f3c5aca02b673565669695e888ccc5'
+	'a1fe50355f569c6dcc435a3e7d34043e54190b083d963a01b1f9641cf77dc8de3653c4822f7807b91d6a119fb8428d63af78e2b77fdedc9d1af00ef6033f7000'
+	'7187df9231eefa09f6319a7e82fcd250ea9c924d505d85de247065056aa3339c97fe375fa150d95875d869530ba1d5c87445cceee2ccca91718a3b7f5d3bfc9e'
+	'9872f39ab901d5d35a2d58095f9a9879a27c5785822d861501e50047f4264c65afca2351b77f4d6a32be2a584792b92c01cebc0840002d8f00ce480264c14e30'
 )
 
 build() {
@@ -36,6 +34,4 @@ package() {
 	install -Dm644 "$srcdir/pipa-speakersafetyd.conf" "$pkgdir/etc/pipa-speakersafetyd.conf"
 	install -Dm644 "$srcdir/pipa-speakersafetyd.service" \
 		"$pkgdir/usr/lib/systemd/system/pipa-speakersafetyd.service"
-	install -Dm644 "$srcdir/70-pipa-speakersafetyd.rules" \
-		"$pkgdir/usr/lib/udev/rules.d/70-pipa-speakersafetyd.rules"
 }

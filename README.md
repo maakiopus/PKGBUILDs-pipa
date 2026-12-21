@@ -37,3 +37,15 @@ Images are built without mounts or chroots. Pacman hooks are stripped from the
 staged rootfs so `flashkernel.sh` cannot flash a host device during image
 generation. Flash `boot.img` and the rootfs to their own partitions; do not
 flash the combined image over a running device.
+
+## Commit conventions
+
+Commit bodies use `Why` / `How` / `How tested` and additionally:
+
+- `Sources:` - external evidence used for the change (URLs, datasheet
+  section, register map, file paths, measured data).
+- `Verified by:` - who or what checked it (device test, independent
+  verification, second-model review) and the outcome.
+
+Keep claims that were only checked against documentation separate from
+claims verified on hardware.
