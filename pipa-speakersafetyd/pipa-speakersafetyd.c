@@ -48,6 +48,23 @@
 #define M_PI_D 3.14159265358979323846
 #define NUM_SPEAKERS 4
 #define DFT_CHANNELS (NUM_SPEAKERS * 2)
+/*
+ * AW88261 current sense scale. The datasheet gives ISNS_FS = 3.3 A but not
+ * the count range; 3.3/1024 is inherited from the old daemon and only
+ * cross-checks in relative terms (TDM counts match I2C ISNDAT counts).
+ *
+ * TODO: calibrate the absolute A/count and explain the discrepancy.
+ * A 46.875 Hz tone (impedance ~ Re, unlike the resonance-inflated 300 Hz)
+ * measured two ways:
+ *  - battery coulomb counter: ~1.2 mA/count
+ *  - known output voltage (12 V full scale) over Re: ~1.6 mA/count
+ *    (3.3/2048; the voltage sense looks like 12.05 V/2048)
+ * So this readout is ~2-2.7x high. Settle it with a known electrical load
+ * (power resistor across one amp output) or the Awinic factory Re in ohms,
+ * then re-specify i_limit_a/i_peak_a in real amps. At very high output the
+ * sense also reports physically impossible values (>2 A from a 10.25 V
+ * rail), which needs explaining too.
+ */
 #define TDM_CURRENT_SCALE_A (3.3 / 1024.0)
 #define TDM_MIXER "MultiMedia2 Mixer TERT_TDM_TX_0"
 
