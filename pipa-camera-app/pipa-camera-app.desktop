@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Pipa Camera
-Comment=Camera with manual focus and exposure controls
+Comment=Camera with full-bleed viewfinder, rotary dials, zoom and manual controls
 Exec=pipa-camera-app
 Icon=camera-photo
 Terminal=false

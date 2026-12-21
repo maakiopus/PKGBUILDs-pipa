@@ -1,25 +1,25 @@
 pkgname=pipa-camera-app
-pkgdesc="Simple libcamera client for Xiaomi Pad 6 with manual focus/exposure and high-resolution modes"
-pkgver=0.1.0
-pkgrel=2
+pkgdesc="Camera client for Xiaomi Pad 6 with full-bleed viewfinder, rotary dials, zoom and manual controls"
+pkgver=0.2.0
+pkgrel=1
 url="https://github.com/maakiopus/PKGBUILDs-pipa"
 license=('GPL-2.0-or-later')
 arch=('aarch64')
-depends=('glib2' 'glibc' 'gtk4' 'libcamera' 'cairo' 'gdk-pixbuf2' 'gcc-libs')
-makedepends=('gcc' 'pkgconf' 'gtk4' 'libcamera' 'gdk-pixbuf2')
+depends=('glib2' 'glibc' 'gtk4' 'libcamera' 'cairo' 'gdk-pixbuf2' 'wayland' 'ffmpeg' 'gcc-libs')
+makedepends=('gcc' 'pkgconf' 'gtk4' 'libcamera' 'gdk-pixbuf2' 'wayland')
 source=(
 	'pipa-camera-app.cpp'
 	'pipa-camera-app.desktop'
 )
 sha512sums=(
-	'36a7ff428e55af089092629ffb35cb5d693f272d1c573f4db38186d6ffaa4c8f8e9ef7fac87d58fa3cf1eee0e3c91dc8828109960ee34ffefa66275b7fca9f7d'
-	'2400d9d676a4525f1bcf6c4fd668dc60b778766c462f55e39edb01dd1457cd44364481b7e54c4330617f46045ef2c2aa0cafd23203d0bbe4ef04c741a7d340e0'
+	'208d21ab48eb600764b6aac6a29e19b1d9d4b3bc961668a2f98a44517c63596bd0fd4800f8bfb3d7b429a388dcc489db263262b3e4046a86859810bd6325b26b'
+	'4a94b032503b4ce530d97f2afbfbfab6b6cb49c6e65394ea2b819325f37f2d761d2f830248963945d7bb21eabba65a2c55f29571666af53915f47dadd3851e90'
 )
 
 build() {
 	cd "$srcdir"
 	g++ -O2 -std=c++20 -Wall -Wextra -o pipa-camera-app pipa-camera-app.cpp \
-		$(pkg-config --cflags --libs gtk4 libcamera gdk-pixbuf-2.0)
+		$(pkg-config --cflags --libs gtk4 libcamera gdk-pixbuf-2.0 wayland-client)
 }
 
 package() {
