@@ -173,6 +173,30 @@
                     "Gain 1": 0.0,
                     "Gain 2": 1.0
                 }
+            },
+            {
+                "type": "lv2",
+                "plugin": "http://lsp-plug.in/plugins/lv2/filter_mono",
+                "name": "hpL",
+                "control": {
+                    "enabled": 1,
+                    "mode": 0,
+                    "ft": 1,
+                    "f": 100.0,
+                    "q": 0.70710678
+                }
+            },
+            {
+                "type": "lv2",
+                "plugin": "http://lsp-plug.in/plugins/lv2/filter_mono",
+                "name": "hpR",
+                "control": {
+                    "enabled": 1,
+                    "mode": 0,
+                    "ft": 1,
+                    "f": 100.0,
+                    "q": 0.70710678
+                }
             }
         ],
         "links": [
@@ -249,20 +273,28 @@
                 "input": "mix3:In 2"
             },
             {
-                "output": "volL:out",
-                "input": "bass:in_l"
-            },
-            {
-                "output": "volR:out",
-                "input": "bass:in_r"
-            },
-            {
                 "output": "bass:out_l",
                 "input": "limL:in"
             },
             {
                 "output": "bass:out_r",
                 "input": "limR:in"
+            },
+            {
+                "output": "volL:out",
+                "input": "hpL:in"
+            },
+            {
+                "output": "volR:out",
+                "input": "hpR:in"
+            },
+            {
+                "output": "hpL:out",
+                "input": "bass:in_l"
+            },
+            {
+                "output": "hpR:out",
+                "input": "bass:in_r"
             }
         ],
         "inputs": [
