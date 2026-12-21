@@ -1,7 +1,7 @@
 # Maintainer: Dylan Van Assche <me@dylanvanassche.be>
 pkgname=bootmac
 pkgver=0.7.1
-pkgrel=6
+pkgrel=7
 pkgdesc="Configure MAC addresses at boot"
 arch=('any')
 url="https://gitlab.postmarketos.org/postmarketOS/bootmac"
@@ -34,9 +34,4 @@ package() {
 
 	install -Dm644 "${srcdir}/bootmac-if@.service" \
 		"$pkgdir/usr/lib/systemd/system/bootmac-if@.service"
-
-	# Enable the systemd service
-	install -d "$pkgdir/etc/systemd/system/multi-user.target.wants"
-	ln -sf /usr/lib/systemd/system/bootmac@.service \
-	    "$pkgdir/etc/systemd/system/multi-user.target.wants/bootmac@.service"
 }
