@@ -173,24 +173,6 @@
                     "Gain 1": 0.0,
                     "Gain 2": 1.0
                 }
-            },
-            {
-                "type": "builtin",
-                "name": "hpL",
-                "label": "bq_highpass",
-                "control": {
-                    "Freq": 150.0,
-                    "Q": 0.70710678
-                }
-            },
-            {
-                "type": "builtin",
-                "name": "hpR",
-                "label": "bq_highpass",
-                "control": {
-                    "Freq": 150.0,
-                    "Q": 0.70710678
-                }
             }
         ],
         "links": [
@@ -267,28 +249,20 @@
                 "input": "mix3:In 2"
             },
             {
+                "output": "volL:out",
+                "input": "bass:in_l"
+            },
+            {
+                "output": "volR:out",
+                "input": "bass:in_r"
+            },
+            {
                 "output": "bass:out_l",
                 "input": "limL:in"
             },
             {
                 "output": "bass:out_r",
                 "input": "limR:in"
-            },
-            {
-                "output": "volL:out",
-                "input": "hpL:In"
-            },
-            {
-                "output": "volR:out",
-                "input": "hpR:In"
-            },
-            {
-                "output": "hpL:Out",
-                "input": "bass:in_l"
-            },
-            {
-                "output": "hpR:Out",
-                "input": "bass:in_r"
             }
         ],
         "inputs": [
