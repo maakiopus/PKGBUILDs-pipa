@@ -3,8 +3,8 @@
 # is used; dependencies are pulled in automatically by pacman.
 
 # Kernel and firmware (flashkernel.sh hooks are stripped, so nothing is flashed)
-# linux-pipa-dev carries the CN3927 camera and SM8250/DP/audio fixes used by the image.
-linux-pipa-dev
+# linux-pipa is the tested 7.4 kernel with the pipa patch series.
+linux-pipa
 linux-firmware-pipa-adreno
 linux-firmware-pipa-adsp
 linux-firmware-pipa-cdsp
@@ -13,7 +13,6 @@ linux-firmware-pipa-nuvolta
 linux-firmware-pipa-novatek
 linux-firmware-pipa-hexagonfs
 linux-firmware-pipa-slpi
-linux-firmware-pipa-venus
 
 # DSP / sensor stack
 # Upstream iio-sensor-proxy 3.9 carries the SSC patches and depends on libssc.

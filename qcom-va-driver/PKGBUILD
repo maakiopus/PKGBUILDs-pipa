@@ -16,7 +16,6 @@ provides=("libva-v4l2=$pkgver")
 conflicts=('libva-v4l2')
 replaces=('libva-v4l2')
 depends=(
-  'pipa-kernel-iris-gen1'
   'glibc'
   'gcc-libs'
   'libva'

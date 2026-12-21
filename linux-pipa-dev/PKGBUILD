@@ -67,16 +67,13 @@ _package() {
     'linux-firmware-pipa-novatek'
     'linux-firmware-pipa-hexagonfs'
     'linux-firmware-pipa-slpi'
-    'linux-firmware-pipa-venus'
     'coreutils'
     'linux-firmware'
     'linux-firmware-qcom'
     'kmod'
     'mkinitcpio>=0.7')
   optdepends=('wireless-regdb: to set the correct wireless channels of your country')
-  # pipa-kernel-iris-gen1 advertises Iris Gen1 display-delay support required
-  # by qcom-va-driver.
-  provides=("linux=${pkgver}" 'pipa-kernel-iris-gen1')
+  provides=("linux=${pkgver}")
   backup=("boot/cmdline.txt")
   conflicts=('linux')
 

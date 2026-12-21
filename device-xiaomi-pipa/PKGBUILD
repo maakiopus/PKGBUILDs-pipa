@@ -8,13 +8,13 @@ arch=('aarch64')
 depends=(
 	'bootmac'
 	'hexagonrpcd'
-	'pipa-kernel-hooks'
-	'linux'
+	'pipa-kernel-hooks>=1.0-9'
+	'linux-pipa'
 	'mesa'
 	'pipa-pipewire'
 	'pipewire-audio'
 	'pipewire-libcamera'
-	'mkbootimg'
+	'mkbootimg-pipa'
 	'qbootctl'
 	'pipa-sensors'
 	'swclock-offset'
@@ -23,6 +23,7 @@ depends=(
 	'pipa-speakersafetyd'
 	'pipa-camera'
 	'lsp-plugins-lv2'
+	'qcom-va-driver'
 	'bankstown'
 )
 source=(
