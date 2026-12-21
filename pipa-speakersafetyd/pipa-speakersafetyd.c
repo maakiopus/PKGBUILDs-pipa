@@ -67,6 +67,9 @@ struct config {
 	double i_bias_ref_a;
 	double t_bias_margin_max_c;
 	double t_filter_tau_s;
+	double i_peak_a;
+	double i_peak_budget_s;
+	double i_peak_temp_c;
 };
 
 struct speaker {
@@ -75,6 +78,8 @@ struct speaker {
 	double mean_sq_a2;
 	double irms_a;
 	double i_atten_db;
+	double i2_budget;
+	double i_cap_a;
 	double temp_atten_db;
 	double atten_db;
 	double r25;
@@ -105,6 +110,9 @@ static struct config cfg = {
 	.i_bias_ref_a = 0.445,
 	.t_bias_margin_max_c = 30.0,
 	.t_filter_tau_s = 1.0,
+	.i_peak_a = 1.1,
+	.i_peak_budget_s = 0.75,
+	.i_peak_temp_c = 90.0,
 };
 
 // Capture channel pairs are ordered by TDM TX slot pairs: slot 0/1 (@34),
@@ -161,7 +169,8 @@ static void parse_config_value(const char *key, const char *val)
 	char *end;
 	double v = strtod(val, &end);
 	bool zero_ok = !strcmp(key, "t_bias_margin_c") ||
-		!strcmp(key, "t_bias_margin_max_c");
+		!strcmp(key, "t_bias_margin_max_c") ||
+		!strcmp(key, "i_peak_a");
 
 	while (*end == ' ' || *end == '\t' || *end == '\n' || *end == '\r')
 		end++;
@@ -205,6 +214,12 @@ static void parse_config_value(const char *key, const char *val)
 		cfg.t_bias_margin_max_c = v;
 	else if (!strcmp(key, "t_filter_tau_s"))
 		cfg.t_filter_tau_s = v;
+	else if (!strcmp(key, "i_peak_a"))
+		cfg.i_peak_a = v;
+	else if (!strcmp(key, "i_peak_budget_s"))
+		cfg.i_peak_budget_s = v;
+	else if (!strcmp(key, "i_peak_temp_c"))
+		cfg.i_peak_temp_c = v;
 	else if (!strcmp(key, "pilot_max_irms_a"))
 		return; /* deprecated: temperature is no longer gated on loudness */
 	else
@@ -260,6 +275,9 @@ static bool config_valid(void)
 		return false;
 	if (cfg.t_bias_margin_c < 0.0 || cfg.i_bias_ref_a <= 0.0 ||
 	    cfg.t_bias_margin_max_c < 0.0)
+		return false;
+	if (cfg.i_peak_a < 0.0 || cfg.i_peak_budget_s <= 0.0 ||
+	    cfg.i_peak_temp_c <= 0.0)
 		return false;
 	return true;
 }
@@ -690,26 +708,56 @@ static int calibrate_mode(double seconds)
 	return 0;
 }
 
+// Short-term headroom: brief peaks (beat drops) may exceed the long-term RMS
+// cap while a leaky energy budget lasts and the coil is still cool. The
+// average energy still converges to i_limit_a once the budget is spent.
+static double update_current_cap(struct speaker *sp)
+{
+	double cap = cfg.i_limit_a;
+	double budget_max = cfg.i_limit_a * cfg.i_limit_a * cfg.i_peak_budget_s;
+
+	if (cfg.i_peak_a > cfg.i_limit_a && sp->temp_valid &&
+	    sp->temp_c < cfg.i_peak_temp_c) {
+		double taper = clampd((cfg.i_peak_temp_c - sp->temp_c) /
+				      (cfg.i_peak_temp_c - cfg.t_ref_c), 0.0, 1.0);
+
+		cap += (cfg.i_peak_a - cfg.i_limit_a) * taper;
+	}
+	sp->i2_budget += (cfg.i_limit_a * cfg.i_limit_a -
+			  sp->irms_a * sp->irms_a) * CONTROL_INTERVAL_S;
+	sp->i2_budget = clampd(sp->i2_budget, 0.0, budget_max);
+	/* fade the extra headroom out as the budget is spent */
+	cap = cfg.i_limit_a + (cap - cfg.i_limit_a) *
+		clampd(sp->i2_budget / (0.25 * budget_max), 0.0, 1.0);
+	sp->i_cap_a = cap;
+	return cap;
+}
+
 static void update_control(struct speaker *sp, double now)
 {
 	double target, ctl_db;
 	int ctl_value;
 
+	double cap;
+
 	if (now < sp->next_control)
 		return;
-	if (sp->irms_a > cfg.i_limit_a * CURRENT_HYSTERESIS) {
+	cap = update_current_cap(sp);
+	if (sp->irms_a > cap * CURRENT_HYSTERESIS) {
 		sp->i_atten_db = clampd(sp->i_atten_db +
-			20.0 * log10(sp->irms_a / cfg.i_limit_a), 0.0, 60.0);
+			20.0 * log10(sp->irms_a / cap), 0.0, cfg.t_max_atten_db);
 		if (!sp->limited || now - sp->last_attack_log >= 2.0) {
 			fprintf(stderr, "pipa-speakersafetyd: limiting %s "
-				"I=%.3fA limit=%.3fA atten=%.2fdB\n",
-				sp->name, sp->irms_a, cfg.i_limit_a, sp->i_atten_db);
+				"I=%.3fA cap=%.3fA budget=%.2f atten=%.2fdB\n",
+				sp->name, sp->irms_a, cap, sp->i2_budget,
+				sp->i_atten_db);
 			sp->last_attack_log = now;
 		}
 		sp->limited = true;
 	} else {
 		sp->i_atten_db = clampd(sp->i_atten_db -
-			cfg.release_db_per_s * CONTROL_INTERVAL_S, 0.0, 60.0);
+			cfg.release_db_per_s * CONTROL_INTERVAL_S, 0.0,
+			cfg.t_max_atten_db);
 	}
 	if (sp->temp_valid && sp->temp_c > cfg.t_limit_c) {
 		target = clampd((sp->temp_c - cfg.t_limit_c) *
@@ -762,11 +810,15 @@ static int run_daemon(const char *config_path)
 		speakers[i].temp_c = cfg.t_ref_c;
 		speakers[i].atten_db = 0.0;
 		speakers[i].next_control = 0.0;
+		speakers[i].i2_budget = cfg.i_limit_a * cfg.i_limit_a *
+			cfg.i_peak_budget_s;
 	}
 	fprintf(stderr, "pipa-speakersafetyd: started: I_limit=%.3fA "
-		"t_limit=%.1fC pilot=%.3fHz win=%.2fs margin=%.1fC\n",
+		"t_limit=%.1fC pilot=%.3fHz win=%.2fs margin=%.1fC "
+		"peak=%.2fA/%.2fs below %.0fC\n",
 		cfg.i_limit_a, cfg.t_limit_c, cfg.pilot_hz,
-		cfg.pilot_window_s, cfg.t_bias_margin_c);
+		cfg.pilot_window_s, cfg.t_bias_margin_c, cfg.i_peak_a,
+		cfg.i_peak_budget_s, cfg.i_peak_temp_c);
 	next_log = monotonic_seconds() + 1.0;
 	while (!stop_requested) {
 		if (!pcm) {
@@ -839,9 +891,11 @@ static int run_daemon(const char *config_path)
 				struct speaker *sp = &speakers[i];
 
 				fprintf(stderr, "pipa-speakersafetyd: %s I=%.3fA "
-					"R=%.3f rawT=%.1fC T=%.1fC atten=%.1fdB\n",
-					sp->name, sp->irms_a, sp->r_ratio,
-					sp->raw_temp_c, sp->temp_c, sp->atten_db);
+					"cap=%.3fA budget=%.2f R=%.3f rawT=%.1fC "
+					"T=%.1fC atten=%.1fdB\n",
+					sp->name, sp->irms_a, sp->i_cap_a,
+					sp->i2_budget, sp->r_ratio, sp->raw_temp_c,
+					sp->temp_c, sp->atten_db);
 			}
 		}
 		next_log = now + 2.0;
