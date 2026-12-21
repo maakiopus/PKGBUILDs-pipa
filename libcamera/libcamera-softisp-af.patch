@@ -1,3 +1,55 @@
+diff --git a/Documentation/runtime_configuration.rst b/Documentation/runtime_configuration.rst
+index a71b715..4a1931c 100644
+--- a/Documentation/runtime_configuration.rst
++++ b/Documentation/runtime_configuration.rst
+@@ -138,6 +138,25 @@ LIBCAMERA_RPI_CONFIG_FILE
+ 
+    Example value: ``/usr/local/share/libcamera/pipeline/rpi/vc4/minimal_mem.yaml``
+ 
++LIBCAMERA_SOFTISP_GPU_STATS
++   When set to ``1``, compute the software ISP statistics with GPU shader
++   reductions instead of the CPU implementation. The GPU path requires EGL
++   support (the ``softisp-gpu`` build option) and falls back to the CPU
++   implementation when no EGL context is available. Disabled by default.
++
++   Example value: ``1``
++
++LIBCAMERA_SOFTISP_DEMOSAIC
++   Select the demosaic path of the software ISP GPU debayer. ``default``
++   keeps the existing single-pass shaders. ``unpack`` first converts packed
++   Bayer data to 16-bit samples and then demosaics with the Malvar-He-Cutler
++   shader; ``dpc`` additionally corrects hot and dead pixels with a
++   neighbour-based defect pixel correction. The ``unpack`` and ``dpc`` modes
++   only apply to packed 10/12-bit Bayer input and are ignored otherwise.
++   Disabled by default.
++
++   Example value: ``dpc``
++
+ LIBCAMERA_<NAME>_TUNING_FILE
+    Define a custom IPA tuning file to use with the pipeline handler `NAME`.
+ 
+diff --git a/include/libcamera/internal/egl.h b/include/libcamera/internal/egl.h
+index d6fb6fe..2416855 100644
+--- a/include/libcamera/internal/egl.h
++++ b/include/libcamera/internal/egl.h
+@@ -94,6 +94,7 @@ public:
+ 	GLuint texture_; /**< OpenGL texture object ID */
+ 	GLuint fbo_; /**< OpenGL frame buffer object ID */
+ 	bool dmabuf_import_failed_ = false; /**< Previous image import failed */
++	bool fboAttached_ = false; /**< Texture already attached to fbo_ */
+ 
+ private:
+ 	LIBCAMERA_DISABLE_COPY_AND_MOVE(eGLImage)
+diff --git a/include/libcamera/internal/software_isp/meson.build b/include/libcamera/internal/software_isp/meson.build
+index df7c3b9..6437aa5 100644
+--- a/include/libcamera/internal/software_isp/meson.build
++++ b/include/libcamera/internal/software_isp/meson.build
+@@ -6,4 +6,5 @@ libcamera_internal_headers += files([
+     'software_isp.h',
+     'swisp_stats.h',
+     'swstats_cpu.h',
++    'swstats_egl.h',
+ ])
 diff --git a/include/libcamera/internal/software_isp/software_isp.h b/include/libcamera/internal/software_isp/software_isp.h
 index b649106..3df86a4 100644
 --- a/include/libcamera/internal/software_isp/software_isp.h
@@ -68,13 +120,15 @@ index 65d826f..37c9c88 100644
  
  } /* namespace libcamera */
 diff --git a/include/libcamera/internal/software_isp/swstats_cpu.h b/include/libcamera/internal/software_isp/swstats_cpu.h
-index 5518709..04bc9f1 100644
+index 5518709..b0dc78e 100644
 --- a/include/libcamera/internal/software_isp/swstats_cpu.h
 +++ b/include/libcamera/internal/software_isp/swstats_cpu.h
-@@ -38,14 +38,6 @@ public:
+@@ -36,15 +36,7 @@ class SwStatsCpu
+ {
+ public:
  	SwStatsCpu(const CameraManager &cm);
- 	~SwStatsCpu() = default;
- 
+-	~SwStatsCpu() = default;
+-
 -	/*
 -	 * The combination of pipeline + sensor delays means that
 -	 * exposure changes can take up to 3 frames to get applied,
@@ -82,25 +136,49 @@ index 5518709..04bc9f1 100644
 -	 * exposure changes have been applied.
 -	 */
 -	static constexpr uint32_t kStatPerNumFrames = 4;
--
++	virtual ~SwStatsCpu() = default;
+ 
  	bool isValid() const { return sharedStats_.fd().isValid(); }
  
- 	const SharedFD &getStatsFD() { return sharedStats_.fd(); }
-@@ -54,53 +46,69 @@ public:
+@@ -52,55 +44,94 @@ public:
  
- 	int configure(const StreamConfiguration &inputCfg, unsigned int statsBufferCount = 1);
- 	void setWindow(const Rectangle &window);
+ 	const Size &patternSize() { return patternSize_; }
+ 
+-	int configure(const StreamConfiguration &inputCfg, unsigned int statsBufferCount = 1);
+-	void setWindow(const Rectangle &window);
++	virtual int configure(const StreamConfiguration &inputCfg, unsigned int statsBufferCount = 1);
++	virtual void setWindow(const Rectangle &window);
 +	bool updating(uint32_t frame);
  	void startFrame(uint32_t frame);
  	void finishFrame(uint32_t frame, uint32_t bufferId);
- 	void processFrame(uint32_t frame, uint32_t bufferId, MappedFrameBuffer &input);
+-	void processFrame(uint32_t frame, uint32_t bufferId, MappedFrameBuffer &input);
++	virtual void processFrame(uint32_t frame, uint32_t bufferId, MappedFrameBuffer *input);
  
 -	void processLine0(uint32_t frame, unsigned int y, const uint8_t *src[], unsigned int statsBufferIndex = 0)
-+	void processLine0([[maybe_unused]] uint32_t frame, unsigned int y, const uint8_t *src[], unsigned int statsBufferIndex = 0)
- 	{
+-	{
 -		if (frame % kStatPerNumFrames)
 -			return;
--
++	/*
++	 * Whether processFrame() needs a CPU mapping of the input. GPU
++	 * implementations that can sample the debayer input texture directly
++	 * return false to avoid a per-frame mmap/munmap.
++	 */
++	virtual bool needsInputMapping() const { return true; }
++
++	/*
++	 * Hook for GPU implementations to reuse a texture the debayer already
++	 * uploaded. Passing 0 restores the normal behaviour.
++	 */
++	virtual void setInputTexture([[maybe_unused]] unsigned int texture) {}
+ 
++	/*
++	 * Hook for implementations holding GL resources. Called while the EGL
++	 * context is still current, before it is torn down.
++	 */
++	virtual void releaseGL() {}
++
++	void processLine0([[maybe_unused]] uint32_t frame, unsigned int y, const uint8_t *src[], unsigned int statsBufferIndex = 0)
++	{
  		if ((y & ySkipMask_) || y < static_cast<unsigned int>(window_.y) ||
  		    y >= (window_.y + window_.height))
  			return;
@@ -129,6 +207,10 @@ index 5518709..04bc9f1 100644
  
  	Signal<uint32_t, uint32_t> statsReady;
  
++protected:
++	SwIspStats &stats(unsigned int index) { return stats_[index]; }
++	const Rectangle &window() const { return window_; }
++
  private:
 -	using statsProcessFn = void (SwStatsCpu::*)(const uint8_t *src[], SwIspStats &stats);
 +	static constexpr unsigned int kAfCacheSize = 4;
@@ -174,7 +256,7 @@ index 5518709..04bc9f1 100644
  
  	void processBayerFrame2(MappedFrameBuffer &in);
  
-@@ -121,7 +129,11 @@ private:
+@@ -121,7 +152,11 @@ private:
  	unsigned int stride_;
  	unsigned int sumShift_;
  
@@ -1788,6 +1870,129 @@ index e35f077..bf6cc88 100644
  }
  
  std::string IPASoftIsp::logPrefix() const
+diff --git a/src/libcamera/egl.cpp b/src/libcamera/egl.cpp
+index ff9e54a..fd215a8 100644
+--- a/src/libcamera/egl.cpp
++++ b/src/libcamera/egl.cpp
+@@ -19,6 +19,7 @@
+ #include <linux/drm_fourcc.h>
+ 
+ #include <libcamera/base/thread.h>
++#include <libcamera/base/utils.h>
+ 
+ #include <GLES3/gl32.h>
+ 
+@@ -129,6 +130,16 @@ int eGL::attachTextureToFBO(eGLImage &eglImage)
+ {
+ 	int ret = 0;
+ 
++	/*
++	 * The attachment is per eGLImage framebuffer and stays valid until
++	 * the texture object is deleted, so only do the work once. Keep
++	 * binding the framebuffer in case another user changed the binding.
++	 */
++	if (eglImage.fboAttached_) {
++		glBindFramebuffer(GL_FRAMEBUFFER, eglImage.fbo_);
++		return 0;
++	}
++
+ 	// Generate a framebuffer from our texture direct to dma-buf handle buffer
+ 	glBindFramebuffer(GL_FRAMEBUFFER, eglImage.fbo_);
+ 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, eglImage.texture_, 0);
+@@ -137,6 +148,8 @@ int eGL::attachTextureToFBO(eGLImage &eglImage)
+ 	if (err != GL_FRAMEBUFFER_COMPLETE) {
+ 		LOG(eGL, Error) << "glFrameBufferTexture2D error " << err;
+ 		ret = -ENODEV;
++	} else {
++		eglImage.fboAttached_ = true;
+ 	}
+ 
+ 	return ret;
+@@ -174,6 +187,7 @@ void eGL::activateBindTexture(eGLImage &eglImage)
+ int eGL::createDMABufTexture2D(eGLImage &eglImage, int fd, bool output)
+ {
+ 	EGLint drm_format;
++	EGLint err;
+ 	int ret = 0;
+ 
+ 	assertThread();
+@@ -194,26 +208,60 @@ int eGL::createDMABufTexture2D(eGLImage &eglImage, int fd, bool output)
+ 		return -ENODEV;
+ 	}
+ 
+-	// clang-format off
+-	EGLint image_attrs[] = {
+-		EGL_WIDTH, (EGLint)eglImage.width_,
+-		EGL_HEIGHT, (EGLint)eglImage.height_,
+-		EGL_LINUX_DRM_FOURCC_EXT, drm_format,
+-		EGL_DMA_BUF_PLANE0_FD_EXT, fd,
+-		EGL_DMA_BUF_PLANE0_OFFSET_EXT, 0,
+-		EGL_DMA_BUF_PLANE0_PITCH_EXT, (EGLint)eglImage.stride_,
+-		EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT, 0,
+-		EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT, 0,
+-		EGL_NONE,
++	auto createImage = [&](bool withModifier) -> EGLImageKHR {
++		// clang-format off
++		EGLint image_attrs[17] = {
++			EGL_WIDTH, (EGLint)eglImage.width_,
++			EGL_HEIGHT, (EGLint)eglImage.height_,
++			EGL_LINUX_DRM_FOURCC_EXT, drm_format,
++			EGL_DMA_BUF_PLANE0_FD_EXT, fd,
++			EGL_DMA_BUF_PLANE0_OFFSET_EXT, (EGLint)eglImage.offset_,
++			EGL_DMA_BUF_PLANE0_PITCH_EXT, (EGLint)eglImage.stride_,
++			EGL_NONE,
++		};
++		// clang-format on
++
++		if (withModifier) {
++			image_attrs[12] = EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT;
++			image_attrs[13] = 0;
++			image_attrs[14] = EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT;
++			image_attrs[15] = 0;
++			image_attrs[16] = EGL_NONE;
++		}
++
++		return vtable_.eglCreateImageKHR(display_, EGL_NO_CONTEXT,
++						EGL_LINUX_DMA_BUF_EXT,
++						NULL, image_attrs);
+ 	};
+-	// clang-format on
+ 
+-	EGLImageKHR image = vtable_.eglCreateImageKHR(display_, EGL_NO_CONTEXT,
+-						      EGL_LINUX_DMA_BUF_EXT,
+-						      NULL, image_attrs);
++	/*
++	 * Importing with an explicit linear modifier is the default. Some
++	 * drivers reject the modifier attributes even for linear buffers, so
++	 * allow a fallback to plain EGL_EXT_image_dma_buf_import for input
++	 * buffers as an opt-in diagnostic.
++	 */
++	static const bool retryWithoutModifier =
++		utils::secure_getenv("LIBCAMERA_SOFTISP_DMABUF_NO_MODIFIER");
++
++	EGLImageKHR image = createImage(true);
++	err = image == EGL_NO_IMAGE_KHR ? eglGetError() : EGL_SUCCESS;
++
++	if (image == EGL_NO_IMAGE_KHR && retryWithoutModifier && !output) {
++		image = createImage(false);
++		if (image != EGL_NO_IMAGE_KHR)
++			LOG(eGL, Info) << "eglCreateImageKHR succeeded without modifier attributes";
++		else
++			LOG(eGL, Debug) << "eglCreateImageKHR without modifier failed too: "
++					<< eglGetError();
++	}
+ 
+ 	if (image == EGL_NO_IMAGE_KHR) {
+-		LOG(eGL, Debug) << "eglCreateImageKHR fail";
++		LOG(eGL, Debug) << "eglCreateImageKHR fail: fd " << fd
++				<< " fourcc " << utils::hex(drm_format)
++				<< " size " << eglImage.width_ << "x" << eglImage.height_
++				<< " pitch " << eglImage.stride_
++				<< " offset " << eglImage.offset_
++				<< " error " << utils::hex(err);
+ 		eglImage.dmabuf_import_failed_ = true;
+ 		return -ENODEV;
+ 	}
 diff --git a/src/libcamera/pipeline/simple/simple.cpp b/src/libcamera/pipeline/simple/simple.cpp
 index 2f7f4c8..67bc048 100644
 --- a/src/libcamera/pipeline/simple/simple.cpp
@@ -1902,18 +2107,476 @@ index fbe82d4..7748b1d 100644
  		{ "mira220", {
  			.unitCellSize = { 2790, 2790 },
  			.testPatternModes = {
+diff --git a/src/libcamera/shaders/meson.build b/src/libcamera/shaders/meson.build
+index c409ff9..2aa7542 100644
+--- a/src/libcamera/shaders/meson.build
++++ b/src/libcamera/shaders/meson.build
+@@ -7,6 +7,9 @@ shader_files = files([
+     'bayer_unpacked.frag',
+     'bayer_unpacked.vert',
+     'identity.vert',
++    'swstats.frag',
++    'swstats.vert',
++    'unpack_dpc.frag',
+ ])
+ 
+ # Generate header from shaders
 diff --git a/src/libcamera/software_isp/debayer_egl.cpp b/src/libcamera/software_isp/debayer_egl.cpp
-index 33933b1..f32a633 100644
+index 33933b1..0660fcf 100644
 --- a/src/libcamera/software_isp/debayer_egl.cpp
 +++ b/src/libcamera/software_isp/debayer_egl.cpp
-@@ -646,21 +646,17 @@ void DebayerEGL::process(uint32_t frame, FrameBuffer *input, FrameBuffer *output
+@@ -29,6 +29,20 @@
+ 
+ namespace libcamera {
+ 
++static const GLfloat kVertexCoordinates[4][2] = {
++	{ -1.0f, -1.0f },
++	{ -1.0f, +1.0f },
++	{ +1.0f, +1.0f },
++	{ +1.0f, -1.0f },
++};
++
++static const GLfloat kTextureCoordinates[4][2] = {
++	{ 0.0f, 0.0f },
++	{ 0.0f, 1.0f },
++	{ 1.0f, 1.0f },
++	{ 1.0f, 0.0f },
++};
++
+ /**
+  * \class DebayerEGL
+  * \brief Class for debayering using an EGL Shader
+@@ -244,6 +258,16 @@ int DebayerEGL::initBayerShaders(PixelFormat inputFormat, PixelFormat outputForm
+ 		break;
+ 	};
+ 
++	/*
++	 * The high-quality path unpacks to a 16-bit intermediate first, so the
++	 * demosaic pass can use the Malvar-He-Cutler shader even for packed
++	 * formats.
++	 */
++	if (usingUnpackPass()) {
++		fragmentShaderData = bayer_unpacked_frag;
++		vertexShaderData = bayer_unpacked_vert;
++	}
++
+ 	if (egl_.compileVertexShader(vertexShaderId_, vertexShaderData,
+ 				     shaderEnv)) {
+ 		LOG(Debayer, Error) << "Compile vertex shader fail";
+@@ -277,6 +301,95 @@ int DebayerEGL::initBayerShaders(PixelFormat inputFormat, PixelFormat outputForm
+ 	return getShaderVariableLocations();
+ }
+ 
++void DebayerEGL::initDemosaicMode()
++{
++	const char *value = utils::secure_getenv("LIBCAMERA_SOFTISP_DEMOSAIC");
++	std::string mode;
++
++	/* DPC is the default: it removes hot/dead pixels on both pipa sensors. */
++	if (!value) {
++		demosaicMode_ = DemosaicMode::Dpc;
++		return;
++	}
++
++	mode = value;
++	if (mode == "dpc")
++		demosaicMode_ = DemosaicMode::Dpc;
++	else if (mode == "unpack")
++		demosaicMode_ = DemosaicMode::Unpack;
++	else if (mode != "default")
++		LOG(Debayer, Warning)
++			<< "Unknown LIBCAMERA_SOFTISP_DEMOSAIC value '" << mode
++			<< "', using the default path";
++}
++
++int DebayerEGL::initUnpackPass()
++{
++	BayerFormat bayerFormat = BayerFormat::fromPixelFormat(inputPixelFormat_);
++	std::span<const unsigned char> fragmentShaderData = unpack_dpc_frag;
++	std::span<const unsigned char> vertexShaderData = identity_vert;
++	std::vector<std::string> shaderEnv;
++	GLuint vertexShaderId = 0;
++	GLuint fragmentShaderId = 0;
++
++	egl_.pushEnv(shaderEnv, "#version 100");
++	if (bayerFormat.bitDepth == 10)
++		egl_.pushEnv(shaderEnv, "#define RAW10P");
++	else
++		egl_.pushEnv(shaderEnv, "#define RAW12P");
++	if (demosaicMode_ == DemosaicMode::Dpc)
++		egl_.pushEnv(shaderEnv, "#define APPLY_DPC");
++
++	if (egl_.compileVertexShader(vertexShaderId, vertexShaderData, shaderEnv))
++		return -ENODEV;
++	utils::scope_exit vShaderGuard([&] { glDeleteShader(vertexShaderId); });
++
++	if (egl_.compileFragmentShader(fragmentShaderId, fragmentShaderData, shaderEnv))
++		return -ENODEV;
++	utils::scope_exit fShaderGuard([&] { glDeleteShader(fragmentShaderId); });
++
++	if (egl_.linkProgram(unpack_.programId, vertexShaderId, fragmentShaderId))
++		return -ENODEV;
++
++	unpack_.attributeVertex = glGetAttribLocation(unpack_.programId, "vertexIn");
++	unpack_.attributeTexture = glGetAttribLocation(unpack_.programId, "textureIn");
++	unpack_.textureUniform = glGetUniformLocation(unpack_.programId, "tex_y");
++	unpack_.textureSizeUniform = glGetUniformLocation(unpack_.programId, "tex_size");
++	unpack_.imageSizeUniform = glGetUniformLocation(unpack_.programId, "img_size");
++	unpack_.thresholdUniform = glGetUniformLocation(unpack_.programId, "dpc_threshold");
++	unpack_.projMatrixUniform = glGetUniformLocation(unpack_.programId, "proj_matrix");
++	unpack_.strideFactorUniform = glGetUniformLocation(unpack_.programId, "stride_factor");
++
++	/*
++	 * Intermediate 16-bit sample store. RGBA8 is the only widely
++	 * renderable byte format in GLES 2.0; only .r and .g are used.
++	 */
++	unpack_.eglImage = std::make_unique<eGLImage>(GL_RGBA, width_, height_,
++						     width_ * 4, GL_TEXTURE3, 3);
++	egl_.createOutputTexture2D(*unpack_.eglImage);
++
++	return 0;
++}
++
++void DebayerEGL::setUnpackShaderValues()
++{
++	GLfloat identity[] = {
++		1, 0, 0, 0,
++		0, 1, 0, 0,
++		0, 0, 1, 0,
++		0, 0, 0, 1,
++	};
++
++	glUseProgram(unpack_.programId);
++	glUniform1i(unpack_.textureUniform, 0);
++	glUniform2f(unpack_.textureSizeUniform, inputConfig_.stride, height_);
++	glUniform2f(unpack_.imageSizeUniform, width_, height_);
++	glUniform1f(unpack_.thresholdUniform, dpcThreshold_);
++	glUniformMatrix4fv(unpack_.projMatrixUniform, 1, GL_FALSE, identity);
++	glUniform1f(unpack_.strideFactorUniform, 1.0f);
++	glUseProgram(programId_);
++}
++
+ int DebayerEGL::configure(const StreamConfiguration &inputCfg,
+ 			  const std::vector<std::reference_wrapper<const StreamConfiguration>> &outputCfgs,
+ 			  [[maybe_unused]] bool ccmEnabled,
+@@ -384,24 +497,36 @@ uint32_t DebayerEGL::preferredInputStride(const PixelFormat &inputFormat, const
+ 	return info.stride(size.width, 0, 256);
+ }
+ 
+-void DebayerEGL::setShaderVariableValues(eGLImage &eglImageIn, const DebayerParams &params)
++void DebayerEGL::setStaticShaderValues()
+ {
++	unsigned int bytesPerPixel = bytesPerPixel_;
++	unsigned int stride = inputConfig_.stride;
++	unsigned int stridePixels = shaderStridePixels_;
++	GLint inputTextureUnit = 0;
++
+ 	/*
+-	 * Raw Bayer 8-bit, and packed raw Bayer 10-bit/12-bit formats
+-	 * are stored in a GL_LUMINANCE texture. The texture width is
+-	 * equal to the stride.
++	 * The high-quality path demosaics the 16-bit intermediate instead of
++	 * the packed input.
++	 */
++	if (usingUnpackPass()) {
++		bytesPerPixel = 4;
++		stride = width_ * 4;
++		stridePixels = width_ * 4;
++		inputTextureUnit = unpack_.eglImage->texture_unit_uniform_id_;
++	}
++
++	glUseProgram(programId_);
++
++	/*
++	 * These uniforms only depend on the configured stream geometry, set
++	 * them once instead of on every frame.
+ 	 */
+ 	GLfloat firstRed[] = { firstRed_x_, firstRed_y_ };
+ 	GLfloat imgSize[] = { (GLfloat)width_,
+ 			      (GLfloat)height_ };
+-	GLfloat Step[] = { static_cast<float>(bytesPerPixel_) / (inputConfig_.stride - 1),
++	GLfloat Step[] = { static_cast<float>(bytesPerPixel) / (stride - 1),
+ 			   1.0f / (height_ - 1) };
+-	GLfloat Stride = (GLfloat)width_ / (shaderStridePixels_ / bytesPerPixel_);
+-	/*
+-	 * Scale the output size from the native size the algorithm produces for
+-	 * the input size. Keep the aspect ratio and prefer cropping over black
+-	 * bars.
+-	 */
++	GLfloat Stride = (GLfloat)width_ / (stridePixels / bytesPerPixel);
+ 	GLfloat scale = std::max((GLfloat)outputSize_.width / nativeOutputSize_.width,
+ 				 (GLfloat)outputSize_.height / nativeOutputSize_.height);
+ 	GLfloat trans = -(1.0f - scale);
+@@ -411,67 +536,38 @@ void DebayerEGL::setShaderVariableValues(eGLImage &eglImageIn, const DebayerPara
+ 		0, 0, 1, 0,
+ 		trans, trans, 0, 1
+ 	};
+-	/* Static const coordinates */
+-	static const GLfloat vcoordinates[4][2] = {
+-		{ -1.0f, -1.0f },
+-		{ -1.0f, +1.0f },
+-		{ +1.0f, +1.0f },
+-		{ +1.0f, -1.0f },
+-	};
+-	static const GLfloat tcoordinates[4][2] = {
+-		{ 0.0f, 0.0f },
+-		{ 0.0f, 1.0f },
+-		{ 1.0f, 1.0f },
+-		{ 1.0f, 0.0f },
+-	};
+ 
++	glUniform1i(textureUniformBayerDataIn_, inputTextureUnit);
++	glUniform2fv(textureUniformBayerFirstRed_, 1, firstRed);
++	glUniform2fv(textureUniformSize_, 1, imgSize);
++	glUniform2fv(textureUniformStep_, 1, Step);
++	glUniform1f(textureUniformStrideFactor_, Stride);
++	glUniformMatrix4fv(textureUniformProjMatrix_, 1, GL_FALSE, projMatrix);
++
++	if (eglImageLscLookup_)
++		glUniform1i(textureUniformLsc_, eglImageLscLookup_->texture_unit_uniform_id_);
++
++	if (usingUnpackPass())
++		setUnpackShaderValues();
++}
++
++void DebayerEGL::setShaderVariableValues(const DebayerParams &params)
++{
+ 	/* vertexIn - bayer_8.vert */
+ 	glEnableVertexAttribArray(attributeVertex_);
+ 	glVertexAttribPointer(attributeVertex_, 2, GL_FLOAT, GL_TRUE,
+-			      2 * sizeof(GLfloat), vcoordinates);
++			      2 * sizeof(GLfloat), kVertexCoordinates);
+ 
+ 	/* textureIn - bayer_8.vert */
+ 	glEnableVertexAttribArray(attributeTexture_);
+ 	glVertexAttribPointer(attributeTexture_, 2, GL_FLOAT, GL_TRUE,
+-			      2 * sizeof(GLfloat), tcoordinates);
++			      2 * sizeof(GLfloat), kTextureCoordinates);
+ 
+ 	/*
+-	 * Set the sampler2D to the respective texture unit for each texutre
+-	 * To simultaneously sample multiple textures we need to use multiple
+-	 * texture units
++	 * The attribute state is re-specified every frame because the GPU
++	 * statistics pass shares this context and may rebind the same
++	 * attribute indices to its own buffer.
+ 	 */
+-	glUniform1i(textureUniformBayerDataIn_, eglImageIn.texture_unit_uniform_id_);
+-
+-	/*
+-	 * These values are:
+-	 * firstRed = tex_bayer_first_red - bayer_8.vert
+-	 * imgSize = tex_size - bayer_8.vert
+-	 * step = tex_step - bayer_8.vert
+-	 * Stride = stride_factor identity.vert
+-	 * textureUniformProjMatri = No scaling
+-	 */
+-	glUniform2fv(textureUniformBayerFirstRed_, 1, firstRed);
+-	glUniform2fv(textureUniformSize_, 1, imgSize);
+-	glUniform2fv(textureUniformStep_, 1, Step);
+-	glUniform1f(textureUniformStrideFactor_, Stride);
+-	glUniformMatrix4fv(textureUniformProjMatrix_, 1, GL_FALSE, projMatrix);
+-
+-	LOG(Debayer, Debug) << "vertexIn " << attributeVertex_ << " textureIn " << attributeTexture_
+-			    << " tex_y " << textureUniformBayerDataIn_
+-			    << " tex_step " << textureUniformStep_
+-			    << " tex_size " << textureUniformSize_
+-			    << " stride_factor " << textureUniformStrideFactor_
+-			    << " tex_bayer_first_red " << textureUniformBayerFirstRed_;
+-
+-	LOG(Debayer, Debug) << "textureUniformY_ = 0 "
+-			    << " firstRed.x " << firstRed[0]
+-			    << " firstRed.y " << firstRed[1]
+-			    << " textureUniformSize_.width " << imgSize[0]
+-			    << " textureUniformSize_.height " << imgSize[1]
+-			    << " textureUniformStep_.x " << Step[0]
+-			    << " textureUniformStep_.y " << Step[1]
+-			    << " textureUniformStrideFactor_ " << Stride
+-			    << " textureUniformProjMatrix_ " << textureUniformProjMatrix_;
+ 
+ 	/* Pre-transpose matrix for GLES 2.0. */
+ 	Matrix<float, 3, 3> ccm = params.combinedMatrix.transpose();
+@@ -509,56 +605,82 @@ void DebayerEGL::setShaderVariableValues(eGLImage &eglImageIn, const DebayerPara
+ 	return;
+ }
+ 
+-eGLImage *DebayerEGL::getCachedInputFrameBuffer(FrameBuffer *input, std::optional<MappedFrameBuffer> *inMapped, std::optional<DmaSyncer> *inDmaSyncer)
++eGLImage *DebayerEGL::getCachedInputFrameBuffer(FrameBuffer *input, MappedFrameBuffer **inMapped, std::optional<DmaSyncer> *inDmaSyncer)
+ {
+ 	const SharedFD &fd = input->planes()[0].fd;
+-	bool cache_miss = true;
+-	eGLImage *eglImageIn;
++	InputBuffer *entry = nullptr;
++	bool cache_miss;
+ 
+-	for (auto &[ifd, img] : eglImageInCache_) {
+-		if (ifd == fd) {
+-			eglImageIn = img.get();
+-			cache_miss = false;
++	for (auto &buf : eglImageInCache_) {
++		if (buf.fd == fd) {
++			entry = &buf;
+ 			break;
+ 		}
+ 	}
+ 
++	cache_miss = entry == nullptr;
++
+ 	if (cache_miss) {
+ 		if (eglImageInCache_.size() >= inputBufferCount_) {
+ 			eglImageInCache_.pop_front();
+ 			LOG(Debayer, Debug) << "Input cache " << inputBufferCount_ << " exceeded evicted entry";
+ 		}
+ 
+-		eglImageInCache_.emplace_back(fd, std::make_unique<eGLImage>(glFormat_, inputConfig_.stride / bytesPerPixel_, height_, inputConfig_.stride, GL_TEXTURE0, 0));
+-		eglImageIn = eglImageInCache_.back().second.get();
++		eglImageInCache_.emplace_back();
++		entry = &eglImageInCache_.back();
++		entry->fd = fd;
++		entry->image = std::make_unique<eGLImage>(glFormat_, inputConfig_.stride / bytesPerPixel_, height_, inputConfig_.stride, GL_TEXTURE0, 0);
++		entry->image->offset_ = input->planes()[0].offset;
+ 
+-		if (egl_.createInputDMABufTexture2D(*eglImageIn, input->planes()[0].fd.get()) == 0)
+-			return eglImageIn;
++		if (egl_.createInputDMABufTexture2D(*entry->image, input->planes()[0].fd.get()) == 0)
++			return entry->image.get();
+ 
+ 		if (eglImageInCache_.size() == 1)
+ 			LOG(Debayer, Info)
+ 				<< "Importing input DMABuf failed, falling back to upload";
+-	} else if (!eglImageIn->dmabuf_import_failed_) {
+-		egl_.activateBindTexture(*eglImageIn);
+-		return eglImageIn;
++	} else if (!entry->image->dmabuf_import_failed_) {
++		egl_.activateBindTexture(*entry->image);
++		return entry->image.get();
+ 	}
+ 
+ 	/* DMA mode fail create/update an existing texture using the slow path */
+ 	inDmaSyncer->emplace(input->planes()[0].fd, DmaSyncer::SyncType::Read);
+-	inMapped->emplace(input, MappedFrameBuffer::MapFlag::Read);
+-	if (!inMapped->value().isValid()) {
++	*inMapped = mapInputBuffer(input);
++	if (!*inMapped) {
+ 		LOG(Debayer, Error) << "mmap-ing buffer(s) failed";
+-		if (cache_miss) {
++		if (cache_miss)
+ 			eglImageInCache_.pop_back();
+-		}
+ 		return nullptr;
+ 	}
++
+ 	if (cache_miss)
+-		egl_.createTexture2D(*eglImageIn, inMapped->value().planes()[0].data(), GL_NEAREST);
++		egl_.createTexture2D(*entry->image, (*inMapped)->planes()[0].data(), GL_NEAREST);
+ 	else
+-		egl_.updateTexture2D(*eglImageIn, inMapped->value().planes()[0].data());
++		egl_.updateTexture2D(*entry->image, (*inMapped)->planes()[0].data());
+ 
+-	return eglImageIn;
++	return entry->image.get();
++}
++
++MappedFrameBuffer *DebayerEGL::mapInputBuffer(FrameBuffer *input)
++{
++	const SharedFD &fd = input->planes()[0].fd;
++
++	for (auto &buf : eglImageInCache_) {
++		if (buf.fd != fd)
++			continue;
++
++		if (!buf.mapped) {
++			buf.mapped.emplace(input, MappedFrameBuffer::MapFlag::Read);
++			if (!buf.mapped->isValid()) {
++				buf.mapped.reset();
++				return nullptr;
++			}
++		}
++
++		return &buf.mapped.value();
++	}
++
++	return nullptr;
+ }
+ 
+ eGLImage *DebayerEGL::getCachedOutputFrameBuffer(FrameBuffer *output)
+@@ -584,6 +706,7 @@ eGLImage *DebayerEGL::getCachedOutputFrameBuffer(FrameBuffer *output)
+ 		eglImageOutCache_.emplace_back(fd, std::make_unique<eGLImage>(GL_RGBA, outputSize_.width,
+ 									      outputSize_.height, outputConfig_.stride, GL_TEXTURE1, 1));
+ 		eglImageOut = eglImageOutCache_.back().second.get();
++		eglImageOut->offset_ = output->planes()[0].offset;
+ 
+ 		if (egl_.createOutputDMABufTexture2D(*eglImageOut, output->planes()[0].fd.get())) {
+ 			eglImageOutCache_.pop_back();
+@@ -594,7 +717,7 @@ eGLImage *DebayerEGL::getCachedOutputFrameBuffer(FrameBuffer *output)
+ 	return eglImageOut;
+ }
+ 
+-int DebayerEGL::debayerGPU(FrameBuffer *input, FrameBuffer *output, const DebayerParams &params, std::optional<MappedFrameBuffer> *inMapped, std::optional<DmaSyncer> *inDmaSyncer)
++int DebayerEGL::debayerGPU(FrameBuffer *input, FrameBuffer *output, const DebayerParams &params, MappedFrameBuffer **inMapped, std::optional<DmaSyncer> *inDmaSyncer, GLuint *inputTexture)
+ {
+ 	eGLImage *eglImageIn;
+ 	eGLImage *eglImageOut;
+@@ -606,8 +729,26 @@ int DebayerEGL::debayerGPU(FrameBuffer *input, FrameBuffer *output, const Debaye
+ 	if (!eglImageOut)
+ 		return -ENOMEM;
+ 
++	*inputTexture = eglImageIn->texture_;
++
++	if (usingUnpackPass()) {
++		egl_.attachTextureToFBO(*unpack_.eglImage);
++		glUseProgram(unpack_.programId);
++		glViewport(0, 0, width_, height_);
++
++		glEnableVertexAttribArray(unpack_.attributeVertex);
++		glVertexAttribPointer(unpack_.attributeVertex, 2, GL_FLOAT, GL_TRUE,
++				      2 * sizeof(GLfloat), kVertexCoordinates);
++		glEnableVertexAttribArray(unpack_.attributeTexture);
++		glVertexAttribPointer(unpack_.attributeTexture, 2, GL_FLOAT, GL_TRUE,
++				      2 * sizeof(GLfloat), kTextureCoordinates);
++		glDrawArrays(GL_TRIANGLE_FAN, 0, DEBAYER_OPENGL_COORDS);
++
++		glUseProgram(programId_);
++	}
++
+ 	egl_.attachTextureToFBO(*eglImageOut);
+-	setShaderVariableValues(*eglImageIn, params);
++	setShaderVariableValues(params);
+ 
+ 	glViewport(0, 0, width_, height_);
+ 	glClear(GL_COLOR_BUFFER_BIT);
+@@ -635,10 +776,11 @@ void DebayerEGL::process(uint32_t frame, FrameBuffer *input, FrameBuffer *output
+ 	metadata.sequence = input->metadata().sequence;
+ 	metadata.timestamp = input->metadata().timestamp;
+ 
+-	std::optional<MappedFrameBuffer> inMapped;
+ 	std::optional<DmaSyncer> inDmaSyncer;
++	MappedFrameBuffer *inMapped = nullptr;
++	GLuint inputTexture = 0;
+ 
+-	if (debayerGPU(input, output, params, &inMapped, &inDmaSyncer)) {
++	if (debayerGPU(input, output, params, &inMapped, &inDmaSyncer, &inputTexture)) {
+ 		LOG(Debayer, Error) << "debayerGPU failed";
+ 		goto error;
+ 	}
+@@ -646,21 +788,23 @@ void DebayerEGL::process(uint32_t frame, FrameBuffer *input, FrameBuffer *output
  	metadata.planes()[0].bytesused = output->planes()[0].length;
  
  	/* Calculate stats for the whole frame */
 -	if (frame % SwStatsCpu::kStatPerNumFrames) {
 -		stats_->finishFrame(frame, 0);
 -	} else {
--		if (!inMapped) {
++	stats_->setInputTexture(shareStatsTexture_ ? inputTexture : 0);
++	if (!inMapped && stats_->needsInputMapping()) {
++		/*
++		 * The buffer was directly imported into EGL and thus
++		 * not mapped for texture upload. Do it now for the
++		 * CPU-based stats calculation.
++		 */
++		assert(!inDmaSyncer);
++		inDmaSyncer.emplace(input->planes()[0].fd, DmaSyncer::SyncType::Read);
++		inMapped = mapInputBuffer(input);
+ 		if (!inMapped) {
 -			/*
 -			 * The buffer was directly imported into EGL and thus
 -			 * not mapped for texture upload. Do it now for the
@@ -1922,27 +2585,214 @@ index 33933b1..f32a633 100644
 -			assert(!inDmaSyncer);
 -			inDmaSyncer.emplace(input->planes()[0].fd, DmaSyncer::SyncType::Read);
 -			inMapped.emplace(input, MappedFrameBuffer::MapFlag::Read);
--		}
++			LOG(Debayer, Error) << "mmap-ing buffer(s) failed";
++			goto error;
+ 		}
 -		stats_->processFrame(frame, 0, inMapped.value());
-+	if (!inMapped) {
-+		/*
-+		 * The buffer was directly imported into EGL and thus
-+		 * not mapped for texture upload. Do it now for the
-+		 * CPU-based stats calculation.
-+		 */
-+		assert(!inDmaSyncer);
-+		inDmaSyncer.emplace(input->planes()[0].fd, DmaSyncer::SyncType::Read);
-+		inMapped.emplace(input, MappedFrameBuffer::MapFlag::Read);
  	}
-+	stats_->processFrame(frame, 0, inMapped.value());
++	stats_->processFrame(frame, 0, inMapped);
++	stats_->setInputTexture(0);
  	inDmaSyncer.reset();
  
  	egl_.syncOutput();
+@@ -684,6 +828,23 @@ int DebayerEGL::start()
+ 	if (egl_.initEGLContext())
+ 		return -ENODEV;
+ 
++	initDemosaicMode();
++	if (usingUnpackPass()) {
++		BayerFormat bayerFormat = BayerFormat::fromPixelFormat(inputPixelFormat_);
++		if (bayerFormat.packing != BayerFormat::Packing::CSI2 ||
++		    (bayerFormat.bitDepth != 10 && bayerFormat.bitDepth != 12)) {
++			LOG(Debayer, Warning)
++				<< "The high-quality demosaic path only supports packed 10/12-bit Bayer, using the default path";
++			demosaicMode_ = DemosaicMode::Default;
++		}
++	}
++
++	if (usingUnpackPass() && initUnpackPass()) {
++		LOG(Debayer, Warning)
++			<< "Failed to initialise the high-quality demosaic path, using the default path";
++		demosaicMode_ = DemosaicMode::Default;
++	}
++
+ 	glGetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS, &maxTextureImageUnits);
+ 
+ 	LOG(Debayer, Debug) << "Available fragment shader texture units " << maxTextureImageUnits;
+@@ -691,6 +852,13 @@ int DebayerEGL::start()
+ 	if (initBayerShaders(inputPixelFormat_, outputPixelFormat_))
+ 		return -EINVAL;
+ 
++	/*
++	 * The GPU statistics shader indexes the Bayer data byte-wise, which
++	 * only matches the debayer texture layout for one byte per pixel
++	 * formats (8-bit and packed 10/12-bit).
++	 */
++	shareStatsTexture_ = glFormat_ == GL_LUMINANCE && bytesPerPixel_ == 1;
++
+ 	if (lscEnabled_) {
+ 		constexpr unsigned int gridSize = DebayerParams::kLscGridSize;
+ 		constexpr unsigned int stride = gridSize * DebayerParams::kLscBytesPerCell;
+@@ -703,6 +871,8 @@ int DebayerEGL::start()
+ 		egl_.createTexture2D(*eglImageLscLookup_, nullptr, GL_LINEAR);
+ 	}
+ 
++	setStaticShaderValues();
++
+ 	return 0;
+ }
+ 
+@@ -714,9 +884,17 @@ void DebayerEGL::stop()
+ 	eglImageLscLookup_.reset();
+ 	lscLutVersion_.reset();
+ 
++	if (unpack_.programId) {
++		glDeleteProgram(unpack_.programId);
++		unpack_.programId = 0;
++	}
++	unpack_.eglImage.reset();
++
+ 	if (programId_)
+ 		glDeleteProgram(programId_);
+ 
++	stats_->releaseGL();
++
+ 	egl_.resetEGLContext();
+ }
+ 
+diff --git a/src/libcamera/software_isp/debayer_egl.h b/src/libcamera/software_isp/debayer_egl.h
+index cbbc6a4..dafa0f5 100644
+--- a/src/libcamera/software_isp/debayer_egl.h
++++ b/src/libcamera/software_isp/debayer_egl.h
+@@ -11,6 +11,7 @@
+ 
+ #include <deque>
+ #include <memory>
++#include <optional>
+ #include <stdint.h>
+ #include <tuple>
+ #include <vector>
+@@ -63,13 +64,30 @@ public:
+ 	SizeRange sizes(PixelFormat inputFormat, const Size &inputSize) override;
+ 
+ private:
++	enum class DemosaicMode {
++		Default,
++		Unpack,
++		Dpc,
++	};
++
++	bool usingUnpackPass() const
++	{
++		return demosaicMode_ == DemosaicMode::Unpack ||
++		       demosaicMode_ == DemosaicMode::Dpc;
++	}
++
+ 	static int getInputConfig(PixelFormat inputFormat, DebayerInputConfig &config);
+ 	int initBayerShaders(PixelFormat inputFormat, PixelFormat outputFormat);
+ 	int getShaderVariableLocations();
+-	void setShaderVariableValues(eGLImage &eGLImageIn, const DebayerParams &params);
+-	int debayerGPU(FrameBuffer *input, FrameBuffer *output, const DebayerParams &params, std::optional<MappedFrameBuffer> *mappedInputBuffer, std::optional<DmaSyncer> *inputBufferDmaSyncer);
+-
+-	eGLImage *getCachedInputFrameBuffer(FrameBuffer *input, std::optional<MappedFrameBuffer> *inMapped, std::optional<DmaSyncer> *inDmaSyncer);
++	void setShaderVariableValues(const DebayerParams &params);
++	void setStaticShaderValues();
++	void initDemosaicMode();
++	int initUnpackPass();
++	void setUnpackShaderValues();
++	int debayerGPU(FrameBuffer *input, FrameBuffer *output, const DebayerParams &params, MappedFrameBuffer **mappedInputBuffer, std::optional<DmaSyncer> *inputBufferDmaSyncer, GLuint *inputTexture);
++
++	eGLImage *getCachedInputFrameBuffer(FrameBuffer *input, MappedFrameBuffer **inMapped, std::optional<DmaSyncer> *inDmaSyncer);
++	MappedFrameBuffer *mapInputBuffer(FrameBuffer *input);
+ 	eGLImage *getCachedOutputFrameBuffer(FrameBuffer *output);
+ 
+ 	/* Shader program identifiers */
+@@ -78,7 +96,17 @@ private:
+ 	GLuint programId_ = 0;
+ 
+ 	/* Pointer to object representing input texture */
+-	std::deque<std::pair<SharedFD, std::unique_ptr<eGLImage>>> eglImageInCache_;
++	struct InputBuffer {
++		SharedFD fd;
++		std::unique_ptr<eGLImage> image;
++		/*
++		 * Keep the CPU mapping alive across frames. Re-mapping the
++		 * capture buffer every frame forces the kernel to rebuild the
++		 * page tables and the CPU to take a page fault per page.
++		 */
++		std::optional<MappedFrameBuffer> mapped;
++	};
++	std::deque<InputBuffer> eglImageInCache_;
+ 	std::deque<std::pair<SharedFD, std::unique_ptr<eGLImage>>> eglImageOutCache_;
+ 	unsigned int inputBufferCount_;
+ 	unsigned int outputBufferCount_;
+@@ -128,6 +156,24 @@ private:
+ 	GLint glFormat_;
+ 	unsigned int bytesPerPixel_;
+ 	uint32_t shaderStridePixels_;
++	bool shareStatsTexture_ = false;
++
++	/* Optional high-quality packed path: unpack (+DPC) then demosaic. */
++	DemosaicMode demosaicMode_ = DemosaicMode::Default;
++	struct UnpackPass {
++		GLuint programId = 0;
++		GLint attributeVertex = -1;
++		GLint attributeTexture = -1;
++		GLint textureUniform = -1;
++		GLint textureSizeUniform = -1;
++		GLint imageSizeUniform = -1;
++		GLint thresholdUniform = -1;
++		GLint projMatrixUniform = -1;
++		GLint strideFactorUniform = -1;
++		std::unique_ptr<eGLImage> eglImage;
++	};
++	UnpackPass unpack_;
++	float dpcThreshold_ = 64.0;
+ };
+ 
+ } /* namespace libcamera */
+diff --git a/src/libcamera/software_isp/meson.build b/src/libcamera/software_isp/meson.build
+index 15f9e40..c17fa65 100644
+--- a/src/libcamera/software_isp/meson.build
++++ b/src/libcamera/software_isp/meson.build
+@@ -32,6 +32,7 @@ if mesa_works
+     libcamera_internal_sources += files([
+         '../egl.cpp',
+         'debayer_egl.cpp',
++        'swstats_egl.cpp',
+     ])
+     libcamera_deps += [
+         libegl,
 diff --git a/src/libcamera/software_isp/software_isp.cpp b/src/libcamera/software_isp/software_isp.cpp
-index 627625b..3837fb7 100644
+index 627625b..abaa491 100644
 --- a/src/libcamera/software_isp/software_isp.cpp
 +++ b/src/libcamera/software_isp/software_isp.cpp
-@@ -375,11 +375,12 @@ int SoftwareIsp::queueBuffers(uint32_t frame, FrameBuffer *input,
+@@ -26,6 +26,9 @@
+ #include "libcamera/internal/bayer_format.h"
+ #include "libcamera/internal/framebuffer.h"
+ #include "libcamera/internal/software_isp/debayer_params.h"
++#if HAVE_DEBAYER_EGL
++#include "libcamera/internal/software_isp/swstats_egl.h"
++#endif
+ 
+ #include "debayer_cpu.h"
+ #if HAVE_DEBAYER_EGL
+@@ -98,7 +101,13 @@ SoftwareIsp::SoftwareIsp(PipelineHandler *pipe, const CameraSensor *sensor,
+ 
+ 	const CameraManager &cm = *pipe->cameraManager();
+ 
+-	auto stats = std::make_unique<SwStatsCpu>(cm);
++	std::unique_ptr<SwStatsCpu> stats;
++#if HAVE_DEBAYER_EGL
++	if (SwStatsEgl::enabled())
++		stats = std::make_unique<SwStatsEgl>(cm);
++#endif
++	if (!stats)
++		stats = std::make_unique<SwStatsCpu>(cm);
+ 	if (!stats->isValid()) {
+ 		LOG(SoftwareIsp, Error) << "Failed to create SwStatsCpu object";
+ 		return;
+@@ -375,11 +384,12 @@ int SoftwareIsp::queueBuffers(uint32_t frame, FrameBuffer *input,
  
  /**
   * \brief Starts the Software ISP streaming operation
@@ -1957,7 +2807,7 @@ index 627625b..3837fb7 100644
  	if (ret)
  		return ret;
  
-@@ -443,9 +444,9 @@ void SoftwareIsp::saveIspParams([[maybe_unused]] uint32_t frame)
+@@ -443,9 +453,9 @@ void SoftwareIsp::saveIspParams([[maybe_unused]] uint32_t frame)
  	debayerParams_ = *sharedParams_;
  }
  
@@ -1970,7 +2820,7 @@ index 627625b..3837fb7 100644
  
  void SoftwareIsp::statsReady(uint32_t frame, uint32_t bufferId)
 diff --git a/src/libcamera/software_isp/swstats_cpu.cpp b/src/libcamera/software_isp/swstats_cpu.cpp
-index 7463381..6425251 100644
+index 7463381..c6be939 100644
 --- a/src/libcamera/software_isp/swstats_cpu.cpp
 +++ b/src/libcamera/software_isp/swstats_cpu.cpp
 @@ -11,6 +11,8 @@
@@ -2241,19 +3091,24 @@ index 7463381..6425251 100644
  		src += stride_ * 2;
  	}
  }
-@@ -622,11 +689,6 @@ void SwStatsCpu::processBayerFrame2(MappedFrameBuffer &in)
+@@ -620,18 +687,25 @@ void SwStatsCpu::processBayerFrame2(MappedFrameBuffer &in)
+  *
+  * This may only be called after a successful setWindow() call.
   */
- void SwStatsCpu::processFrame(uint32_t frame, uint32_t bufferId, MappedFrameBuffer &input)
+-void SwStatsCpu::processFrame(uint32_t frame, uint32_t bufferId, MappedFrameBuffer &input)
++void SwStatsCpu::processFrame(uint32_t frame, uint32_t bufferId, MappedFrameBuffer *input)
  {
 -	if (frame % kStatPerNumFrames) {
 -		finishFrame(frame, bufferId);
 -		return;
 -	}
--
++	ASSERT(input);
+ 
  	bench_.startFrame();
  	startFrame(frame);
- 	(this->*processFrame_)(input);
-@@ -634,4 +696,14 @@ void SwStatsCpu::processFrame(uint32_t frame, uint32_t bufferId, MappedFrameBuff
+-	(this->*processFrame_)(input);
++	(this->*processFrame_)(*input);
+ 	finishFrame(frame, bufferId);
  	bench_.finishFrame();
  }
  
