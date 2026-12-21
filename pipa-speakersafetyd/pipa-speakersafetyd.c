@@ -81,6 +81,9 @@ struct config {
 	double i_peak_a;
 	double i_peak_budget_s;
 	double i_peak_temp_c;
+	double ex_ratio_thr;
+	double ex_gain_db;
+	double ex_min_irms_a;
 };
 
 struct speaker {
@@ -91,6 +94,10 @@ struct speaker {
 	double i_atten_db;
 	double i2_budget;
 	double i_cap_a;
+	double r_fast;
+	double r_slow;
+	double ex_atten_db;
+	bool r_track_valid;
 	double temp_atten_db;
 	double atten_db;
 	double r25;
@@ -124,6 +131,9 @@ static struct config cfg = {
 	.i_peak_a = 1.1,
 	.i_peak_budget_s = 0.75,
 	.i_peak_temp_c = 90.0,
+	.ex_ratio_thr = 0.12,
+	.ex_gain_db = 30.0,
+	.ex_min_irms_a = 0.10,
 };
 
 // Capture channel pairs are ordered by TDM TX slot pairs: slot 0/1 (@34),
@@ -231,6 +241,12 @@ static void parse_config_value(const char *key, const char *val)
 		cfg.i_peak_budget_s = v;
 	else if (!strcmp(key, "i_peak_temp_c"))
 		cfg.i_peak_temp_c = v;
+	else if (!strcmp(key, "ex_ratio_thr"))
+		cfg.ex_ratio_thr = v;
+	else if (!strcmp(key, "ex_gain_db"))
+		cfg.ex_gain_db = v;
+	else if (!strcmp(key, "ex_min_irms_a"))
+		cfg.ex_min_irms_a = v;
 	else if (!strcmp(key, "pilot_max_irms_a"))
 		return; /* deprecated: temperature is no longer gated on loudness */
 	else
@@ -621,6 +637,36 @@ static void update_temperatures(const double amps[DFT_CHANNELS], double now)
 			sp->temp_c += filter_alpha * (temp - sp->temp_c);
 		}
 		sp->r_ratio = ratio;
+		if (!sp->r_track_valid) {
+			sp->r_fast = ratio;
+			sp->r_slow = ratio;
+			sp->r_track_valid = true;
+		} else {
+			double a_fast = 1.0 - exp(-dt / 0.3);
+			double a_slow = 1.0 - exp(-dt / 10.0);
+
+			sp->r_fast += a_fast * (ratio - sp->r_fast);
+			sp->r_slow += a_slow * (ratio - sp->r_slow);
+		}
+		/* Excursion guard: a fast R rise over the slow baseline while the
+		 * speaker is loud indicates cone-excursion (BL) nonlinearity, not
+		 * slow coil heating. */
+		{
+			double excess = sp->r_slow > 0.0 ?
+				sp->r_fast / sp->r_slow - 1.0 : 0.0;
+			double ex_target = 0.0;
+
+			if (excess > cfg.ex_ratio_thr &&
+			    sp->irms_a > cfg.ex_min_irms_a)
+				ex_target = clampd((excess - cfg.ex_ratio_thr) *
+					cfg.ex_gain_db, 0.0, cfg.t_max_atten_db);
+			if (ex_target > sp->ex_atten_db)
+				sp->ex_atten_db = ex_target;
+			else
+				sp->ex_atten_db = clampd(sp->ex_atten_db -
+					cfg.release_db_per_s * dt, 0.0,
+					cfg.t_max_atten_db);
+		}
 	}
 }
 
@@ -784,10 +830,8 @@ static void update_control(struct speaker *sp, double now)
 			cfg.release_db_per_s * CONTROL_INTERVAL_S,
 			0.0, cfg.t_max_atten_db);
 	}
-	if (sp->temp_atten_db > sp->i_atten_db)
-		sp->atten_db = sp->temp_atten_db;
-	else
-		sp->atten_db = sp->i_atten_db;
+	sp->atten_db = fmax(fmax(sp->temp_atten_db, sp->i_atten_db),
+			     sp->ex_atten_db);
 	ctl_db = sp->atten_db;
 	ctl_value = VOLUME_MAX - (int)lround(ctl_db / VOLUME_STEP_DB);
 	if (ctl_value == sp->last_ctl && now - sp->last_write < 0.25) {
@@ -903,10 +947,10 @@ static int run_daemon(const char *config_path)
 
 				fprintf(stderr, "pipa-speakersafetyd: %s I=%.3fA "
 					"cap=%.3fA budget=%.2f R=%.3f rawT=%.1fC "
-					"T=%.1fC atten=%.1fdB\n",
+					"T=%.1fC atten=%.1fdB ex=%.1fdB\n",
 					sp->name, sp->irms_a, sp->i_cap_a,
 					sp->i2_budget, sp->r_ratio, sp->raw_temp_c,
-					sp->temp_c, sp->atten_db);
+					sp->temp_c, sp->atten_db, sp->ex_atten_db);
 			}
 		}
 		next_log = now + 2.0;
