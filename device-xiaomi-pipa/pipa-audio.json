@@ -710,6 +710,24 @@
             },
             {
                 "type": "builtin",
+                "name": "widthL",
+                "label": "mixer",
+                "control": {
+                    "Gain 1": 1.15,
+                    "Gain 2": -0.15000000000000002
+                }
+            },
+            {
+                "type": "builtin",
+                "name": "widthR",
+                "label": "mixer",
+                "control": {
+                    "Gain 1": -0.15000000000000002,
+                    "Gain 2": 1.15
+                }
+            },
+            {
+                "type": "builtin",
                 "name": "copyL",
                 "label": "copy"
             },
@@ -870,10 +888,26 @@
             },
             {
                 "output": "addL:Out",
-                "input": "copyL:In"
+                "input": "widthL:In 1"
             },
             {
                 "output": "addR:Out",
+                "input": "widthL:In 2"
+            },
+            {
+                "output": "addL:Out",
+                "input": "widthR:In 1"
+            },
+            {
+                "output": "addR:Out",
+                "input": "widthR:In 2"
+            },
+            {
+                "output": "widthL:Out",
+                "input": "copyL:In"
+            },
+            {
+                "output": "widthR:Out",
                 "input": "copyR:In"
             },
             {
