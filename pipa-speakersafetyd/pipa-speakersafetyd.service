@@ -8,6 +8,7 @@ ConditionPathExists=/dev/i2c-3
 Type=simple
 ExecStart=/usr/bin/pipa-speakersafetyd
 DynamicUser=yes
+StateDirectory=pipa-speakersafetyd
 SupplementaryGroups=audio
 Restart=always
 RestartSec=1

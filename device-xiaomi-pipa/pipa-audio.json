@@ -667,6 +667,48 @@
                 }
             },
             {
+                "type": "lv2",
+                "plugin": "http://lsp-plug.in/plugins/lv2/oscillator_mono",
+                "name": "pilotL",
+                "control": {
+                    "enabled": 1,
+                    "freq": 46.875,
+                    "gain": 0.0150646,
+                    "dcoff": 0.0,
+                    "iniph": 0.0
+                }
+            },
+            {
+                "type": "lv2",
+                "plugin": "http://lsp-plug.in/plugins/lv2/oscillator_mono",
+                "name": "pilotR",
+                "control": {
+                    "enabled": 1,
+                    "freq": 46.875,
+                    "gain": 0.0150646,
+                    "dcoff": 0.0,
+                    "iniph": 0.0
+                }
+            },
+            {
+                "type": "builtin",
+                "name": "addL",
+                "label": "mixer",
+                "control": {
+                    "Gain 1": 1.0,
+                    "Gain 2": 1.0
+                }
+            },
+            {
+                "type": "builtin",
+                "name": "addR",
+                "label": "mixer",
+                "control": {
+                    "Gain 1": 1.0,
+                    "Gain 2": 1.0
+                }
+            },
+            {
                 "type": "builtin",
                 "name": "copyL",
                 "label": "copy"
@@ -812,10 +854,26 @@
             },
             {
                 "output": "limL:out",
-                "input": "copyL:In"
+                "input": "addL:In 1"
             },
             {
                 "output": "limR:out",
+                "input": "addR:In 1"
+            },
+            {
+                "output": "pilotL:out",
+                "input": "addL:In 2"
+            },
+            {
+                "output": "pilotR:out",
+                "input": "addR:In 2"
+            },
+            {
+                "output": "addL:Out",
+                "input": "copyL:In"
+            },
+            {
+                "output": "addR:Out",
                 "input": "copyR:In"
             },
             {
