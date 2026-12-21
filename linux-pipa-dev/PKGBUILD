@@ -1,33 +1,33 @@
 buildarch=8
 
 pkgbase=linux-pipa-dev
-_srcname="linux-7.4-rc7"
+_srcname="linux-7.4"
 _kernelname=${pkgbase#linux}
-_desc="Kernel for Xiaomi Pad 6 (pipa) built from the linux-pipa-patches series on v7.4-rc7"
-pkgver=7.4.0.rc7
-pkgrel=2
+_desc="Kernel for Xiaomi Pad 6 (pipa) built from the linux-pipa-patches series on 7.4"
+pkgver=7.4.0
+pkgrel=1
 arch=('aarch64')
 url="https://github.com/torvalds/linux"
 license=('GPL2')
 makedepends=('xmlto' 'docbook-xsl' 'kmod' 'inetutils' 'bc' 'git' 'uboot-tools' 'dtc')
 options=('!strip')
 _config="config-qcom-sm8250-pipa.aarch64"
-# Upstream v7.4-rc7 plus the 206-patch series from maakiopus/linux-pipa-patches
+# Upstream Linux 7.4 plus the 195-patch series from maakiopus/linux-pipa-patches
 # (rmuxnet pipa stack, PKGBUILDs-pipa local patches and SM8250/DP/Iris/USB-C
 # patches ported from divyam234/dotfiles hosts/lemonades).
 _patchrepo="linux-pipa-patches"
-_patchrel="v7.4-rc7-pipa6"
-source=("https://git.kernel.org/torvalds/t/linux-7.4-rc7.tar.gz"
+_patchrel="v7.4-pipa2"
+source=("https://mirrors.edge.kernel.org/pub/linux/kernel/v7.x/linux-7.4.tar.xz"
         'config-qcom-sm8250-pipa.aarch64'
         'linux-pipa.preset'
         'cmdline.txt'
         "$_patchrepo-$_patchrel.tar.gz::https://github.com/maakiopus/$_patchrepo/releases/download/$_patchrel/$_patchrepo-$_patchrel.tar.gz")
 
-sha512sums=('11b83a501a3c617ddf7945d95ddda1b292babe59690eb515d0b40a8594aaa42a07e3365560dd24299087c29d89ba6e149c0087d932febcaa37b7af4c74174468'
+sha512sums=('e6fd1cdff0375b1f35ebf37804619176f9160dddaf0f971f43ce549532bdb8eceb0f6df58cd9f6ae63f63d887b53c550220d21af5fdc33416a26becf87c9cfb1'
          '9591768c7554575a48adc9e627e76d87c63a43e03bb9a83ec155ebf7ba1906dcd32d7ca9fa46fc77d1378936540ae1330a6cd72f7db4318490f7bc21152467d6'
          '78e5f43b582438e1e1c30948a099f751f91c756d0b35414f734587680e09f7c1b6ff5c137b2027526818f6a26278981d77d2ed45f9a4f198a14d5e68f6beab2d'
          '3e75373a55acbd19acee15cca5fc7f1554a40d0446920242607daf239fbc344a7fdb8d81c82f9f07b88bd638bd3147d31f0972f2627e21870b93ef9fec2a6092'
-         '52dd7454a1dc0bece78cb65e2be757eceeef341b3b11031afa0d763f79139fea632fa616e5f86457fc0bbe2bbcfa7cb58eccec84f9a89db5db7fc409298d5c5c')
+         'f8912b19e40b5927a48fb8cbce399dc8213e472771205e976949284f09a6250571de8437da5167341a687ce23f2bc4de642441e2f4a061a743e8bf3833218b95')
 
 prepare() {
   cd $_srcname
