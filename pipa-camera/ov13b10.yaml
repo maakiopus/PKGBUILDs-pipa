@@ -7,6 +7,43 @@ algorithms:
       blackLevel: 4096
   - Af:
   - Awb:
+  # Uncalibrated placeholders: identity CCM and uniform LSC gain.
+  # Replace with measured matrices / shading grids before relying on them.
+  - Ccm:
+      ccms:
+        - ct: 6500
+          ccm: [ 1, 0, 0,
+                 0, 1, 0,
+                 0, 0, 1 ]
+          offsets: [ 0, 0, 0 ]
+  - Lsc:
+      type: polynomial
+      sets:
+        - ct: 6500
+          r:
+            cx: 0.5
+            cy: 0.5
+            k0: 1.00241
+            k1: 1.46307
+            k2: 0.11352
+            k3: 0.0
+            k4: 0.0
+          g:
+            cx: 0.5
+            cy: 0.5
+            k0: 1.00241
+            k1: 1.46307
+            k2: 0.11352
+            k3: 0.0
+            k4: 0.0
+          b:
+            cx: 0.5
+            cy: 0.5
+            k0: 1.00241
+            k1: 1.46307
+            k2: 0.11352
+            k3: 0.0
+            k4: 0.0
   - Adjust:
   - Agc:
 ...

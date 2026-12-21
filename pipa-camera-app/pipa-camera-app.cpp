@@ -12,8 +12,10 @@
  *   PIPA_CAMERA_TEST_SHOT_DIR=<dir>     wait 2 s, capture deterministic PNG, exit
  *     PIPA_CAMERA_TEST_CAMERA=front|back  PIPA_CAMERA_TEST_RES=720p|1080p|1440p|4K
  *     PIPA_CAMERA_TEST_ZOOM=1.0..4.0
- *   PIPA_CAMERA_PERF_SCROLL=1            open panel, scroll it 4 s, log preview fps, exit
+ *   PIPA_CAMERA_PERF_SCROLL=closed|open|scroll  scroll the panel 4 s, log preview fps, exit
  *   PIPA_CAMERA_TEST_RECORD_MS=2000      record video silently for N ms, log path, exit
+ *   PIPA_CAMERA_TEST_TORCH=1            toggle torch for 1 s, log result, exit 0/2
+ *   PIPA_CAMERA_TEST_FLASH_MODE=mode    off|auto|on|torch LED check, log result, exit 0/2
  */
 
 #include <cairo.h>
@@ -93,6 +95,13 @@ enum class DialKind {
 	Focus = 0,
 	Exposure = 1,
 	Zoom = 2,
+};
+
+enum class FlashMode {
+	Off = 0,
+	Auto = 1,
+	On = 2,
+	Torch = 3,
 };
 
 enum class UiMode {
@@ -210,6 +219,17 @@ std::string formatZoom(float z)
 	return buf;
 }
 
+const char *flashModeName(FlashMode mode)
+{
+	switch (mode) {
+	case FlashMode::Off: return "Off";
+	case FlashMode::Auto: return "Auto";
+	case FlashMode::On: return "On";
+	case FlashMode::Torch: return "Torch";
+	}
+	return "Off";
+}
+
 double exposureNorm(int us, int minUs, int maxUs)
 {
 	if (minUs <= 0 || maxUs <= minUs)
@@ -228,6 +248,7 @@ int exposureFromNorm(double t, int minUs, int maxUs)
 
 static const char *kCss = R"CSS(
 window { background-color: #000; }
+window.pipa-window { background-color: transparent; }
 .pipa-root { background-color: #000; }
 .pipa-scrim-top { background: linear-gradient(to bottom, rgba(0,0,0,0.42), rgba(0,0,0,0)); }
 .pipa-scrim-bottom { background: linear-gradient(to top, rgba(0,0,0,0.48), rgba(0,0,0,0)); }
@@ -241,11 +262,13 @@ window { background-color: #000; }
 .pipa-dot.rec { background-color: #ff453a; }
 .pipa-spinner { color: #fff; }
 .pipa-controls-pill { min-height: 48px; padding: 0 4px 0 2px; }
-.pipa-mode-pill { padding: 2px; }
-button.pipa-mode-button { min-width: 44px; min-height: 44px; padding: 0; border: none; box-shadow: none; background: transparent; color: #fff; border-radius: 999px; }
-button.pipa-mode-button:hover { background-color: rgba(255,255,255,0.14); }
-button.pipa-mode-button:checked { background-color: rgba(255,255,255,0.24); }
-button.pipa-mode-button:disabled { opacity: 0.35; }
+.pipa-mode-row { padding: 0 2px; }
+.pipa-mode-icon { color: #fff; }
+button.pipa-mode-toggle { min-height: 28px; padding: 0 10px 0 8px; border: none; box-shadow: none; border-radius: 999px; background-color: rgba(255,255,255,0.18); color: #fff; }
+button.pipa-mode-toggle:hover { background-color: rgba(255,255,255,0.26); }
+button.pipa-mode-toggle:checked { background-color: rgba(255,69,58,0.75); }
+button.pipa-mode-toggle:disabled { opacity: 0.35; }
+.pipa-mode-label { font-size: 12px; font-weight: 600; color: #fff; }
 button.pipa-gallery-button { min-width: 48px; min-height: 48px; padding: 0; border: none; box-shadow: none; background-color: rgba(0,0,0,0.45); color: #fff; border-radius: 999px; }
 button.pipa-gallery-button:hover { background-color: rgba(0,0,0,0.62); }
 button.pipa-gallery-button:disabled { opacity: 0.35; }
@@ -254,12 +277,13 @@ button.pipa-gallery-button:disabled { opacity: 0.35; }
 .pipa-controls-button.open { background-color: rgba(255,255,255,0.22); }
 button.pipa-switch-button { min-width: 48px; min-height: 48px; padding: 0; border: none; box-shadow: none; background-color: rgba(0,0,0,0.45); color: #fff; border-radius: 999px; }
 button.pipa-switch-button:hover { background-color: rgba(0,0,0,0.62); }
+button.pipa-switch-button.open { background-color: rgba(255,255,255,0.32); }
 button.pipa-switch-button:disabled { opacity: 0.35; }
-.pipa-dial-cluster { background-color: rgba(0,0,0,0.45); border-radius: 46px; padding: 10px; }
-.pipa-dial-cluster.compact { border-radius: 34px; padding: 4px; }
+.pipa-dial-cluster { background-color: rgba(0,0,0,0.45); border-radius: 22px; padding: 6px; }
+.pipa-dial-cluster.compact { border-radius: 16px; padding: 4px; }
 button.pipa-shutter { min-width: 0; min-height: 0; padding: 0; margin: 0; border: none; box-shadow: none; background: transparent; outline: none; }
 button.pipa-shutter:hover, button.pipa-shutter:active, button.pipa-shutter:checked { background: transparent; }
-.pipa-panel { background-color: #1c1c1e; border: 1px solid rgba(255,255,255,0.10); border-radius: 20px; color: #fff; }
+.pipa-panel { background-color: #1c1c1e; border: none; border-radius: 0; color: #fff; }
 .pipa-panel-header { min-height: 56px; padding: 6px 16px 6px 16px; }
 .pipa-panel-title { font-size: 17px; font-weight: 700; color: #fff; }
 .pipa-close-button { min-width: 44px; min-height: 44px; padding: 0; border: none; box-shadow: none; background: transparent; color: #fff; border-radius: 999px; }
@@ -290,6 +314,9 @@ button.pipa-shutter:hover, button.pipa-shutter:active, button.pipa-shutter:check
 )CSS";
 
 /* ------------------------------------------------------------------ */
+/* Press-in scale shared by the animation and the drawing margin. */
+constexpr double kDialPressScale = 1.12;
+
 /* Custom rotary dial widget (GtkWidget subclass, accessible SLIDER)  */
 
 class CameraApp;
@@ -304,16 +331,22 @@ struct PipaDialState {
 	/* pointer / touch / wheel state */
 	bool pressed = false;
 	bool dragging = false;
-	bool haveAngle = false;
-	bool waitingCenterExit = false;
 	double startNorm = 0.0;
-	double acc = 0.0;
-	double lastAngle = 0.0;
+	double startDist = 0.0;
 	double pressX = 0.0;
 	double pressY = 0.0;
 	double scrollAccum = 0.0;
 	GdkTexture *cachedTex = nullptr;
 	std::string cachedKey;
+
+	/* press scale + center-tap flash animation (tick-driven) */
+	double animScale = 1.0;
+	double animScaleFrom = 1.0;
+	double animScaleTo = 1.0;
+	gint64 animScaleStartUs = 0;
+	double animFlash = 0.0;
+	gint64 animFlashStartUs = 0;
+	guint animTickId = 0;
 };
 
 } /* namespace */
@@ -435,6 +468,57 @@ static void pipa_shutter_init(PipaShutter *self)
 }
 
 G_DEFINE_TYPE(PipaShutter, pipa_shutter, GTK_TYPE_WIDGET)
+
+} /* namespace */
+
+struct _PipaRoundBox {
+	GtkBox parent_instance;
+	int radius;
+};
+
+struct _PipaRoundBoxClass {
+	GtkBoxClass parent_class;
+};
+
+G_DECLARE_FINAL_TYPE(PipaRoundBox, pipa_round_box, PIPA, ROUND_BOX, GtkBox)
+
+static void pipa_round_box_class_init(PipaRoundBoxClass *klass);
+static void pipa_round_box_init(PipaRoundBox *self);
+
+G_DEFINE_TYPE(PipaRoundBox, pipa_round_box, GTK_TYPE_BOX)
+
+static void pipa_round_box_snapshot(GtkWidget *widget, GtkSnapshot *snapshot)
+{
+	PipaRoundBox *self = PIPA_ROUND_BOX(widget);
+	const int w = gtk_widget_get_width(widget);
+	const int h = gtk_widget_get_height(widget);
+	const int radius = self->radius;
+	if (radius > 0 && w > radius * 2 && h > radius * 2) {
+		const graphene_rect_t rect =
+			GRAPHENE_RECT_INIT(0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h));
+		GskRoundedRect rounded;
+		gsk_rounded_rect_init_from_rect(&rounded, &rect, radius);
+		gtk_snapshot_push_rounded_clip(snapshot, &rounded);
+		GTK_WIDGET_CLASS(pipa_round_box_parent_class)->snapshot(widget, snapshot);
+		gtk_snapshot_pop(snapshot);
+		return;
+	}
+	GTK_WIDGET_CLASS(pipa_round_box_parent_class)->snapshot(widget, snapshot);
+}
+
+static void pipa_round_box_class_init(PipaRoundBoxClass *klass)
+{
+	GtkWidgetClass *widget_class = GTK_WIDGET_CLASS(klass);
+	widget_class->snapshot = pipa_round_box_snapshot;
+}
+
+static void pipa_round_box_init(PipaRoundBox *self)
+{
+	self->radius = 0;
+	gtk_orientable_set_orientation(GTK_ORIENTABLE(self), GTK_ORIENTATION_HORIZONTAL);
+}
+
+namespace {
 
 /* ------------------------------------------------------------------ */
 /* Wayland output transform watcher                                    */
@@ -648,6 +732,7 @@ public:
 	GtkApplication *app_ = nullptr;
 	GtkWidget *window_ = nullptr;
 	GtkWidget *windowHandle_ = nullptr;
+	GtkWidget *roundBox_ = nullptr;
 	GtkWidget *rootOverlay_ = nullptr;
 	GtkWidget *viewfinder_ = nullptr;
 	GtkWidget *scrimTop_ = nullptr;
@@ -659,10 +744,17 @@ public:
 	GtkWidget *statusLabel_ = nullptr;
 	GtkWidget *controlsPill_ = nullptr;
 	GtkWidget *controlsButton_ = nullptr;
+	GtkWidget *flashButton_ = nullptr;
+	GtkWidget *flashIcon_ = nullptr;
+	GtkWidget *flashDrop_ = nullptr;
+	FlashMode flashMode_ = FlashMode::Off;
+	bool torchOn_ = false;
 	GtkWidget *windowControls_ = nullptr;
-	GtkWidget *modePill_ = nullptr;
-	GtkWidget *photoModeButton_ = nullptr;
-	GtkWidget *videoModeButton_ = nullptr;
+	GtkWidget *modeRow_ = nullptr;
+	GtkWidget *modeToggle_ = nullptr;
+	GtkWidget *modeIcon_ = nullptr;
+	GtkWidget *modeRecDot_ = nullptr;
+	GtkWidget *modeLabel_ = nullptr;
 
 	GtkWidget *bannerBox_ = nullptr;
 	GtkWidget *bannerLabel_ = nullptr;
@@ -677,6 +769,7 @@ public:
 	PipaDialState *dialStates_[3] = { nullptr, nullptr, nullptr };
 	GtkWidget *gapA_ = nullptr;
 	GtkWidget *gapB_ = nullptr;
+	GtkWidget *gapC_ = nullptr;
 	GtkWidget *shutterButton_ = nullptr;
 	GtkWidget *shutterArea_ = nullptr;
 	GtkWidget *switchButton_ = nullptr;
@@ -726,6 +819,10 @@ public:
 	GtkWidget *fpsButtons_[3] = { nullptr, nullptr, nullptr };
 	GtkWidget *fillButton_ = nullptr;
 	GtkWidget *fitButton_ = nullptr;
+	GtkWidget *dockRightButton_ = nullptr;
+	GtkWidget *dockLeftButton_ = nullptr;
+	bool dockRight_ = true;
+	bool dockSync_ = false;
 	bool fitPreview_ = false;
 	bool fillSync_ = false;
 	std::string cameraReq_ = "back";
@@ -764,6 +861,7 @@ public:
 	std::string lastCapsKey_;
 	gint64 lastMetaUiUs_ = 0;
 	gint64 panelScrollQuietUntilUs_ = 0;
+	double pinchStartZoom_ = 1.0;
 	uint64_t viewfinderDraws_ = 0;
 	bool perfScrollRequested_ = false;
 	int perfScrollMode_ = 2;
@@ -900,6 +998,8 @@ public:
 	static void drawShutter(GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer data);
 	void drawDialCairo(PipaDialState *st, cairo_t *cr, int W, int H);
 	void snapshotPreview(GtkSnapshot *snapshot, int width, int height);
+	void queueViewfinderDraw();
+	void toggleZoomDoubleTap();
 	void snapshotShutter(GtkWidget *widget, PipaShutterState *st,
 			     GtkSnapshot *snapshot, int width, int height);
 	static gboolean onPreviewTick(GtkWidget *widget, GdkFrameClock *clock, gpointer data);
@@ -929,15 +1029,31 @@ public:
 	static gboolean onKeyReleased(GtkEventControllerKey *ctrl, guint keyval,
 				      guint keycode, GdkModifierType state, gpointer data);
 	static void onControlsClicked(GtkButton *button, gpointer data);
+	static void onFlashClicked(GtkButton *button, gpointer data);
+	void setTorch(bool on);
+	void cycleFlashMode();
+	void setFlashMode(FlashMode mode, bool announce);
+	void updateFlashUi();
+	bool stillFlashDark(const FrameData &frame) const;
+	void triggerStillFlash(const FrameData &frame);
+	static void drawFlashBolt(GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer data);
+	static void onFlashModeDropChanged(GObject *obj, GParamSpec *pspec, gpointer data);
+	static gboolean onPanelScrollCapture(GtkEventControllerScroll *ctrl, double dx, double dy, gpointer data);
+	void updateWindowCorners();
+	static void onMaximizedChanged(GObject *obj, GParamSpec *pspec, gpointer data);
 	static void onPanelCloseClicked(GtkButton *button, gpointer data);
 	static void onPanelScrollChanged(GtkAdjustment *adjustment, gpointer data);
 	static void onCameraChanged(GObject *obj, GParamSpec *pspec, gpointer data);
 	static void onResolutionChanged(GObject *obj, GParamSpec *pspec, gpointer data);
 	static void onFpsButtonToggled(GtkToggleButton *button, gpointer data);
 	static void onFillModeToggled(GtkToggleButton *button, gpointer data);
+	static void onDockSideToggled(GtkToggleButton *button, gpointer data);
 	void setFitPreview(bool fit);
 	static void onZoomScaleChanged(GtkRange *range, gpointer data);
 	static void onResetZoomClicked(GtkButton *button, gpointer data);
+	static void onViewfinderZoomBegin(GtkGestureZoom *gesture, GdkEventSequence *sequence, gpointer data);
+	static void onViewfinderZoomChanged(GtkGestureZoom *gesture, double scale, gpointer data);
+	static void onViewfinderDoubleTap(GtkGestureClick *gesture, int n_press, double x, double y, gpointer data);
 	static void onAfSwitchChanged(GObject *obj, GParamSpec *pspec, gpointer data);
 	static void onFocusOnceClicked(GtkButton *button, gpointer data);
 	static void onLensScaleChanged(GtkRange *range, gpointer data);
@@ -949,8 +1065,8 @@ public:
 	static void onResetImageClicked(GtkButton *button, gpointer data);
 	static void onShutterClicked(GtkButton *button, gpointer data);
 	static void onSwitchCameraClicked(GtkButton *button, gpointer data);
-	static void onPhotoModeToggled(GtkToggleButton *button, gpointer data);
-	static void onVideoModeToggled(GtkToggleButton *button, gpointer data);
+	static void onModeToggleToggled(GtkToggleButton *button, gpointer data);
+	static void drawModeRecDot(GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer data);
 	static void onGalleryClicked(GtkButton *button, gpointer data);
 	static void onBannerRetryClicked(GtkButton *button, gpointer data);
 	static void onWindowStateFlagsChanged(GtkWidget *widget, GtkStateFlags oldFlags, gpointer data);
@@ -1860,8 +1976,8 @@ CameraApp::DialView CameraApp::dialViewLocked(DialKind kind) const
 			v.tooltip = "Focus is not available right now.";
 		else
 			v.tooltip = v.autoMode
-				? "Focus: AF. Drag around the ring to focus manually, scroll to fine-tune, tap center for MF."
-				: "Focus: MF. Drag around the ring to focus, scroll to fine-tune, tap center for AF.";
+				? "Focus: AF. Drag outward or inward to focus manually, scroll to fine-tune, tap center for MF."
+				: "Focus: MF. Drag outward or inward to focus, scroll to fine-tune, tap center for AF.";
 	} else if (kind == DialKind::Exposure) {
 		v.enabled = hasExposure_ && streamingNow;
 		v.autoMode = autoExposure_;
@@ -1889,8 +2005,8 @@ CameraApp::DialView CameraApp::dialViewLocked(DialKind kind) const
 			v.tooltip = "Exposure is not available right now.";
 		else
 			v.tooltip = v.autoMode
-				? "Exposure: Auto. Drag around the ring or scroll to set manually, tap center for Manual."
-				: "Exposure: Manual. Drag around the ring or scroll to adjust, tap center for Auto.";
+				? "Exposure: Auto. Drag outward or inward or scroll to set manually, tap center for Manual."
+				: "Exposure: Manual. Drag outward or inward or scroll to adjust, tap center for Auto.";
 	} else {
 		const bool locked = recording_.load();
 		v.enabled = streamingNow && !locked;
@@ -1903,7 +2019,7 @@ CameraApp::DialView CameraApp::dialViewLocked(DialKind kind) const
 		v.value = formatZoom(zoom_);
 		v.tooltip = !streamingNow ? "Zoom is not available right now." :
 			    locked ? "Zoom is locked while recording." :
-			    "Zoom. Drag around the ring or scroll to zoom, tap center to reset to 1.0×.";
+			    "Zoom. Drag outward or inward or scroll to zoom, tap center to reset to 1.0×.";
 	}
 	v.norm = clampD(v.norm, 0.0, 1.0);
 	return v;
@@ -2076,8 +2192,7 @@ bool CameraApp::handleDialKey(DialKind kind, guint keyval, GdkModifierType state
 
 void CameraApp::onDialChanged(DialKind kind, bool announce)
 {
-	if (viewfinder_)
-		gtk_widget_queue_draw(viewfinder_);
+	queueViewfinderDraw();
 	refreshUiFromState();
 	if (announce) {
 		const DialView view = dialView(kind);
@@ -2105,14 +2220,33 @@ void CameraApp::updateFocusOnceLocked()
 
 /* ---------- panel handlers ---------- */
 
+void CameraApp::queueViewfinderDraw()
+{
+	if (!viewfinder_)
+		return;
+	/* Freeze the last preview frame while the settings panel scrolls. */
+	if (g_get_monotonic_time() < panelScrollQuietUntilUs_)
+		return;
+	gtk_widget_queue_draw(viewfinder_);
+}
+
+void CameraApp::toggleZoomDoubleTap()
+{
+	float current = 1.0f;
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		current = zoom_;
+	}
+	setZoom(current > 1.05f ? 1.0f : 2.0f);
+}
+
 void CameraApp::setZoom(float z)
 {
 	{
 		std::lock_guard<std::mutex> lock(mutex_);
 		zoom_ = quantizeZoom(z);
 	}
-	if (viewfinder_)
-		gtk_widget_queue_draw(viewfinder_);
+	queueViewfinderDraw();
 	refreshUiFromState();
 }
 
@@ -2235,89 +2369,145 @@ void CameraApp::applyLayout(int W, int H)
 	if (!rootOverlay_ || W <= 0 || H <= 0)
 		return;
 	const bool portrait = W < H;
-	const bool compact = W < 760;
+	/* Short landscape windows (e.g. 800x600) use the compact metrics too so
+	 * the vertically centered dock never clips. 710 leaves room for the
+	 * taller dock plus the top bar at the 68px dial allocation. */
+	const bool compact = W < 760 || H < 710;
 	portrait_ = portrait;
 	compact_ = compact;
 	layoutW_ = W;
 	layoutH_ = H;
-	const int clusterGap = compact ? 4 : 8;
+	const int clusterGap = compact ? 3 : 6;
 	/* 4px transparent inset on each shutter edge is part of the visible gap. */
-	const int gap = compact ? 8 : 16;
-	const int dialD = compact ? 60 : 72;
-	const int shutterD = compact ? 76 : 84;
-	const int dockH = compact ? 196 : 92;
-	const int bottomMargin = compact ? 24 : (portrait ? 28 : 20);
-	const int topMargin = compact ? 10 : 12;
-	const int sideMargin = compact ? 12 : 16;
-	const int panelTop = compact ? 64 : 68;
-	const bool showSwitch = cameras_.size() > 1;
+	const int gap = compact ? 6 : 16;
+	/* Dial allocation at rest; drawDialCairo reserves the margin for the
+	 * 1.12x press scale inside this box. */
+	const int dialD = compact ? 56 : 68;
+	const int shutterD = compact ? 72 : 84;
+	/* Keep in sync with the .pipa-dial-cluster padding in kCss. */
+	const int dialPad = compact ? 4 : 6;
+	/* The icon buttons keep their 48px CSS minimum in every layout. */
+	const int iconD = 48;
+	int visibleDials = 0;
+	for (int i = 0; i < 3; i++) {
+		if (dialWidgets_[i] && gtk_widget_get_visible(GTK_WIDGET(dialWidgets_[i])))
+			visibleDials++;
+	}
 
 	for (int i = 0; i < 3; i++) {
 		if (!dialWidgets_[i])
 			continue;
 		dialStates_[i]->compact = compact;
 		gtk_widget_set_size_request(GTK_WIDGET(dialWidgets_[i]), dialD, dialD);
+		gtk_widget_set_halign(GTK_WIDGET(dialWidgets_[i]), GTK_ALIGN_CENTER);
 		gtk_widget_queue_draw(GTK_WIDGET(dialWidgets_[i]));
 	}
 
+	/* Size the pill from what the dials actually request, not from a guess:
+	 * a widget's CSS minimum can be larger than the value passed above. */
+	int dialMeasured = dialD;
+	for (int i = 0; i < 3; i++) {
+		if (!dialWidgets_[i] || !gtk_widget_get_visible(GTK_WIDGET(dialWidgets_[i])))
+			continue;
+		int minSize = 0;
+		int natSize = 0;
+		gtk_widget_measure(GTK_WIDGET(dialWidgets_[i]), GTK_ORIENTATION_VERTICAL, -1,
+				   &minSize, &natSize, nullptr, nullptr);
+		dialMeasured = std::max(dialMeasured, minSize);
+	}
+	const int dialSpan = visibleDials * dialMeasured +
+			     std::max(0, visibleDials - 1) * clusterGap;
+	/* CSS padding is part of the pill allocation, so add it to the content. */
+	const int dialClusterSpan = dialSpan + dialPad * 2;
+	const int modeGap = compact ? 4 : 10;
+	const int galleryGapH = compact ? 4 : 12;
+	const bool showSwitch = cameras_.size() > 1;
+	const int topMargin = compact ? 10 : 12;
+	const int sideMargin = compact ? 12 : 16;
+	const int panelTop = compact ? 64 : 68;
+
 	if (dialCluster_) {
 		gtk_orientable_set_orientation(GTK_ORIENTABLE(dialCluster_),
-					       compact ? GTK_ORIENTATION_VERTICAL : GTK_ORIENTATION_HORIZONTAL);
+					       GTK_ORIENTATION_VERTICAL);
 		gtk_box_set_spacing(GTK_BOX(dialCluster_), clusterGap);
 		gtk_widget_set_margin_top(dialCluster_, 0);
 		gtk_widget_set_margin_bottom(dialCluster_, 0);
 		gtk_widget_set_margin_start(dialCluster_, 0);
 		gtk_widget_set_margin_end(dialCluster_, 0);
-		gtk_widget_set_size_request(dialCluster_, compact ? 68 : 252, compact ? 196 : 92);
-		gtk_widget_set_valign(dialCluster_, compact ? GTK_ALIGN_END : GTK_ALIGN_CENTER);
+		gtk_widget_set_size_request(dialCluster_,
+					    dialMeasured + dialPad * 2, dialClusterSpan);
+		gtk_widget_set_halign(dialCluster_, GTK_ALIGN_CENTER);
+		/* Never clip the dial rings (or their press-scale animation) to the
+		 * pill's rounded background. */
+		gtk_widget_set_overflow(dialCluster_, GTK_OVERFLOW_VISIBLE);
 		if (compact)
 			gtk_widget_add_css_class(dialCluster_, "compact");
 		else
 			gtk_widget_remove_css_class(dialCluster_, "compact");
 	}
 	if (galleryGap_)
-		gtk_widget_set_size_request(galleryGap_, compact ? 6 : 12, 1);
+		gtk_widget_set_size_request(galleryGap_, 1, galleryGapH);
 	if (galleryButton_) {
-		gtk_widget_set_valign(galleryButton_, compact ? GTK_ALIGN_END : GTK_ALIGN_CENTER);
-		gtk_widget_set_margin_bottom(galleryButton_, compact ? 18 : 0);
+		gtk_widget_set_size_request(galleryButton_, iconD, iconD);
+		gtk_widget_set_halign(galleryButton_, GTK_ALIGN_CENTER);
+		gtk_widget_set_margin_bottom(galleryButton_, 0);
 	}
 	if (gapA_)
-		gtk_widget_set_size_request(gapA_, gap, 1);
-	if (gapB_) {
-		gtk_widget_set_size_request(gapB_, gap, 1);
-		gtk_widget_set_visible(gapB_, showSwitch);
+		gtk_widget_set_size_request(gapA_, 1, gap);
+	if (gapB_)
+		gtk_widget_set_size_request(gapB_, 1, gap);
+	if (gapC_) {
+		gtk_widget_set_size_request(gapC_, 1, gap);
+		gtk_widget_set_visible(gapC_, showSwitch);
 	}
 	if (shutterButton_) {
 		shutterD_ = shutterD;
 		/* 4px transparent padding per side lets hover scale and focus ring fit. */
 		gtk_widget_set_size_request(shutterButton_, shutterD + 8, shutterD + 8);
-		gtk_widget_set_valign(shutterButton_, compact ? GTK_ALIGN_END : GTK_ALIGN_CENTER);
+		gtk_widget_set_halign(shutterButton_, GTK_ALIGN_CENTER);
 		gtk_widget_queue_draw(shutterArea_);
 	}
 	if (switchButton_) {
 		gtk_widget_set_visible(switchButton_, showSwitch);
-		gtk_widget_set_valign(switchButton_, compact ? GTK_ALIGN_END : GTK_ALIGN_CENTER);
-		gtk_widget_set_margin_bottom(switchButton_, compact ? 18 : 0);
+		gtk_widget_set_size_request(switchButton_, iconD, iconD);
+		gtk_widget_set_halign(switchButton_, GTK_ALIGN_CENTER);
+		gtk_widget_set_margin_bottom(switchButton_, 0);
+	}
+	if (flashButton_) {
+		gtk_widget_set_size_request(flashButton_, iconD, iconD);
+		gtk_widget_set_halign(flashButton_, GTK_ALIGN_CENTER);
 	}
 	if (balanceSpacer_) {
-		const int wideBalance = showSwitch ? 264 : 328;
-		const int compactBalance = showSwitch ? 74 : 130;
-		gtk_widget_set_size_request(balanceSpacer_, compact ? compactBalance : wideBalance, 1);
+		/* The vertical dock is centered, so nothing needs balancing vertically. */
+		gtk_widget_set_size_request(balanceSpacer_, 1, 0);
 	}
 	if (dockBox_) {
-		gtk_widget_set_margin_bottom(dockBox_, bottomMargin);
-		gtk_widget_set_valign(dockBox_, GTK_ALIGN_END);
-		gtk_widget_set_halign(dockBox_, GTK_ALIGN_CENTER);
+		/* Center the whole right-edge column; horizontal margin keeps it
+		 * hugging the edge (mirrored when the controls side is Left). */
+		gtk_widget_set_margin_top(dockBox_, 0);
+		gtk_widget_set_margin_bottom(dockBox_, 0);
+		gtk_widget_set_valign(dockBox_, GTK_ALIGN_CENTER);
+		gtk_widget_set_halign(dockBox_, dockRight_ ? GTK_ALIGN_END : GTK_ALIGN_START);
+		gtk_widget_set_margin_start(dockBox_, dockRight_ ? 0 : sideMargin);
+		gtk_widget_set_margin_end(dockBox_, dockRight_ ? sideMargin : 0);
 	}
 	if (topBar_) {
 		gtk_widget_set_margin_top(topBar_, topMargin);
 		gtk_widget_set_margin_start(topBar_, sideMargin);
 		gtk_widget_set_margin_end(topBar_, sideMargin);
 	}
-	if (modePill_) {
-		gtk_widget_set_margin_top(modePill_, topMargin);
-		gtk_widget_set_halign(modePill_, GTK_ALIGN_CENTER);
-		gtk_widget_set_valign(modePill_, GTK_ALIGN_START);
+	if (modeRow_) {
+		/* Compact Photo/Video row: press-to-toggle mode pill. */
+		gtk_widget_set_size_request(modeRow_, -1, compact ? 32 : 36);
+		gtk_widget_set_margin_top(modeRow_, 0);
+		gtk_widget_set_margin_bottom(modeRow_, modeGap);
+		gtk_widget_set_halign(modeRow_, GTK_ALIGN_CENTER);
+		gtk_widget_set_valign(modeRow_, GTK_ALIGN_CENTER);
+	}
+	if (modeToggle_) {
+		gtk_widget_set_size_request(modeToggle_, -1, compact ? 30 : 32);
+		gtk_widget_set_halign(modeToggle_, GTK_ALIGN_CENTER);
+		gtk_widget_set_valign(modeToggle_, GTK_ALIGN_CENTER);
 	}
 	if (statusPill_) {
 		if (compact)
@@ -2327,21 +2517,22 @@ void CameraApp::applyLayout(int W, int H)
 	}
 	if (panelRevealer_) {
 		const int panelW = portrait
-			? (compact ? std::max(120, W - 24) : std::min(480, std::max(160, W - 32)))
+			? W
 			: (compact ? std::min(360, std::max(120, W - 24)) : 360);
-		const int panelBottom = bottomMargin + dockH + 12;
-		gtk_widget_set_margin_top(panelRevealer_, panelTop);
-		gtk_widget_set_margin_bottom(panelRevealer_, panelBottom);
+		/* Full-height sheet: a side sheet in landscape, a bottom sheet in
+		 * portrait. No margins, so it reaches every window edge. */
+		gtk_widget_set_margin_top(panelRevealer_, 0);
+		gtk_widget_set_margin_bottom(panelRevealer_, 0);
 		gtk_widget_set_valign(panelRevealer_, GTK_ALIGN_FILL);
 		gtk_widget_set_vexpand(panelRevealer_, TRUE);
 		if (portrait) {
-			gtk_widget_set_halign(panelRevealer_, GTK_ALIGN_CENTER);
+			gtk_widget_set_halign(panelRevealer_, GTK_ALIGN_FILL);
 			gtk_widget_set_margin_start(panelRevealer_, 0);
 			gtk_widget_set_margin_end(panelRevealer_, 0);
 		} else {
 			gtk_widget_set_halign(panelRevealer_, GTK_ALIGN_END);
 			gtk_widget_set_margin_start(panelRevealer_, 0);
-			gtk_widget_set_margin_end(panelRevealer_, compact ? 12 : 16);
+			gtk_widget_set_margin_end(panelRevealer_, 0);
 		}
 		gtk_widget_set_size_request(panelBox_, panelW, -1);
 		gtk_revealer_set_transition_type(GTK_REVEALER(panelRevealer_),
@@ -2355,8 +2546,7 @@ void CameraApp::applyLayout(int W, int H)
 		gtk_widget_set_margin_start(bannerBox_, 16);
 		gtk_widget_set_margin_end(bannerBox_, 16);
 	}
-	if (viewfinder_)
-		gtk_widget_queue_draw(viewfinder_);
+	queueViewfinderDraw();
 	refreshStatusPill();
 	refreshUiFromState();
 }
@@ -2564,6 +2754,16 @@ void CameraApp::refreshUiFromState(bool fromTimer)
 
 	const bool live = streaming_ && uiMode_ == UiMode::Streaming;
 
+	/* Dock shows only supported dials; the panel still explains the rest. */
+	if (dialWidgets_[static_cast<int>(DialKind::Focus)]) {
+		GtkWidget *focusDial =
+			GTK_WIDGET(dialWidgets_[static_cast<int>(DialKind::Focus)]);
+		if (gtk_widget_get_visible(focusDial) != hasFocus) {
+			gtk_widget_set_visible(focusDial, hasFocus);
+			applyLayout(layoutW_, layoutH_);
+		}
+	}
+
 	/* dials */
 	for (int i = 0; i < 3; i++) {
 		if (dialWidgets_[i])
@@ -2606,6 +2806,11 @@ void CameraApp::refreshUiFromState(bool fromTimer)
 	if (resolutionDrop_ &&
 	    gtk_drop_down_get_selected(GTK_DROP_DOWN(resolutionDrop_)) != static_cast<guint>(selectedResolution_))
 		gtk_drop_down_set_selected(GTK_DROP_DOWN(resolutionDrop_), selectedResolution_);
+	if (flashDrop_) {
+		const guint wanted = static_cast<guint>(flashMode_);
+		if (gtk_drop_down_get_selected(GTK_DROP_DOWN(flashDrop_)) != wanted)
+			gtk_drop_down_set_selected(GTK_DROP_DOWN(flashDrop_), wanted);
+	}
 	for (int i = 0; i < 3; i++) {
 		GtkWidget *btn = fpsButtons_[i];
 		if (!btn)
@@ -3059,13 +3264,25 @@ void CameraApp::drawDialCairo(PipaDialState *st, cairo_t *cr, int W, int H)
 	const DialKind kind = static_cast<DialKind>(st->kind);
 	const DialView view = app->dialView(kind);
 	const bool compact = st->compact;
+	const bool active = st->dragging;
 	const double D = std::min(W, H);
-	const double R = compact ? 22.0 : 27.0;
-	const double trackW = compact ? 2.5 : 3.0;
-	const double activeW = 3.0;
-	const double knobR = compact ? 3.5 : 4.2;
 	const double cx = W / 2.0;
 	const double cy = H / 2.0;
+	const double R = compact ? 22.0 : 27.0;
+	const double trackW = compact ? 2.5 : 3.0;
+	const double activeW = active ? (compact ? 4.5 : 5.0) : 3.0;
+	const double knobR = (compact ? 3.5 : 4.2) * (active ? 1.28 : 1.0);
+	const double flashExtra = compact ? 5.0 : 7.0;
+	const double labelPx = compact ? 7.0 : 8.0;
+	/* Reserve margin for the press animation: the ring group is drawn at
+	 * animScale * fit so even the 1.12x press scale (with the enlarged knob
+	 * and active stroke) stays inside the allocation. */
+	const double knobMax = (compact ? 3.5 : 4.2) * 1.28;
+	const double strokeMax = compact ? 4.5 : 5.0;
+	const double maxOuter = R + std::max(knobMax, strokeMax / 2.0);
+	const double avail = D / 2.0 - 0.5;
+	const double fit = std::min(1.0, avail / (kDialPressScale * maxOuter));
+	const double drawScale = std::max(1.0, st->animScale) * fit;
 
 	PangoLayout *layout = pango_cairo_create_layout(cr);
 	PangoFontDescription *fd = pango_font_description_from_string("Sans");
@@ -3074,6 +3291,7 @@ void CameraApp::drawDialCairo(PipaDialState *st, cairo_t *cr, int W, int H)
 
 	cairo_save(cr);
 	cairo_translate(cr, cx, cy);
+	cairo_scale(cr, drawScale, drawScale);
 
 	if (!view.enabled) {
 		cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.14);
@@ -3097,8 +3315,9 @@ void CameraApp::drawDialCairo(PipaDialState *st, cairo_t *cr, int W, int H)
 	} else {
 		/* Center button disc: makes the tap-for-auto target visible. */
 		cairo_arc(cr, 0.0, 0.0, R - 5.0, 0.0, 2.0 * M_PI);
-		cairo_set_source_rgba(cr, 0.0, 0.0, 0.0,
-				      (st->pressed && !st->dragging) ? 0.42 : 0.26);
+		const double discAlpha = ((st->pressed && !st->dragging) ? 0.42 : 0.26) +
+					 0.22 * st->animFlash;
+		cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, std::min(0.7, discAlpha));
 		cairo_fill(cr);
 		/* track */
 		const double trackAlpha = st->hover ? 0.36 : 0.28;
@@ -3106,8 +3325,8 @@ void CameraApp::drawDialCairo(PipaDialState *st, cairo_t *cr, int W, int H)
 		cairo_set_line_width(cr, trackW);
 		cairo_arc(cr, 0.0, 0.0, R, 0.0, 2.0 * M_PI);
 		cairo_stroke(cr);
-		/* active arc + knob */
-		const double arcAlpha = view.autoMode ? 0.55 : 1.0;
+		/* active arc + knob; dragging brightens and thickens both */
+		const double arcAlpha = active ? 1.0 : (view.autoMode ? 0.55 : 1.0);
 		const double startAngle = 135.0 * M_PI / 180.0;
 		const double sweep = 270.0 * M_PI / 180.0 * view.norm;
 		cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, arcAlpha);
@@ -3120,8 +3339,20 @@ void CameraApp::drawDialCairo(PipaDialState *st, cairo_t *cr, int W, int H)
 		const double knobAngle = startAngle + sweep;
 		const double kx = R * std::cos(knobAngle);
 		const double ky = R * std::sin(knobAngle);
+		cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, active ? 1.0 : arcAlpha);
 		cairo_arc(cr, kx, ky, knobR, 0.0, 2.0 * M_PI);
 		cairo_fill(cr);
+
+		/* center-tap flash: expanding ring that fades out */
+		if (st->animFlash > 0.01) {
+			const double f = st->animFlash;
+			const double ringR = std::min(R + (1.0 - f) * flashExtra,
+						      avail / drawScale - 1.0);
+			cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.55 * f);
+			cairo_set_line_width(cr, 2.0);
+			cairo_arc(cr, 0.0, 0.0, ringR, 0.0, 2.0 * M_PI);
+			cairo_stroke(cr);
+		}
 
 		/* center text (badge + value) */
 		cairo_save(cr);
@@ -3156,15 +3387,32 @@ void CameraApp::drawDialCairo(PipaDialState *st, cairo_t *cr, int W, int H)
 		cairo_restore(cr);
 	}
 
+	cairo_restore(cr);
+
+	/* Always-visible ring name so each dial is identifiable at a glance.
+	 * Caption and focus ring stay outside the press scale so neither can
+	 * clip at 1.12x. */
+	const char *caption = kind == DialKind::Focus ? "Focus" :
+			      kind == DialKind::Exposure ? "Exposure" : "Zoom";
+	pango_font_description_set_absolute_size(fd, labelPx * PANGO_SCALE);
+	pango_font_description_set_weight(fd, PANGO_WEIGHT_MEDIUM);
+	pango_layout_set_font_description(layout, fd);
+	pango_layout_set_attributes(layout, attrs);
+	pango_layout_set_text(layout, caption, -1);
+	int cw = 0, ch = 0;
+	pango_layout_get_pixel_size(layout, &cw, &ch);
+	cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.62);
+	cairo_move_to(cr, cx - cw / 2.0, H - ch - 1.0);
+	pango_cairo_show_layout(cr, layout);
+
 	/* keyboard focus-visible ring */
 	if (st->widget && gtk_widget_has_focus(st->widget) && app->window_ &&
 	    gtk_window_get_focus_visible(GTK_WINDOW(app->window_))) {
 		cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.95);
 		cairo_set_line_width(cr, 2.0);
-		cairo_arc(cr, 0.0, 0.0, D / 2.0 - 2.5, 0.0, 2.0 * M_PI);
+		cairo_arc(cr, cx, cy, D / 2.0 - 2.0, 0.0, 2.0 * M_PI);
 		cairo_stroke(cr);
 	}
-	cairo_restore(cr);
 	pango_attr_list_unref(attrs);
 	pango_font_description_free(fd);
 	g_object_unref(layout);
@@ -3247,11 +3495,14 @@ gboolean CameraApp::onPreviewTick(GtkWidget *, GdkFrameClock *, gpointer data)
 	CameraApp *self = static_cast<CameraApp *>(data);
 	if (self->destroyed_ || !self->viewfinder_)
 		return G_SOURCE_CONTINUE;
+	const bool frozen = g_get_monotonic_time() < self->panelScrollQuietUntilUs_;
 	bool newFrame = false;
 	{
 		std::lock_guard<std::mutex> lock(self->mutex_);
 		const uint64_t seq = self->frameSlots_[self->activeSlot_].sequence;
-		if (seq != 0 && seq != self->displayedSequence_) {
+		/* Leave displayedSequence_ untouched while frozen so the newest
+		 * frame is drawn as soon as scrolling stops. */
+		if (!frozen && seq != 0 && seq != self->displayedSequence_) {
 			self->displayedSequence_ = seq;
 			newFrame = true;
 		}
@@ -3292,6 +3543,7 @@ CameraApp::CaptureResult CameraApp::capturePhoto(const std::string &overridePath
 		rotSteps = ((rotationSteps_ % 4) + 4) % 4;
 		zoom = quantizeZoom(zoom_);
 	}
+	triggerStillFlash(snapshot);
 	saving_ = true;
 	updateControlSensitivity();
 
@@ -3401,14 +3653,43 @@ CameraApp::CaptureResult CameraApp::capturePhoto(const std::string &overridePath
 		strftime(stamp, sizeof(stamp), "%Y-%m-%d %H-%M-%S", &tm);
 		snprintf(stamp + strlen(stamp), sizeof(stamp) - strlen(stamp), ".%03ld",
 			 now.tv_nsec / 1000000);
-		std::string base = dir + "/Pipa Camera " + stamp;
+		char settings[128];
+		snprintf(settings, sizeof(settings), "%s %ux%u e%.1fms g%.2fx z%.1fx",
+			 frontCamera_ ? "front" : "back",
+			 frameWidth_ > 0 ? static_cast<unsigned>(frameWidth_) : 0u,
+			 frameHeight_ > 0 ? static_cast<unsigned>(frameHeight_) : 0u,
+			 snapshot.exposureTime / 1000.0,
+			 snapshot.analogueGain, zoom);
+		std::string base = dir + "/Pipa Camera " + stamp + " " + settings;
 		path = base + ".png";
 		for (int suffix = 1; g_file_test(path.c_str(), G_FILE_TEST_EXISTS); suffix++)
 			path = base + "-" + std::to_string(suffix) + ".png";
 	}
 
 	GError *error = nullptr;
-	if (!gdk_pixbuf_save(pixbuf, path.c_str(), "png", &error, NULL)) {
+	char expBuf[32], gainBuf[32], lensBuf[32], zoomBuf[32], resBuf[48];
+	snprintf(expBuf, sizeof(expBuf), "%d", snapshot.exposureTime);
+	snprintf(gainBuf, sizeof(gainBuf), "%.3f", snapshot.analogueGain);
+	snprintf(lensBuf, sizeof(lensBuf), "%.1f", snapshot.lensPosition);
+	snprintf(zoomBuf, sizeof(zoomBuf), "%.1f", zoom);
+	snprintf(resBuf, sizeof(resBuf), "%dx%d", W, H);
+	char *metaKeys[] = { const_cast<char *>("tEXt::ExposureTime"),
+			     const_cast<char *>("tEXt::AnalogueGain"),
+			     const_cast<char *>("tEXt::LensPosition"),
+			     const_cast<char *>("tEXt::Zoom"),
+			     const_cast<char *>("tEXt::Camera"),
+			     const_cast<char *>("tEXt::Resolution"),
+			     nullptr };
+	char *metaVals[] = { expBuf, gainBuf, lensBuf, zoomBuf,
+			     const_cast<char *>(frontCamera_ ? "front" : "back"),
+			     resBuf, nullptr };
+	bool saved = gdk_pixbuf_savev(pixbuf, path.c_str(), "png", metaKeys, metaVals, &error);
+	if (!saved) {
+		/* Some gdk-pixbuf builds reject unknown save options; retry bare. */
+		g_clear_error(&error);
+		saved = gdk_pixbuf_save(pixbuf, path.c_str(), "png", &error, NULL);
+	}
+	if (!saved) {
 		const std::string message = std::string("Save failed: ") +
 					    (error ? error->message : "unknown");
 		g_clear_error(&error);
@@ -3782,15 +4063,26 @@ void CameraApp::openGallery()
 }
 void CameraApp::syncModeButtons()
 {
-	if (!photoModeButton_ || !videoModeButton_)
+	if (!modeToggle_)
 		return;
 	modeSync_ = true;
-	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(photoModeButton_), !videoMode_);
-	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(videoModeButton_), videoMode_);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(modeToggle_), videoMode_);
 	modeSync_ = false;
 	const bool enabled = streaming_ && uiMode_ == UiMode::Streaming && !recording_.load();
-	gtk_widget_set_sensitive(photoModeButton_, enabled);
-	gtk_widget_set_sensitive(videoModeButton_, enabled);
+	gtk_widget_set_sensitive(modeToggle_, enabled);
+	if (modeIcon_)
+		gtk_image_set_from_icon_name(GTK_IMAGE(modeIcon_),
+					     videoMode_ ? "camera-video-symbolic"
+							: "camera-photo-symbolic");
+	if (modeLabel_)
+		gtk_label_set_text(GTK_LABEL(modeLabel_), videoMode_ ? "Video" : "Photo");
+	if (modeRecDot_)
+		gtk_widget_set_visible(modeRecDot_, videoMode_);
+	const char *label = videoMode_ ? "Video mode" : "Photo mode";
+	const char *tooltip = videoMode_ ? "Switch to Photo mode" : "Switch to Video mode";
+	gtk_widget_set_tooltip_text(modeToggle_, tooltip);
+	gtk_accessible_update_property(GTK_ACCESSIBLE(modeToggle_),
+				       GTK_ACCESSIBLE_PROPERTY_LABEL, label, -1);
 }
 
 void CameraApp::setVideoMode(bool on)
@@ -3893,8 +4185,7 @@ void CameraApp::applyWlTransform(int transform)
 		front = frontCamera_;
 		steps = rotationSteps_;
 	}
-	if (viewfinder_)
-		gtk_widget_queue_draw(viewfinder_);
+	queueViewfinderDraw();
 	g_printerr("pipa-camera-app: wl_output transform=%d front=%d rotationSteps=%d\n",
 		   transform, front ? 1 : 0, steps);
 }
@@ -4088,13 +4379,20 @@ void CameraApp::createPanel()
 	GtkWidget *scroll = gtk_scrolled_window_new();
 	gtk_widget_add_css_class(scroll, "pipa-panel-scroll");
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER,
-				       GTK_POLICY_AUTOMATIC);
+				       GTK_POLICY_ALWAYS);
+	/* Reserve the scrollbar width so content does not reflow mid-scroll. */
+	gtk_scrolled_window_set_overlay_scrolling(GTK_SCROLLED_WINDOW(scroll), FALSE);
 	gtk_widget_set_hexpand(scroll, TRUE);
 	gtk_widget_set_vexpand(scroll, TRUE);
 	panelScroll_ = scroll;
 	gtk_box_append(GTK_BOX(panelBox_), scroll);
 	GtkAdjustment *panelVadj = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scroll));
 	g_signal_connect(panelVadj, "value-changed", G_CALLBACK(onPanelScrollChanged), this);
+	GtkEventController *scrollCapture = gtk_event_controller_scroll_new(
+		GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
+	gtk_event_controller_set_propagation_phase(scrollCapture, GTK_PHASE_CAPTURE);
+	g_signal_connect(scrollCapture, "scroll", G_CALLBACK(onPanelScrollCapture), this);
+	gtk_widget_add_controller(scroll, scrollCapture);
 
 	GtkWidget *body = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
 	gtk_widget_set_margin_top(body, 14);
@@ -4193,6 +4491,35 @@ void CameraApp::createPanel()
 	gtk_box_append(GTK_BOX(fillRow), fillButton_);
 	gtk_box_append(GTK_BOX(fillRow), fitButton_);
 	addRow(cameraCard, "Viewfinder", fillRow);
+	GtkWidget *dockRow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+	dockRightButton_ = gtk_toggle_button_new_with_label("Right");
+	dockLeftButton_ = gtk_toggle_button_new_with_label("Left");
+	gtk_widget_add_css_class(dockRightButton_, "pipa-segment");
+	gtk_widget_add_css_class(dockLeftButton_, "pipa-segment");
+	gtk_widget_set_size_request(dockRightButton_, 64, 44);
+	gtk_widget_set_size_request(dockLeftButton_, 64, 44);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(dockRightButton_), TRUE);
+	gtk_toggle_button_set_group(GTK_TOGGLE_BUTTON(dockLeftButton_),
+				    GTK_TOGGLE_BUTTON(dockRightButton_));
+	gtk_widget_set_tooltip_text(dockRightButton_, "Controls on the right side");
+	gtk_widget_set_tooltip_text(dockLeftButton_, "Controls on the left side");
+	g_signal_connect(dockRightButton_, "toggled", G_CALLBACK(onDockSideToggled), this);
+	g_signal_connect(dockLeftButton_, "toggled", G_CALLBACK(onDockSideToggled), this);
+	gtk_box_append(GTK_BOX(dockRow), dockRightButton_);
+	gtk_box_append(GTK_BOX(dockRow), dockLeftButton_);
+	addRow(cameraCard, "Controls side", dockRow);
+	GtkStringList *flashList = gtk_string_list_new(nullptr);
+	gtk_string_list_append(flashList, "Off");
+	gtk_string_list_append(flashList, "Auto");
+	gtk_string_list_append(flashList, "On");
+	gtk_string_list_append(flashList, "Torch");
+	flashDrop_ = gtk_drop_down_new(G_LIST_MODEL(flashList), nullptr);
+	gtk_widget_add_css_class(flashDrop_, "pipa-dropdown");
+	gtk_widget_set_size_request(flashDrop_, 188, 44);
+	gtk_widget_set_halign(flashDrop_, GTK_ALIGN_END);
+	g_signal_connect(flashDrop_, "notify::selected",
+			 G_CALLBACK(onFlashModeDropChanged), this);
+	addRow(cameraCard, "Flash", flashDrop_);
 	gtk_box_append(GTK_BOX(body), cameraCard);
 
 	/* Zoom card: single slider, value lives in the header. */
@@ -4314,6 +4641,7 @@ void CameraApp::createWindow(GtkApplication *app)
 	window_ = gtk_application_window_new(app);
 	gtk_window_set_title(GTK_WINDOW(window_), "Pipa Camera");
 	gtk_window_set_decorated(GTK_WINDOW(window_), FALSE);
+	gtk_widget_add_css_class(window_, "pipa-window");
 	if (snapshotReqW_ > 0 && snapshotReqH_ > 0)
 		gtk_window_set_default_size(GTK_WINDOW(window_), snapshotReqW_, snapshotReqH_);
 	else
@@ -4324,8 +4652,17 @@ void CameraApp::createWindow(GtkApplication *app)
 	gtk_widget_add_css_class(rootOverlay_, "pipa-root");
 	gtk_widget_set_hexpand(rootOverlay_, TRUE);
 	gtk_widget_set_vexpand(rootOverlay_, TRUE);
+	roundBox_ = GTK_WIDGET(g_object_new(pipa_round_box_get_type(), NULL));
+	gtk_widget_set_hexpand(roundBox_, TRUE);
+	gtk_widget_set_vexpand(roundBox_, TRUE);
+	/* The round box is a GtkBox wrapper, so its only child must expand:
+	 * a non-expanding child is allocated its natural width (1 px, from the
+	 * viewfinder's 1x1 request) instead of the full window width. */
+	gtk_widget_set_hexpand(windowHandle_, TRUE);
+	gtk_widget_set_vexpand(windowHandle_, TRUE);
 	gtk_window_handle_set_child(GTK_WINDOW_HANDLE(windowHandle_), rootOverlay_);
-	gtk_window_set_child(GTK_WINDOW(window_), windowHandle_);
+	gtk_box_append(GTK_BOX(roundBox_), windowHandle_);
+	gtk_window_set_child(GTK_WINDOW(window_), roundBox_);
 
 	/* main child: GPU-composited DMABUF viewfinder */
 	viewfinder_ = GTK_WIDGET(g_object_new(pipa_preview_get_type(), NULL));
@@ -4335,6 +4672,15 @@ void CameraApp::createWindow(GtkApplication *app)
 	gtk_widget_set_vexpand(viewfinder_, TRUE);
 	gtk_widget_set_size_request(viewfinder_, 1, 1);
 	gtk_overlay_set_child(GTK_OVERLAY(rootOverlay_), viewfinder_);
+
+	/* Pinch-to-zoom and double-tap 1×/2× on the viewfinder. */
+	GtkGesture *pinch = gtk_gesture_zoom_new();
+	gtk_widget_add_controller(viewfinder_, GTK_EVENT_CONTROLLER(pinch));
+	g_signal_connect(pinch, "begin", G_CALLBACK(onViewfinderZoomBegin), this);
+	g_signal_connect(pinch, "scale-changed", G_CALLBACK(onViewfinderZoomChanged), this);
+	GtkGesture *doubleTap = gtk_gesture_click_new();
+	gtk_widget_add_controller(viewfinder_, GTK_EVENT_CONTROLLER(doubleTap));
+	g_signal_connect(doubleTap, "pressed", G_CALLBACK(onViewfinderDoubleTap), this);
 
 	/* CSS scrims (composited without full-window Cairo surfaces) */
 	scrimTop_ = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
@@ -4401,55 +4747,68 @@ void CameraApp::createWindow(GtkApplication *app)
 	gtk_box_append(GTK_BOX(topBar_), controlsPill_);
 	gtk_overlay_add_overlay(GTK_OVERLAY(rootOverlay_), topBar_);
 
-	/* photo/video mode toggle, centered at top like GNOME Camera */
-	modePill_ = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
-	gtk_widget_add_css_class(modePill_, "pipa-pill");
-	gtk_widget_add_css_class(modePill_, "pipa-mode-pill");
-	photoModeButton_ = gtk_toggle_button_new();
-	gtk_widget_add_css_class(photoModeButton_, "pipa-mode-button");
-	gtk_button_set_child(GTK_BUTTON(photoModeButton_),
-			     gtk_image_new_from_icon_name("camera-photo-symbolic"));
-	gtk_widget_set_tooltip_text(photoModeButton_, "Photo mode");
-	gtk_accessible_update_property(GTK_ACCESSIBLE(photoModeButton_),
+	/* compact Photo/Video toggle pill, kept next to the shutter:
+	 * press toggles the mode (off = Photo, on = Video) */
+	modeRow_ = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+	gtk_widget_add_css_class(modeRow_, "pipa-mode-row");
+	gtk_widget_set_halign(modeRow_, GTK_ALIGN_CENTER);
+	gtk_widget_set_valign(modeRow_, GTK_ALIGN_CENTER);
+
+	modeToggle_ = gtk_toggle_button_new();
+	gtk_widget_add_css_class(modeToggle_, "pipa-mode-toggle");
+	gtk_widget_set_halign(modeToggle_, GTK_ALIGN_CENTER);
+	gtk_widget_set_valign(modeToggle_, GTK_ALIGN_CENTER);
+	gtk_widget_set_tooltip_text(modeToggle_, "Switch to Video mode");
+	gtk_accessible_update_property(GTK_ACCESSIBLE(modeToggle_),
 				       GTK_ACCESSIBLE_PROPERTY_LABEL, "Photo mode", -1);
-	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(photoModeButton_), TRUE);
-	videoModeButton_ = gtk_toggle_button_new();
-	gtk_widget_add_css_class(videoModeButton_, "pipa-mode-button");
-	gtk_button_set_child(GTK_BUTTON(videoModeButton_),
-			     gtk_image_new_from_icon_name("camera-video-symbolic"));
-	gtk_widget_set_tooltip_text(videoModeButton_, "Video recording mode");
-	gtk_accessible_update_property(GTK_ACCESSIBLE(videoModeButton_),
-				       GTK_ACCESSIBLE_PROPERTY_LABEL, "Video recording mode", -1);
-	gtk_toggle_button_set_group(GTK_TOGGLE_BUTTON(videoModeButton_),
-				    GTK_TOGGLE_BUTTON(photoModeButton_));
-	g_signal_connect(photoModeButton_, "toggled", G_CALLBACK(onPhotoModeToggled), this);
-	g_signal_connect(videoModeButton_, "toggled", G_CALLBACK(onVideoModeToggled), this);
-	gtk_box_append(GTK_BOX(modePill_), photoModeButton_);
-	gtk_box_append(GTK_BOX(modePill_), videoModeButton_);
-	gtk_overlay_add_overlay(GTK_OVERLAY(rootOverlay_), modePill_);
+	g_signal_connect(modeToggle_, "toggled",
+			 G_CALLBACK(onModeToggleToggled), this);
 
-	/* controls panel (below dock in z-order, above scrims) */
+	GtkWidget *modeContent = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+	gtk_widget_set_halign(modeContent, GTK_ALIGN_CENTER);
+	gtk_widget_set_valign(modeContent, GTK_ALIGN_CENTER);
+
+	GtkWidget *modeIconBox = gtk_overlay_new();
+	gtk_widget_set_size_request(modeIconBox, 20, 20);
+	gtk_widget_set_halign(modeIconBox, GTK_ALIGN_CENTER);
+	gtk_widget_set_valign(modeIconBox, GTK_ALIGN_CENTER);
+	modeIcon_ = gtk_image_new_from_icon_name("camera-photo-symbolic");
+	gtk_widget_add_css_class(modeIcon_, "pipa-mode-icon");
+	gtk_widget_set_halign(modeIcon_, GTK_ALIGN_CENTER);
+	gtk_widget_set_valign(modeIcon_, GTK_ALIGN_CENTER);
+	gtk_overlay_set_child(GTK_OVERLAY(modeIconBox), modeIcon_);
+	modeRecDot_ = gtk_drawing_area_new();
+	gtk_widget_set_size_request(modeRecDot_, 8, 8);
+	gtk_drawing_area_set_content_width(GTK_DRAWING_AREA(modeRecDot_), 8);
+	gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(modeRecDot_), 8);
+	gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(modeRecDot_), drawModeRecDot, this, nullptr);
+	gtk_widget_set_can_target(modeRecDot_, FALSE);
+	gtk_widget_set_halign(modeRecDot_, GTK_ALIGN_END);
+	gtk_widget_set_valign(modeRecDot_, GTK_ALIGN_END);
+	gtk_widget_set_visible(modeRecDot_, FALSE);
+	gtk_overlay_add_overlay(GTK_OVERLAY(modeIconBox), modeRecDot_);
+	gtk_box_append(GTK_BOX(modeContent), modeIconBox);
+
+	modeLabel_ = gtk_label_new("Photo");
+	gtk_widget_add_css_class(modeLabel_, "pipa-mode-label");
+	gtk_box_append(GTK_BOX(modeContent), modeLabel_);
+	gtk_button_set_child(GTK_BUTTON(modeToggle_), modeContent);
+	gtk_box_append(GTK_BOX(modeRow_), modeToggle_);
+
+	/* controls panel: created here, but added to the overlay after the dock
+	 * so the full-height sheet stays above it in z-order. */
 	createPanel();
-	gtk_overlay_add_overlay(GTK_OVERLAY(rootOverlay_), panelRevealer_);
 
-	/* bottom dock */
-	dockBox_ = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-	gtk_widget_set_halign(dockBox_, GTK_ALIGN_CENTER);
-	gtk_widget_set_valign(dockBox_, GTK_ALIGN_END);
+	/* right-edge dock: vertical thumb column, vertically centered and
+	 * mirrored to the left edge on demand */
+	dockBox_ = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	gtk_widget_set_halign(dockBox_, GTK_ALIGN_END);
+	gtk_widget_set_valign(dockBox_, GTK_ALIGN_CENTER);
 
-	galleryButton_ = makeIconButton("folder-pictures-symbolic", "folder-open-symbolic", 20,
-					"pipa-gallery-button", "Open gallery", "Open gallery");
-	gtk_widget_set_size_request(galleryButton_, 48, 48);
-	gtk_widget_set_valign(galleryButton_, GTK_ALIGN_CENTER);
-	g_signal_connect(galleryButton_, "clicked", G_CALLBACK(onGalleryClicked), this);
-	gtk_box_append(GTK_BOX(dockBox_), galleryButton_);
-	galleryGap_ = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-	gtk_widget_set_size_request(galleryGap_, 12, 1);
-	gtk_box_append(GTK_BOX(dockBox_), galleryGap_);
-
-	dialCluster_ = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	dialCluster_ = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
 	gtk_widget_add_css_class(dialCluster_, "pipa-dial-cluster");
-	/* dials stay inside pill */
+	/* dials stay inside pill, stacked in one column */
+	gtk_widget_set_halign(dialCluster_, GTK_ALIGN_CENTER);
 	gtk_widget_set_valign(dialCluster_, GTK_ALIGN_CENTER);
 	createDial(DialKind::Focus);
 	createDial(DialKind::Exposure);
@@ -4458,9 +4817,22 @@ void CameraApp::createWindow(GtkApplication *app)
 		gtk_box_append(GTK_BOX(dialCluster_), GTK_WIDGET(dialWidgets_[i]));
 	gtk_box_append(GTK_BOX(dockBox_), dialCluster_);
 
-	gapA_ = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-	gtk_widget_set_size_request(gapA_, 20, 1);
+	galleryGap_ = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	gtk_widget_set_size_request(galleryGap_, 1, 12);
+	gtk_box_append(GTK_BOX(dockBox_), galleryGap_);
+
+	galleryButton_ = makeIconButton("folder-pictures-symbolic", "folder-open-symbolic", 20,
+					"pipa-gallery-button", "Open gallery", "Open gallery");
+	gtk_widget_set_size_request(galleryButton_, 48, 48);
+	gtk_widget_set_halign(galleryButton_, GTK_ALIGN_CENTER);
+	g_signal_connect(galleryButton_, "clicked", G_CALLBACK(onGalleryClicked), this);
+	gtk_box_append(GTK_BOX(dockBox_), galleryButton_);
+
+	gapA_ = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	gtk_widget_set_size_request(gapA_, 1, 16);
 	gtk_box_append(GTK_BOX(dockBox_), gapA_);
+
+	gtk_box_append(GTK_BOX(dockBox_), modeRow_);
 
 	shutterButton_ = gtk_button_new();
 	gtk_widget_add_css_class(shutterButton_, "pipa-shutter");
@@ -4478,24 +4850,51 @@ void CameraApp::createWindow(GtkApplication *app)
 			 G_CALLBACK(onWindowStateFlagsChanged), this);
 	g_signal_connect(shutterButton_, "notify::has-focus",
 			 G_CALLBACK(onShutterFocusNotify), this);
+	gtk_widget_set_halign(shutterButton_, GTK_ALIGN_CENTER);
 	gtk_box_append(GTK_BOX(dockBox_), shutterButton_);
 
-	gapB_ = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-	gtk_widget_set_size_request(gapB_, 20, 1);
+	gapB_ = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	gtk_widget_set_size_request(gapB_, 1, 16);
 	gtk_box_append(GTK_BOX(dockBox_), gapB_);
 
 	switchButton_ = makeIconButton("camera-switch-symbolic", "view-refresh-symbolic", 20,
 				       "pipa-switch-button", "Switch to front camera",
 				       "Switch to front camera");
 	gtk_widget_set_size_request(switchButton_, 48, 48);
-	gtk_widget_set_valign(switchButton_, GTK_ALIGN_CENTER);
+	gtk_widget_set_halign(switchButton_, GTK_ALIGN_CENTER);
 	g_signal_connect(switchButton_, "clicked", G_CALLBACK(onSwitchCameraClicked), this);
 	gtk_box_append(GTK_BOX(dockBox_), switchButton_);
 
-	balanceSpacer_ = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-	gtk_widget_set_size_request(balanceSpacer_, 264, 1);
+	gapC_ = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	gtk_widget_set_size_request(gapC_, 1, 16);
+	gtk_box_append(GTK_BOX(dockBox_), gapC_);
+
+	flashButton_ = gtk_button_new();
+	gtk_widget_add_css_class(flashButton_, "pipa-switch-button");
+	gtk_widget_set_size_request(flashButton_, 48, 48);
+	gtk_widget_set_halign(flashButton_, GTK_ALIGN_CENTER);
+	gtk_widget_set_valign(flashButton_, GTK_ALIGN_CENTER);
+	flashIcon_ = gtk_drawing_area_new();
+	gtk_widget_set_halign(flashIcon_, GTK_ALIGN_CENTER);
+	gtk_widget_set_valign(flashIcon_, GTK_ALIGN_CENTER);
+	gtk_widget_set_size_request(flashIcon_, 22, 22);
+	gtk_drawing_area_set_content_width(GTK_DRAWING_AREA(flashIcon_), 22);
+	gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(flashIcon_), 22);
+	gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(flashIcon_), drawFlashBolt, this, nullptr);
+	gtk_widget_set_can_target(flashIcon_, FALSE);
+	gtk_button_set_child(GTK_BUTTON(flashButton_), flashIcon_);
+	g_signal_connect(flashButton_, "clicked", G_CALLBACK(onFlashClicked), this);
+	gtk_box_append(GTK_BOX(dockBox_), flashButton_);
+
+	balanceSpacer_ = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	gtk_widget_set_size_request(balanceSpacer_, 1, 0);
 	gtk_box_append(GTK_BOX(dockBox_), balanceSpacer_);
 	gtk_overlay_add_overlay(GTK_OVERLAY(rootOverlay_), dockBox_);
+
+	/* Added last so the settings sheet is above the dock (GTK overlay stacks
+	 * children in insertion order). The sheet is full-height, so it covers
+	 * the dock while open; closing it restores the dock untouched. */
+	gtk_overlay_add_overlay(GTK_OVERLAY(rootOverlay_), panelRevealer_);
 
 	/* banner / toast */
 	bannerBox_ = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -4521,6 +4920,7 @@ void CameraApp::createWindow(GtkApplication *app)
 	/* window signals & key controller */
 	g_signal_connect(window_, "destroy", G_CALLBACK(onWindowDestroy), this);
 	g_signal_connect(window_, "notify::fullscreened", G_CALLBACK(onFullscreenedChanged), this);
+	g_signal_connect(window_, "notify::maximized", G_CALLBACK(onMaximizedChanged), this);
 	GtkEventController *keyCtrl = gtk_event_controller_key_new();
 	gtk_event_controller_set_propagation_phase(keyCtrl, GTK_PHASE_CAPTURE);
 	g_signal_connect(keyCtrl, "key-pressed", G_CALLBACK(onKeyPressed), this);
@@ -4548,6 +4948,8 @@ void CameraApp::createWindow(GtkApplication *app)
 	timerId_ = g_timeout_add(16, onTimer, this);
 	refreshStatusPill();
 	refreshUiFromState();
+	updateFlashUi();
+	updateWindowCorners();
 
 	if (cameras_.empty()) {
 		setUiMode(UiMode::Error);
@@ -4588,6 +4990,9 @@ void CameraApp::onWindowDestroy(GtkWidget *, gpointer data)
 {
 	CameraApp *self = static_cast<CameraApp *>(data);
 	self->destroyed_ = true;
+	if (self->torchOn_)
+		self->setTorch(false);
+	self->flashMode_ = FlashMode::Off;
 	self->stopVideoRecording(false);
 	guint *ids[] = { &self->timerId_, &self->smokeTimerId_, &self->bannerTimeoutId_,
 			 &self->snapshotPollId_, &self->snapshotTimerId_, &self->testShotTimerId_,
@@ -4614,10 +5019,15 @@ void CameraApp::onWindowDestroy(GtkWidget *, gpointer data)
 	self->statusLabel_ = nullptr;
 	self->controlsPill_ = nullptr;
 	self->controlsButton_ = nullptr;
+	self->flashButton_ = nullptr;
+	self->flashIcon_ = nullptr;
+	self->flashDrop_ = nullptr;
 	self->windowControls_ = nullptr;
-	self->modePill_ = nullptr;
-	self->photoModeButton_ = nullptr;
-	self->videoModeButton_ = nullptr;
+	self->modeRow_ = nullptr;
+	self->modeToggle_ = nullptr;
+	self->modeIcon_ = nullptr;
+	self->modeRecDot_ = nullptr;
+	self->modeLabel_ = nullptr;
 	self->bannerBox_ = nullptr;
 	self->bannerLabel_ = nullptr;
 	self->bannerRetry_ = nullptr;
@@ -4631,6 +5041,7 @@ void CameraApp::onWindowDestroy(GtkWidget *, gpointer data)
 	}
 	self->gapA_ = nullptr;
 	self->gapB_ = nullptr;
+	self->gapC_ = nullptr;
 	self->shutterButton_ = nullptr;
 	self->shutterArea_ = nullptr;
 	self->switchButton_ = nullptr;
@@ -4644,6 +5055,8 @@ void CameraApp::onWindowDestroy(GtkWidget *, gpointer data)
 		self->fpsButtons_[i] = nullptr;
 	self->fillButton_ = nullptr;
 	self->fitButton_ = nullptr;
+	self->dockRightButton_ = nullptr;
+	self->dockLeftButton_ = nullptr;
 	self->zoomScale_ = nullptr;
 	self->zoomValueLabel_ = nullptr;
 	self->zoomSummaryLabel_ = nullptr;
@@ -4673,6 +5086,7 @@ void CameraApp::onWindowDestroy(GtkWidget *, gpointer data)
 	self->resetImageButton_ = nullptr;
 	self->rootOverlay_ = nullptr;
 	self->windowHandle_ = nullptr;
+	self->roundBox_ = nullptr;
 	self->window_ = nullptr;
 }
 
@@ -4681,15 +5095,272 @@ void CameraApp::onControlsClicked(GtkButton *, gpointer data)
 	static_cast<CameraApp *>(data)->togglePanel(false);
 }
 
+constexpr const char *kFlashLedDir = "/sys/class/leds/white:flash";
+
+std::string ledPath(const char *leaf)
+{
+	return std::string(kFlashLedDir) + "/" + leaf;
+}
+
+bool writeLedFile(const char *leaf, const char *value, std::string *detailOut)
+{
+	const std::string path = ledPath(leaf);
+	const int fd = open(path.c_str(), O_WRONLY | O_CLOEXEC);
+	if (fd < 0) {
+		const int err = errno;
+		if (detailOut)
+			*detailOut = path + ": " + strerror(err) +
+				     " (errno " + std::to_string(err) + ")";
+		return false;
+	}
+	const size_t len = strlen(value);
+	const ssize_t written = write(fd, value, len);
+	const int err = errno;
+	close(fd);
+	if (written == static_cast<ssize_t>(len))
+		return true;
+	if (detailOut) {
+		*detailOut = path + ": write failed";
+		if (written < 0)
+			*detailOut += std::string(": ") + strerror(err) +
+				      " (errno " + std::to_string(err) + ")";
+	}
+	return false;
+}
+
+/* Steady torch is a brightness level; a stills flash is a strobe pulse
+ * bounded by flash_timeout (milliseconds). */
+bool setTorchHardware(bool on, std::string *detailOut)
+{
+	return writeLedFile("brightness", on ? "255\n" : "0\n", detailOut);
+}
+
+bool pulseFlashHardware(int timeoutMs, std::string *detailOut)
+{
+	const std::string timeout = std::to_string(std::max(1, timeoutMs)) + "\n";
+	if (!writeLedFile("flash_timeout", timeout.c_str(), detailOut))
+		return false;
+	return writeLedFile("flash_strobe", "1\n", detailOut);
+}
+
+void CameraApp::drawFlashBolt(GtkDrawingArea *, cairo_t *cr, int width, int height, gpointer data)
+{
+	CameraApp *self = static_cast<CameraApp *>(data);
+	if (width <= 0 || height <= 0)
+		return;
+	double alpha = 1.0;
+	if (self) {
+		switch (self->flashMode_) {
+		case FlashMode::Off: alpha = 0.38; break;
+		case FlashMode::Auto: alpha = 0.72; break;
+		case FlashMode::On:
+		case FlashMode::Torch: alpha = 1.0; break;
+		}
+	}
+	const double s = std::min(width, height) / 24.0;
+	cairo_save(cr);
+	cairo_translate(cr, (width - 24.0 * s) / 2.0, (height - 24.0 * s) / 2.0);
+	cairo_scale(cr, s, s);
+	cairo_move_to(cr, 13.4, 1.6);
+	cairo_line_to(cr, 3.6, 13.6);
+	cairo_line_to(cr, 10.2, 13.6);
+	cairo_line_to(cr, 8.9, 22.4);
+	cairo_line_to(cr, 20.4, 9.6);
+	cairo_line_to(cr, 13.4, 9.6);
+	cairo_close_path(cr);
+	cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, alpha);
+	cairo_fill(cr);
+	cairo_restore(cr);
+}
+
+bool CameraApp::stillFlashDark(const FrameData &frame) const
+{
+	int exposureUs = frame.exposureTime;
+	float gain = frame.analogueGain;
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		if (exposureUs <= 0)
+			exposureUs = manualExposureTime_;
+		if (gain <= 0.0f)
+			gain = manualAnalogueGain_;
+	}
+	if (exposureUs <= 0)
+		return false;
+	if (gain <= 0.0f)
+		gain = 1.0f;
+	/* Brightness proxy from the latest AE result: exposure (ms) x gain.
+	 * A dim scene pushes AE toward long exposures and high gain. */
+	const double score = (exposureUs / 1000.0) * gain;
+	const bool dark = score >= 20.0;
+	g_printerr("pipa-camera-app: flash auto probe exp=%dus gain=%.2fx score=%.1f dark=%d\n",
+		   exposureUs, gain, score, dark ? 1 : 0);
+	return dark;
+}
+
+void CameraApp::triggerStillFlash(const FrameData &frame)
+{
+	if (flashMode_ == FlashMode::Off || flashMode_ == FlashMode::Torch)
+		return;
+	if (flashMode_ == FlashMode::Auto && !stillFlashDark(frame))
+		return;
+	std::string detail;
+	if (!pulseFlashHardware(80, &detail))
+		g_printerr("pipa-camera-app: still flash failed: %s\n", detail.c_str());
+}
+
+void CameraApp::updateFlashUi()
+{
+	if (!flashButton_)
+		return;
+	const char *name = flashModeName(flashMode_);
+	std::string tip = std::string("Flash: ") + name;
+	if (flashMode_ == FlashMode::Torch)
+		tip += " (LED on)";
+	tip += " - tap to cycle";
+	gtk_widget_set_tooltip_text(flashButton_, tip.c_str());
+	const std::string a11y = std::string("Flash mode: ") + name;
+	gtk_accessible_update_property(GTK_ACCESSIBLE(flashButton_),
+		GTK_ACCESSIBLE_PROPERTY_LABEL, a11y.c_str(), -1);
+	if (flashMode_ == FlashMode::Torch)
+		gtk_widget_add_css_class(flashButton_, "open");
+	else
+		gtk_widget_remove_css_class(flashButton_, "open");
+	if (flashIcon_)
+		gtk_widget_queue_draw(flashIcon_);
+	if (flashDrop_) {
+		const guint wanted = static_cast<guint>(flashMode_);
+		if (gtk_drop_down_get_selected(GTK_DROP_DOWN(flashDrop_)) != wanted)
+			gtk_drop_down_set_selected(GTK_DROP_DOWN(flashDrop_), wanted);
+	}
+}
+
+void CameraApp::setFlashMode(FlashMode mode, bool announce)
+{
+	if (mode == FlashMode::Torch) {
+		if (!torchOn_)
+			setTorch(true);
+	} else if (torchOn_) {
+		setTorch(false);
+	}
+	flashMode_ = mode;
+	updateFlashUi();
+	if (announce)
+		showToast(std::string("Flash: ") + flashModeName(mode));
+}
+
+void CameraApp::cycleFlashMode()
+{
+	FlashMode next = FlashMode::Off;
+	switch (flashMode_) {
+	case FlashMode::Off: next = FlashMode::Auto; break;
+	case FlashMode::Auto: next = FlashMode::On; break;
+	case FlashMode::On: next = FlashMode::Torch; break;
+	case FlashMode::Torch: next = FlashMode::Off; break;
+	}
+	setFlashMode(next, true);
+}
+
+void CameraApp::onFlashModeDropChanged(GObject *obj, GParamSpec *, gpointer data)
+{
+	CameraApp *self = static_cast<CameraApp *>(data);
+	if (self->suppressUi_)
+		return;
+	const guint selected = gtk_drop_down_get_selected(GTK_DROP_DOWN(obj));
+	if (selected == GTK_INVALID_LIST_POSITION || selected > 3)
+		return;
+	if (static_cast<FlashMode>(selected) == self->flashMode_)
+		return;
+	self->setFlashMode(static_cast<FlashMode>(selected), true);
+}
+
+
+void CameraApp::setTorch(bool on)
+{
+	std::string detail;
+	if (!setTorchHardware(on, &detail)) {
+		g_printerr("pipa-camera-app: torch %s failed: %s\n", on ? "on" : "off",
+			   detail.c_str());
+		struct stat sb;
+		const std::string path = ledPath("brightness");
+		if (stat(path.c_str(), &sb) == 0)
+			g_printerr("pipa-camera-app: %s mode=%04o uid=%d gid=%d euid=%d egid=%d\n",
+				   path.c_str(), sb.st_mode & 07777, sb.st_uid, sb.st_gid,
+				   static_cast<int>(geteuid()), static_cast<int>(getegid()));
+		showError("Cannot control the flash LED: " + detail, false);
+		return;
+	}
+	torchOn_ = on;
+	if (!flashButton_)
+		return;
+	gtk_widget_set_tooltip_text(flashButton_, on ? "Turn torch off" : "Turn torch on");
+	if (on)
+		gtk_widget_add_css_class(flashButton_, "open");
+	else
+		gtk_widget_remove_css_class(flashButton_, "open");
+}
+
+void CameraApp::onFlashClicked(GtkButton *, gpointer data)
+{
+	CameraApp *self = static_cast<CameraApp *>(data);
+	self->cycleFlashMode();
+}
+
 void CameraApp::onPanelCloseClicked(GtkButton *, gpointer data)
 {
 	CameraApp *self = static_cast<CameraApp *>(data);
 	self->setPanelOpen(false, true);
 }
 
+gboolean CameraApp::onPanelScrollCapture(GtkEventControllerScroll *ctrl, double dx, double dy, gpointer data)
+{
+	CameraApp *self = static_cast<CameraApp *>(data);
+	if (!self->panelScroll_)
+		return FALSE;
+	GdkEvent *event = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(ctrl));
+	if (!event)
+		return FALSE;
+	double x = 0.0;
+	double y = 0.0;
+	if (!gdk_event_get_position(event, &x, &y))
+		return FALSE;
+	GtkWidget *widget = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(ctrl));
+	GtkNative *native = gtk_widget_get_native(widget);
+	graphene_point_t surfacePoint =
+		GRAPHENE_POINT_INIT(static_cast<float>(x), static_cast<float>(y));
+	graphene_point_t localPoint;
+	if (!native ||
+		!gtk_widget_compute_point(GTK_WIDGET(native), widget, &surfacePoint, &localPoint))
+		return FALSE;
+	GtkWidget *target = gtk_widget_pick(widget, localPoint.x, localPoint.y, GTK_PICK_DEFAULT);
+	bool overSlider = false;
+	for (GtkWidget *w = target; w; w = gtk_widget_get_parent(w)) {
+		if (GTK_IS_RANGE(w)) {
+			overSlider = true;
+			break;
+		}
+	}
+	/* Not over a slider: let GtkScrolledWindow keep its normal (kinetic) scroll. */
+	if (!overSlider)
+		return FALSE;
+	GtkAdjustment *adj = gtk_scrolled_window_get_vadjustment(
+		GTK_SCROLLED_WINDOW(self->panelScroll_));
+	if (!adj)
+		return FALSE;
+	const double page = gtk_adjustment_get_page_size(adj);
+	const double step = std::max(40.0, page * 0.12);
+	const double delta = (std::abs(dy) >= std::abs(dx) ? dy : dx) * step;
+	const double lower = gtk_adjustment_get_lower(adj);
+	const double upper = std::max(lower, gtk_adjustment_get_upper(adj) - page);
+	const double value = clampD(gtk_adjustment_get_value(adj) + delta, lower, upper);
+	gtk_adjustment_set_value(adj, value);
+	return TRUE;
+}
+
 void CameraApp::onPanelScrollChanged(GtkAdjustment *, gpointer data)
 {
 	CameraApp *self = static_cast<CameraApp *>(data);
+	/* Debounce: while the panel adjustment moves, freeze preview redraws and
+	 * timer-driven panel updates. One refresh follows 220 ms after it stops. */
 	self->panelScrollQuietUntilUs_ = g_get_monotonic_time() + 220000;
 }
 
@@ -4743,6 +5414,41 @@ void CameraApp::onZoomScaleChanged(GtkRange *range, gpointer data)
 void CameraApp::onResetZoomClicked(GtkButton *, gpointer data)
 {
 	static_cast<CameraApp *>(data)->resetZoom();
+}
+
+void CameraApp::onViewfinderZoomBegin(GtkGestureZoom *, GdkEventSequence *, gpointer data)
+{
+	CameraApp *self = static_cast<CameraApp *>(data);
+	std::lock_guard<std::mutex> lock(self->mutex_);
+	self->pinchStartZoom_ = self->zoom_;
+}
+
+void CameraApp::onViewfinderZoomChanged(GtkGestureZoom *, double scale, gpointer data)
+{
+	CameraApp *self = static_cast<CameraApp *>(data);
+	if (self->recording_.load())
+		return;
+	double start = 1.0;
+	float current = 1.0f;
+	{
+		std::lock_guard<std::mutex> lock(self->mutex_);
+		start = self->pinchStartZoom_;
+		current = self->zoom_;
+	}
+	const float target = quantizeZoom(clampF(static_cast<float>(start * scale), 1.0f, 4.0f));
+	if (std::abs(target - current) < 0.001f)
+		return;
+	self->setZoom(target);
+}
+
+void CameraApp::onViewfinderDoubleTap(GtkGestureClick *, int n_press, double, double, gpointer data)
+{
+	if (n_press != 2)
+		return;
+	CameraApp *self = static_cast<CameraApp *>(data);
+	if (self->recording_.load())
+		return;
+	self->toggleZoomDoubleTap();
 }
 
 void CameraApp::onAfSwitchChanged(GObject *obj, GParamSpec *, gpointer data)
@@ -4824,20 +5530,23 @@ void CameraApp::onShutterClicked(GtkButton *, gpointer data)
 	self->capturePhoto();
 }
 
-void CameraApp::onPhotoModeToggled(GtkToggleButton *button, gpointer data)
+void CameraApp::onModeToggleToggled(GtkToggleButton *button, gpointer data)
 {
 	CameraApp *self = static_cast<CameraApp *>(data);
-	if (self->modeSync_ || !gtk_toggle_button_get_active(button))
+	if (self->modeSync_)
 		return;
-	self->setVideoMode(false);
+	self->setVideoMode(gtk_toggle_button_get_active(button));
+	/* setVideoMode()/syncModeButtons() keeps the button state in sync. */
 }
 
-void CameraApp::onVideoModeToggled(GtkToggleButton *button, gpointer data)
+void CameraApp::drawModeRecDot(GtkDrawingArea *, cairo_t *cr, int width, int height, gpointer)
 {
-	CameraApp *self = static_cast<CameraApp *>(data);
-	if (self->modeSync_ || !gtk_toggle_button_get_active(button))
-		return;
-	self->setVideoMode(true);
+	const double cx = width / 2.0;
+	const double cy = height / 2.0;
+	const double r = std::max(1.0, std::min(width, height) / 2.0 - 1.0);
+	cairo_set_source_rgba(cr, 1.0, 0.27, 0.23, 1.0);
+	cairo_arc(cr, cx, cy, r, 0.0, 2.0 * M_PI);
+	cairo_fill(cr);
 }
 
 void CameraApp::onGalleryClicked(GtkButton *, gpointer data)
@@ -4851,6 +5560,15 @@ void CameraApp::onFillModeToggled(GtkToggleButton *button, gpointer data)
 	if (self->fillSync_ || !gtk_toggle_button_get_active(button))
 		return;
 	self->setFitPreview(button == GTK_TOGGLE_BUTTON(self->fitButton_));
+}
+
+void CameraApp::onDockSideToggled(GtkToggleButton *button, gpointer data)
+{
+	CameraApp *self = static_cast<CameraApp *>(data);
+	if (self->dockSync_ || !gtk_toggle_button_get_active(button))
+		return;
+	self->dockRight_ = button == GTK_TOGGLE_BUTTON(self->dockRightButton_);
+	self->applyLayout(self->layoutW_, self->layoutH_);
 }
 
 void CameraApp::setFitPreview(bool fit)
@@ -4871,8 +5589,8 @@ void CameraApp::setFitPreview(bool fit)
 	if (fitButton_)
 		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(fitButton_), fit);
 	fillSync_ = false;
-	if (!destroyed_ && viewfinder_)
-		gtk_widget_queue_draw(viewfinder_);
+	if (!destroyed_)
+		queueViewfinderDraw();
 }
 
 void CameraApp::onSwitchCameraClicked(GtkButton *, gpointer data)
@@ -4909,6 +5627,22 @@ void CameraApp::onFullscreenedChanged(GObject *obj, GParamSpec *, gpointer data)
 	if (self->windowControls_)
 		gtk_widget_set_visible(self->windowControls_,
 				       !gtk_window_is_fullscreen(GTK_WINDOW(obj)));
+	self->updateWindowCorners();
+}
+
+void CameraApp::updateWindowCorners()
+{
+	if (!window_ || !roundBox_)
+		return;
+	const bool rounded = !gtk_window_is_maximized(GTK_WINDOW(window_)) &&
+			     !gtk_window_is_fullscreen(GTK_WINDOW(window_));
+	PIPA_ROUND_BOX(roundBox_)->radius = rounded ? 14 : 0;
+	gtk_widget_queue_draw(roundBox_);
+}
+
+void CameraApp::onMaximizedChanged(GObject *, GParamSpec *, gpointer data)
+{
+	static_cast<CameraApp *>(data)->updateWindowCorners();
 }
 
 gboolean CameraApp::onKeyPressed(GtkEventControllerKey *, guint keyval, guint, GdkModifierType state, gpointer data)
@@ -5451,7 +6185,8 @@ static void pipa_dial_measure(GtkWidget *widget, GtkOrientation, int, int *minim
 			      int *natural, int *minimum_baseline, int *natural_baseline)
 {
 	PipaDial *self = PIPA_DIAL(widget);
-	const int size = (self->state && self->state->compact) ? 60 : 72;
+	/* Matches applyLayout; drawDialCairo fits the press scale inside. */
+	const int size = (self->state && self->state->compact) ? 56 : 68;
 	*minimum = size;
 	*natural = size;
 	if (minimum_baseline)
@@ -5479,7 +6214,9 @@ static void pipa_dial_snapshot(GtkWidget *widget, GtkSnapshot *snapshot)
 		(gtk_widget_has_focus(widget) &&
 		 st->app->window_ && gtk_window_get_focus_visible(GTK_WINDOW(st->app->window_)) ? "1" : "0") + ":" +
 		(view.enabled ? "1" : "0") + (view.autoMode ? "1" : "0") + ":" +
-		view.badge + ":" + view.value + ":" + std::to_string(std::lround(view.norm * 1000.0));
+		view.badge + ":" + view.value + ":" + std::to_string(std::lround(view.norm * 1000.0)) + ":" +
+		std::to_string(std::lround(st->animScale * 100.0)) + ":" +
+		std::to_string(std::lround(st->animFlash * 100.0));
 	if (!st->cachedTex || st->cachedKey != key) {
 		g_clear_object(&st->cachedTex);
 		const int pw = w * sf;
@@ -5505,6 +6242,10 @@ static void pipa_dial_snapshot(GtkWidget *widget, GtkSnapshot *snapshot)
 static void pipa_dial_finalize(GObject *object)
 {
 	PipaDial *self = PIPA_DIAL(object);
+	if (self->state->animTickId) {
+		gtk_widget_remove_tick_callback(GTK_WIDGET(self), self->state->animTickId);
+		self->state->animTickId = 0;
+	}
 	g_clear_object(&self->state->cachedTex);
 	delete self->state;
 	self->state = nullptr;
@@ -5564,9 +6305,72 @@ static void dialResetPointerState(PipaDialState *st)
 {
 	st->pressed = false;
 	st->dragging = false;
-	st->haveAngle = false;
-	st->waitingCenterExit = false;
-	st->acc = 0.0;
+	st->startDist = 0.0;
+}
+
+static gboolean onDialAnimTick(GtkWidget *widget, GdkFrameClock *, gpointer data)
+{
+	PipaDialState *st = static_cast<PipaDialState *>(data);
+	const gint64 now = g_get_monotonic_time();
+	bool running = false;
+	if (st->animScaleStartUs) {
+		const double t = clampD((now - st->animScaleStartUs) / 120000.0, 0.0, 1.0);
+		const double eased = 1.0 - std::pow(1.0 - t, 3.0); /* ease-out cubic */
+		st->animScale = st->animScaleFrom + (st->animScaleTo - st->animScaleFrom) * eased;
+		if (t >= 1.0)
+			st->animScaleStartUs = 0;
+		else
+			running = true;
+	}
+	if (st->animFlashStartUs) {
+		const double t = clampD((now - st->animFlashStartUs) / 220000.0, 0.0, 1.0);
+		st->animFlash = 1.0 - t;
+		if (t >= 1.0) {
+			st->animFlash = 0.0;
+			st->animFlashStartUs = 0;
+		} else {
+			running = true;
+		}
+	}
+	gtk_widget_queue_draw(widget);
+	if (!running) {
+		st->animTickId = 0;
+		return G_SOURCE_REMOVE;
+	}
+	return G_SOURCE_CONTINUE;
+}
+
+static void dialAnimStartTick(PipaDialState *st)
+{
+	if (!st->widget || st->animTickId)
+		return;
+	st->animTickId = gtk_widget_add_tick_callback(st->widget, onDialAnimTick, st, nullptr);
+}
+
+static void dialAnimPress(PipaDialState *st, bool down)
+{
+	if (!st->widget)
+		return;
+	const double target = down ? kDialPressScale : 1.0;
+	if (st->app && !st->app->animationsEnabled()) {
+		st->animScale = target;
+		st->animScaleStartUs = 0;
+		gtk_widget_queue_draw(st->widget);
+		return;
+	}
+	st->animScaleFrom = st->animScale;
+	st->animScaleTo = target;
+	st->animScaleStartUs = g_get_monotonic_time();
+	dialAnimStartTick(st);
+}
+
+static void dialAnimFlash(PipaDialState *st)
+{
+	if (!st->widget || (st->app && !st->app->animationsEnabled()))
+		return;
+	st->animFlash = 1.0;
+	st->animFlashStartUs = g_get_monotonic_time();
+	dialAnimStartTick(st);
 }
 
 static void onDialStylusDown(GtkGestureStylus *gesture, double x, double y, gpointer data)
@@ -5583,11 +6387,10 @@ static void onDialStylusDown(GtkGestureStylus *gesture, double x, double y, gpoi
 	gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
 	st->pressed = true;
 	st->dragging = false;
-	st->haveAngle = false;
-	st->waitingCenterExit = false;
-	st->acc = 0.0;
+	st->startDist = 0.0;
 	st->pressX = x;
 	st->pressY = y;
+	dialAnimPress(st, true);
 	gtk_widget_grab_focus(st->widget);
 	gtk_widget_queue_draw(st->widget);
 }
@@ -5602,48 +6405,32 @@ static void onDialStylusMotion(GtkGestureStylus *, double x, double y, gpointer 
 	const double H = gtk_widget_get_height(st->widget);
 	const double cx = W / 2.0;
 	const double cy = H / 2.0;
-	const double pressDist = std::hypot(st->pressX - cx, st->pressY - cy);
 	const double travel = std::hypot(x - st->pressX, y - st->pressY);
 	if (!st->dragging) {
 		if (travel < 6.0)
 			return;
 		st->startNorm = st->app->dialDragStartNorm(kind);
+		st->startDist = std::hypot(st->pressX - cx, st->pressY - cy);
 		st->app->dialEnsureManual(kind);
 		st->dragging = true;
-		st->haveAngle = false;
-		st->acc = 0.0;
-		st->waitingCenterExit = pressDist < 4.0;
 	}
-	const double dx = x - cx;
-	const double dy = y - cy;
-	const double dist = std::hypot(dx, dy);
-	if (st->waitingCenterExit) {
-		if (dist < 8.0)
-			return;
-		st->waitingCenterExit = false;
-		st->haveAngle = false;
+	/* Radial drag: signed distance along the press direction. Dragging out
+	 * increases, dragging back past the knob/centre keeps decreasing. A
+	 * small dead zone kills jitter, then the result is clamped. */
+	double delta;
+	if (st->startDist >= 4.0) {
+		const double dirX = (st->pressX - cx) / st->startDist;
+		const double dirY = (st->pressY - cy) / st->startDist;
+		delta = (x - cx) * dirX + (y - cy) * dirY - st->startDist;
+	} else {
+		delta = std::hypot(x - cx, y - cy);
 	}
-	if (dist < 1.0)
+	const double deadZone = 4.0;
+	if (std::abs(delta) <= deadZone)
 		return;
-	const double angle = std::atan2(dy, dx);
-	if (!st->haveAngle) {
-		st->lastAngle = angle;
-		st->haveAngle = true;
-		return;
-	}
-	double d = angle - st->lastAngle;
-	while (d > M_PI)
-		d -= 2.0 * M_PI;
-	while (d < -M_PI)
-		d += 2.0 * M_PI;
-	st->lastAngle = angle;
-	const double factor = (st->app->shiftHeld_ && kind != DialKind::Zoom) ? 0.25 : 1.0;
-	st->acc += d * factor;
-	const double span = 2.0 * M_PI;
-	const double minAcc = -st->startNorm * span;
-	const double maxAcc = (1.0 - st->startNorm) * span;
-	st->acc = clampD(st->acc, minAcc, maxAcc);
-	const double norm = clampD(st->startNorm + st->acc / span, 0.0, 1.0);
+	delta -= std::copysign(deadZone, delta);
+	const double spanPx = st->app->shiftHeld_ ? 260.0 : 130.0;
+	const double norm = clampD(st->startNorm + delta / spanPx, 0.0, 1.0);
 	st->app->dialSetNormalized(kind, norm, false);
 }
 
@@ -5655,6 +6442,7 @@ static void onDialStylusUp(GtkGestureStylus *, double x, double y, gpointer data
 		return;
 	const bool wasDragging = st->dragging;
 	dialResetPointerState(st);
+	dialAnimPress(st, false);
 	if (st->widget)
 		gtk_widget_queue_draw(st->widget);
 	if (wasDragging || !dialStateForPointer(st, &kind))
@@ -5666,8 +6454,10 @@ static void onDialStylusUp(GtkGestureStylus *, double x, double y, gpointer data
 	const double pressDist = std::hypot(st->pressX - cx, st->pressY - cy);
 	const double travel = std::hypot(x - st->pressX, y - st->pressY);
 	const double centerRadius = 0.32 * std::min(W, H);
-	if (pressDist <= centerRadius && travel < 6.0)
+	if (pressDist <= centerRadius && travel < 6.0) {
+		dialAnimFlash(st);
 		st->app->dialCenterTap(kind);
+	}
 }
 
 static void onDialGestureCancel(GtkGesture *, GdkEventSequence *, gpointer data)
@@ -5676,6 +6466,7 @@ static void onDialGestureCancel(GtkGesture *, GdkEventSequence *, gpointer data)
 	if (!st)
 		return;
 	dialResetPointerState(st);
+	dialAnimPress(st, false);
 	if (st->widget)
 		gtk_widget_queue_draw(st->widget);
 }
@@ -5975,6 +6766,51 @@ void WlOutputWatcher::emitIfChanged()
 
 int main(int argc, char **argv)
 {
+	if (g_getenv("PIPA_CAMERA_TEST_TORCH")) {
+		std::string detail;
+		bool ok = setTorchHardware(true, &detail);
+		g_printerr("torch test: on %s%s%s\n", ok ? "ok" : "FAILED",
+			   ok ? "" : ": ", ok ? "" : detail.c_str());
+		if (ok) {
+			g_usleep(1000000);
+			ok = setTorchHardware(false, &detail);
+			g_printerr("torch test: off %s%s%s\n", ok ? "ok" : "FAILED",
+				   ok ? "" : ": ", ok ? "" : detail.c_str());
+		}
+		if (!ok)
+			return 2;
+		std::string strobeDetail;
+		if (pulseFlashHardware(50, &strobeDetail))
+			g_printerr("torch test: strobe pulse ok\n");
+		else
+			g_printerr("torch test: strobe pulse skipped: %s\n", strobeDetail.c_str());
+		return 0;
+	}
+	const char *flashTest = g_getenv("PIPA_CAMERA_TEST_FLASH_MODE");
+	if (flashTest && *flashTest) {
+		const std::string mode = flashTest;
+		std::string detail;
+		bool ok = false;
+		if (mode == "off") {
+			ok = setTorchHardware(false, &detail);
+		} else if (mode == "torch") {
+			ok = setTorchHardware(true, &detail);
+			if (ok) {
+				g_usleep(1000000);
+				ok = setTorchHardware(false, &detail);
+			}
+		} else if (mode == "on" || mode == "auto") {
+			ok = pulseFlashHardware(50, &detail);
+		} else {
+			g_printerr("flash test: invalid mode '%s' (want off|auto|on|torch)\n",
+			   flashTest);
+			return 2;
+		}
+		g_printerr("flash test: mode=%s %s%s%s\n", mode.c_str(), ok ? "ok" : "FAILED",
+		   ok ? "" : ": ", ok ? "" : detail.c_str());
+		return ok ? 0 : 2;
+	}
+
 	CameraApp app;
 	return app.run(argc, argv);
 }

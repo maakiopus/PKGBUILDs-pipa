@@ -6,3 +6,7 @@ SUBSYSTEM=="media", KERNEL=="media*", GROUP="video", MODE="0660", TAG+="uaccess"
 # kernel 7.x names the CMA heap default_cma_region; libcamera 0.7 opens linux,cma.
 SUBSYSTEM=="dma_heap", GROUP="video", MODE="0660", TAG+="uaccess"
 SUBSYSTEM=="dma_heap", KERNEL=="default_cma_region", SYMLINK+="dma_heap/linux,cma"
+# Camera flash LED (PMIC white:flash): torch via brightness, strobe via flash_strobe.
+SUBSYSTEM=="leds", KERNEL=="white:flash", TAG+="uaccess", \
+  RUN+="/usr/bin/chgrp wheel /sys/class/leds/white:flash/brightness /sys/class/leds/white:flash/flash_strobe /sys/class/leds/white:flash/flash_timeout", \
+  RUN+="/usr/bin/chmod 0660 /sys/class/leds/white:flash/brightness /sys/class/leds/white:flash/flash_strobe /sys/class/leds/white:flash/flash_timeout"

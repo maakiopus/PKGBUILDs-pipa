@@ -1,7 +1,7 @@
 pkgname=pipa-camera
 pkgdesc="Camera udev permissions and simple IPA configs for Xiaomi Pad 6"
 pkgver=1
-pkgrel=4
+pkgrel=5
 url="https://github.com/maakiopus/PKGBUILDs-pipa"
 license=('MIT' 'CC0-1.0')
 arch=('aarch64')
@@ -13,9 +13,9 @@ source=(
 	'LICENSE'
 )
 sha512sums=(
-	'fed4c209d9ffdffe8d9600592cde89ee6d11ba115e3af39a031d76cb1a3bb69fd4a132005de86e6502752b193ba0e7aa9b31e1932a534255908363693286d6c3'
-	'2ee566653b17d565d2c0de67cbe6ebad25df5aac6051cad78e6bae52016fa2ca0247e964d735ac776b3e0bd447ead9c4fcb26cd7629228cdba3ceb91b46f378f'
-	'07e3dfb8acaaf8e6f6d18db0f0617a1c0ec21889c0bb0860870bb6cbcdfbe3705eb995925aabecd4c3e1e8ff438d7e285034e4aa151594a28f8331d76fd5c8b8'
+	'54dd37d2001faa12a6b197bc71176197ef0d442262bb714a6975eb070e4a35d4bd26c0325fdb49466566cda610ca495728dfbce543b07d5608ac397de42ab8b0'
+	'40e0f74fec9eb2f781fd814bfc8f7193bf835c16dfbb85e619befacb35f6b434e8f9dde92959fb6cca49c07d009ffcd18e80d3a931616a9beb167b34c80c7b8d'
+	'85efcfe8882a810599a69cfd0cc601d9ce1178dab03749fd9c8e17a250b5640f2cf51431a81ea1de11eb010cb17780bbbf0c8d95f14503c2f6bdb39395362d4c'
 	'18e0f5eef015eece40132d1914ac4de138de064b89313c25fecbe172641d03b6acdffb65df4916d981d45cbbab34610f3f97a3f2d62a31d04947f1b277c2c71e'
 )
 
