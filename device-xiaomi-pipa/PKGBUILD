@@ -1,20 +1,20 @@
 pkgname=device-xiaomi-pipa
 pkgdesc="Package containing configurations for Xiaomi Pad 6"
 pkgver=3
-pkgrel=24
+pkgrel=25
 url="https://postmarketos.org"
 license=('MIT')
 arch=('aarch64')
 depends=(
 	'bootmac'
 	'hexagonrpcd'
-	'pipa-kernel-hooks'
-	'linux'
+	'pipa-kernel-hooks>=1.0-9'
+	'linux-pipa'
 	'mesa'
 	'pipa-pipewire'
 	'pipewire-audio'
 	'pipewire-libcamera'
-	'mkbootimg'
+	'mkbootimg-pipa'
 	'qbootctl'
 	'pipa-sensors'
 	'swclock-offset'
@@ -23,6 +23,7 @@ depends=(
 	'pipa-speakersafetyd'
 	'pipa-camera'
 	'lsp-plugins-lv2'
+	'qcom-va-driver'
 	'bankstown'
 )
 source=(

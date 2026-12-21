@@ -21,6 +21,7 @@ Operation = Upgrade
 Target = mkinitcpio
 Target = mkinitcpio-git
 Target = linux-pipa
+Target = linux-pipa-dev
 
 [Action]
 Description = Generating and Flashing boot.img...
