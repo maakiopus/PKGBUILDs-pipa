@@ -12,7 +12,7 @@ pkgname=(
   libcamera-tools
 )
 pkgver=0.8.0
-pkgrel=1
+pkgrel=3
 pkgdesc="A complex camera support library for Linux, Android, and ChromeOS"
 arch=('aarch64')
 url="https://libcamera.org/"
@@ -53,7 +53,7 @@ source=(
 )
 sha512sums=(
   'SKIP'
-  '9462c4c0842a444934043f4e84c31f2475e63ed96196a739a196274eda48fdbde3a7109a8ef302e7130b4542b597d7f0b3585df08c21ab5231b612f9aff061e8'
+  'ff65c9a8db0316a83fa7efab452c4adf6460a13da5f666076e3cfc2936846f843504819530080e08950b0d07beb1155f95894bb8cf6ca023fce6bb6445667047'
 )
 
 _pick() {
