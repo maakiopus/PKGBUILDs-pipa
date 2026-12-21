@@ -9,7 +9,7 @@
                 "name": "volL",
                 "control": {
                     "enabled": 1,
-                    "input": 3.9810717055349722,
+                    "input": 5.623413251903491,
                     "fft": 2
                 }
             },
@@ -19,7 +19,7 @@
                 "name": "volR",
                 "control": {
                     "enabled": 1,
-                    "input": 3.9810717055349722,
+                    "input": 5.623413251903491,
                     "fft": 2
                 }
             },
