@@ -87,9 +87,7 @@ def main() -> int:
         )
         changed = set(BASE_DIRS)
     elif not changed:
-        summary = (
-            f"No base packages changed in {head[:12]}; image build skipped."
-        )
+        summary = f"No base packages changed in {head[:12]}; image build skipped."
     else:
         names = ", ".join(sorted(changed))
         summary = (
@@ -100,7 +98,9 @@ def main() -> int:
     out = os.environ.get("GITHUB_OUTPUT")
     if out:
         with open(out, "a", encoding="utf-8") as fh:
-            fh.write(f"changed={'false' if trigger == 'workflow_run' and not changed else 'true'}\n")
+            fh.write(
+                f"changed={'false' if trigger == 'workflow_run' and not changed else 'true'}\n"
+            )
             fh.write(f"packages={','.join(sorted(changed))}\n")
             fh.write(f"summary={summary}\n")
 
@@ -124,7 +124,7 @@ def main() -> int:
             "Flash `boot.img` to the boot slot and `rootfs.img.zst` to the "
             "root partition. Do not flash `base.img` to a running device.",
             "",
-            "Default ALARM accounts are locked; provision a user before first login.",
+            "Default root password: root. Change it after the first login.",
             "",
         ]
         with open(notes, "w", encoding="utf-8") as fh:
