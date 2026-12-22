@@ -36,6 +36,7 @@ configure_rootfs "$ROOTFS_DIR" "$REPO_DIR" "$REPO_NAME"
 install_rootfs_packages "$ROOTFS_DIR" "$LIST_FILE"
 configure_base_system "$ROOTFS_DIR"
 prune_rootfs "$ROOTFS_DIR" "$REPO_NAME"
+finalize_pacman_config "$ROOTFS_DIR" "$REPO_NAME"
 
 KVER="$(detect_kernel_version "$ROOTFS_DIR")"
 log "Kernel version: $KVER"

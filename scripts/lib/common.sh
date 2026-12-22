@@ -98,11 +98,12 @@ configure_rootfs() {
     [[ -d "$rootfs/etc" && -d "$repo_dir" ]] || die "bad rootfs or repo dir"
 
     prepend_repo "$rootfs/etc/pacman.conf" "$repo_name" "$repo_dir"
-    cat >> "$rootfs/etc/pacman.conf" <<EOF
-
-[options]
-NoExtract = usr/share/libalpm/hooks/*
-EOF
+    # Keep hooks out of the staged rootfs: 91-install-kernel.hook would flash
+    # the host's boot partition. The line is removed again before shipping.
+    sed -i '0,/^\[options\][[:space:]]*$/s//&\nNoExtract = usr\/share\/libalpm\/hooks\/*/' \
+        "$rootfs/etc/pacman.conf"
+    grep -q '^NoExtract = usr/share/libalpm/hooks/\*$' "$rootfs/etc/pacman.conf" || \
+        die "failed to add hook NoExtract to $rootfs/etc/pacman.conf"
 
     # 91-install-kernel.hook runs flashkernel.sh on install, which would flash
     # the host's boot partition. Delete every alpm hook from the staged rootfs.
@@ -110,6 +111,37 @@ EOF
     mkdir -p "$rootfs/etc/pacman.d"
     [[ -d /etc/pacman.d/gnupg ]] && cp -a /etc/pacman.d/gnupg "$rootfs/etc/pacman.d/"
     log "Configured pacman in $rootfs with local repo $repo_name"
+}
+
+# Point the shipped image at the public repository instead of the build-time
+# staging directory, and drop build-only pacman options.
+finalize_pacman_config() {
+    local rootfs="$1" repo_name="$2"
+    local conf="$rootfs/etc/pacman.conf"
+    local url="https://maakiopus.github.io/pipa-alarm/repo/"
+
+    [[ -f "$conf" ]] || die "missing $conf"
+
+    awk -v name="$repo_name" -v url="$url" '
+        $0 == "[" name "]" { in_repo = 1; print; next }
+        /^\[/ { in_repo = 0 }
+        in_repo && /^SigLevel/ { print "SigLevel = Optional"; next }
+        in_repo && /^Server/ { print "Server = " url; next }
+        /^NoExtract = usr\/share\/libalpm\/hooks\/\*$/ { next }
+        { print }
+    ' "$conf" > "$conf.tmp"
+    chmod 0644 "$conf.tmp"
+    mv "$conf.tmp" "$conf"
+
+    # The build-time sync database would resolve stale filenames against the
+    # public repo. Drop it so the first -Syu rebuilds it.
+    rm -f "$rootfs/var/lib/pacman/sync/$repo_name.db" \
+          "$rootfs/var/lib/pacman/sync/$repo_name.files"
+
+    grep -qxF "Server = $url" "$conf" || die "public repo missing from $conf"
+    ! grep -q "^Server = file://" "$conf" || die "build-time repo left in $conf"
+    ! grep -q "^NoExtract = usr/share/libalpm/hooks" "$conf" || die "hook NoExtract left in $conf"
+    log "Pointed $conf at $url"
 }
 
 # The ALARM tarball ships linux-aarch64, which conflicts on the virtual
