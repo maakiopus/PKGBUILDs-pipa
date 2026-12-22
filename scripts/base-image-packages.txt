@@ -39,3 +39,7 @@ bluez
 bluez-utils
 bluez-deprecated-tools
 swclock-offset
+
+# Networking (nmtui; the ALARM base already ships dhcpcd)
+wpa_supplicant
+networkmanager
