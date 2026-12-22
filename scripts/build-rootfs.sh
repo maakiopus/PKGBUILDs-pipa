@@ -35,6 +35,7 @@ init_rootfs "$ROOTFS_DIR" "$ALARM_TARBALL"
 configure_rootfs "$ROOTFS_DIR" "$REPO_DIR" "$REPO_NAME"
 install_rootfs_packages "$ROOTFS_DIR" "$LIST_FILE"
 configure_base_system "$ROOTFS_DIR"
+restore_package_hooks "$ROOTFS_DIR" "$REPO_DIR"
 prune_rootfs "$ROOTFS_DIR" "$REPO_NAME"
 finalize_pacman_config "$ROOTFS_DIR" "$REPO_NAME"
 

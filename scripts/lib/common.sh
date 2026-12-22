@@ -113,6 +113,30 @@ configure_rootfs() {
     log "Configured pacman in $rootfs with local repo $repo_name"
 }
 
+# NoExtract kept alpm hooks out of the staged rootfs. Put them back from the
+# package archives (pacman cache and the staged repo) so the shipped image
+# keeps working hooks. None of them are executed here.
+restore_package_hooks() {
+    local rootfs="$1" repo_dir="$2"
+    local cache="$rootfs/var/cache/pacman/pkg"
+    local name version pkg dir
+
+    require_bin bsdtar
+
+    while read -r name version; do
+        for dir in "$cache" "$repo_dir"; do
+            [[ -d "$dir" ]] || continue
+            for pkg in "$dir/${name}-${version}-"*.pkg.tar.*; do
+                [[ -f "$pkg" ]] || continue
+                bsdtar -tf "$pkg" 2>/dev/null | grep -q '^usr/share/libalpm/hooks/' || continue
+                bsdtar -xpf "$pkg" -C "$rootfs" 'usr/share/libalpm/hooks/*' || \
+                    die "failed to restore hooks from $pkg"
+            done
+        done
+    done < <(pacman --root "$rootfs" -Q)
+    log "Restored package hooks in $rootfs"
+}
+
 # Point the shipped image at the public repository instead of the build-time
 # staging directory, and drop build-only pacman options.
 finalize_pacman_config() {
