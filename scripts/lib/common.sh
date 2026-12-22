@@ -106,8 +106,11 @@ configure_rootfs() {
         die "failed to add hook NoExtract to $rootfs/etc/pacman.conf"
 
     # 91-install-kernel.hook runs flashkernel.sh on install, which would flash
-    # the host's boot partition. Delete every alpm hook from the staged rootfs.
-    find "$rootfs/usr/share/libalpm/hooks" -type f -delete 2>/dev/null || true
+    # the host's boot partition. Move the stock hooks aside for the build and
+    # restore them at the end; NoExtract keeps package hooks out meanwhile.
+    if [[ -d "$rootfs/usr/share/libalpm/hooks" ]]; then
+        mv "$rootfs/usr/share/libalpm/hooks" "$rootfs/usr/share/libalpm/hooks.build"
+    fi
     mkdir -p "$rootfs/etc/pacman.d"
     [[ -d /etc/pacman.d/gnupg ]] && cp -a /etc/pacman.d/gnupg "$rootfs/etc/pacman.d/"
     log "Configured pacman in $rootfs with local repo $repo_name"
@@ -134,6 +137,13 @@ restore_package_hooks() {
             done
         done
     done < <(pacman --root "$rootfs" -Q)
+
+    # Bring back the stock hooks that were moved aside during the build.
+    if [[ -d "$rootfs/usr/share/libalpm/hooks.build" ]]; then
+        mkdir -p "$rootfs/usr/share/libalpm/hooks"
+        cp -a "$rootfs/usr/share/libalpm/hooks.build/." "$rootfs/usr/share/libalpm/hooks/"
+        rm -rf "$rootfs/usr/share/libalpm/hooks.build"
+    fi
     log "Restored package hooks in $rootfs"
 }
 
