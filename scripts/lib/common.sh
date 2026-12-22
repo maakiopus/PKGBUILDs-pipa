@@ -164,23 +164,25 @@ configure_base_system() {
     local rootfs="$1"
     echo 'pipa' > "$rootfs/etc/hostname"
     printf '127.0.0.1\tlocalhost pipa\n' > "$rootfs/etc/hosts"
-    # ALARM ships root:root and alarm:alarm. Lock both in the staged shadow
-    # file so the published base image has no known credentials. Provision an
-    # account/password on first boot before using the image.
-    for account in root alarm; do
-        if grep -q "^$account:" "$rootfs/etc/shadow"; then
-            sed -i -E "s/^($account:)[^:]*:/\\1!:/" "$rootfs/etc/shadow"
-        fi
-    done
-    for account in root alarm; do
-        grep -Eq "^$account:!:" "$rootfs/etc/shadow" || die "failed to lock $account in $rootfs"
-    done
-    log "Locked default ALARM accounts in $rootfs"
+    # ALARM ships root:root and alarm:alarm. Keep a known root password for
+    # the first login, but lock the secondary account. The wiki tells users to
+    # change it immediately.
+    local root_hash='$6$pipa2026$vhqRYIm14lWTDP9i0P0Uky4r08ZC7qwbWkUCM7OcyPQsi8lISrTtHLzjRJ5mQRjUst2N.aVABaqj8v58B/msG.'
+    if grep -q '^root:' "$rootfs/etc/shadow"; then
+        sed -i -E "s|^root:[^:]*:|root:${root_hash}:|" "$rootfs/etc/shadow"
+    fi
+    grep -qF "root:${root_hash}:" "$rootfs/etc/shadow" || die "failed to set root password in $rootfs"
+
+    if grep -q '^alarm:' "$rootfs/etc/shadow"; then
+        sed -i -E 's/^(alarm:)[^:]*:/\1!:/' "$rootfs/etc/shadow"
+    fi
+    grep -Eq '^alarm:!:' "$rootfs/etc/shadow" || die "failed to lock alarm in $rootfs"
+    log "Set the default root password and locked alarm in $rootfs"
     printf 'LABEL=arch_rootfs\t/\text4\tdefaults\t0\t1\n' > "$rootfs/etc/fstab"
     mkdir -p "$rootfs/etc/systemd/system/multi-user.target.wants"
     ln -sfn /usr/lib/systemd/system/getty@tty1.service \
         "$rootfs/etc/systemd/system/multi-user.target.wants/getty@tty1.service"
-    log "Base system configured in $rootfs (no default passwords)"
+    log "Base system configured in $rootfs (default root password set)"
 }
 
 # mkinitcpio supports a base config plus .conf drop-ins in newer versions.
