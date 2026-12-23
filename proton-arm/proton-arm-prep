@@ -1,0 +1,85 @@
+#!/bin/bash
+# ORDER: system tools must be mirrored in, and proton-prep.d hooks run, before the client STARTS.
+# --watch picks up tools installed mid-session. Per-game tweaks live in steam-arm-game-launch.
+set -u
+
+STEAM="${HOME}/.local/share/Steam"
+HOOKS=/usr/lib/proton-arm/proton-prep.d
+
+# Dirs an older registration left behind; they duplicate Steam's own entries.
+LEGACY_TOOLDIRS=(proton-11-arm64 proton-experimental-arm64)
+
+# Only remove dirs WE wrote: "pocknix-steam" is the one marker both vdf eras carry.
+prune_legacy_tools() {
+  local dir
+  for dir in "${LEGACY_TOOLDIRS[@]}"; do
+    dir="${STEAM}/compatibilitytools.d/${dir}"
+    [ -d "${dir}" ] || continue
+    grep -q 'pocknix-steam' "${dir}/compatibilitytool.vdf" 2>/dev/null || continue
+    rm -rf "${dir}"
+  done
+  # A dangling mirror symlink is a broken dropdown entry, and the -e guard below would re-create it.
+  for dir in "${STEAM}"/compatibilitytools.d/*; do
+    [ -L "${dir}" ] && [ ! -e "${dir}" ] && rm -f "${dir}"
+  done
+}
+
+# Every library a tool can be installed to: the internal one plus libraryfolders.vdf's paths.
+library_commons() {
+  printf '%s\n' "${STEAM}/steamapps/common"
+  sed -n 's/^[[:space:]]*"path"[[:space:]]*"\(.*\)"[[:space:]]*$/\1\/steamapps\/common/p' \
+    "${STEAM}/steamapps/libraryfolders.vdf" 2>/dev/null
+}
+
+# Undo an older release's entry-point claim so the runtime runs as Valve ships it. The
+# shim file stays: Steam caches the manifest per client session and may still exec it until restart.
+restore_slr() { # <runtime dir>
+  local slr_dir="$1" entry="$1/_v2-entry-point" real="$1/_v2-entry-point.real"
+  if [ -f "${real}" ] && ! grep -q proton-wrapper "${real}" \
+     && grep -q proton-wrapper "${entry}" 2>/dev/null; then
+    mv -f "${real}" "${entry}"
+  fi
+  if grep -q '"/proton-arm ' "${slr_dir}/toolmanifest.vdf" 2>/dev/null; then
+    sed -i 's|"/proton-arm |"/_v2-entry-point |' "${slr_dir}/toolmanifest.vdf"
+  fi
+}
+
+apply() {
+  prune_legacy_tools
+  local common slr_dir
+  while IFS= read -r common; do
+    [ -d "${common}" ] || continue
+    for slr_dir in "${common}"/SteamLinuxRuntime*; do
+      [ -d "${slr_dir}" ] && restore_slr "${slr_dir}"
+    done
+  done < <(library_commons | sort -u)
+
+  # One symlink to the constant tool dir, so pacman updates flow through without a re-link.
+  local sysd name
+  mkdir -p "${STEAM}/compatibilitytools.d"
+  for sysd in /usr/share/steam/compatibilitytools.d/*/; do
+    [ -d "${sysd}" ] || continue
+    name="$(basename "${sysd}")"
+    [ -e "${STEAM}/compatibilitytools.d/${name}" ] || ln -sfn "${sysd%/}" "${STEAM}/compatibilitytools.d/${name}"
+  done
+}
+
+# Fixups other packages need in place before the client starts (one pass each); they own
+# their own watching, so --watch never runs them.
+run_hooks() {
+  local hook
+  for hook in "${HOOKS}"/*; do
+    [ -x "${hook}" ] || continue
+    "${hook}" || echo "[proton-arm-prep] hook ${hook##*/} failed" >&2
+  done
+}
+
+case "${1:-}" in
+  --watch)
+    while :; do apply; sleep 20; done
+    ;;
+  *)
+    apply
+    run_hooks
+    ;;
+esac

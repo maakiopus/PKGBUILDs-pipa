@@ -1,0 +1,20 @@
+# Maintainer: Hemanth <hemanth@example.com>
+
+pkgname=steam-game-launch
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Per-game Steam launch-option prefix: FEX profile, CPU pin, Turnip and prefix tweaks"
+arch=('aarch64')
+url="https://github.com/maakiopus/pipa-alarm"
+license=('GPL-2.0-or-later')
+depends=('python')
+optdepends=('steam: core-pinning defaults from steam-env'
+            'proton-arm: FEX profile contract and ARM Proton tool'
+            'fex-emu: FEX x86 emulation'
+            'turnip: ARM Vulkan driver for Adreno')
+source=('steam-arm-game-launch')
+sha512sums=('37e2b135f1213bd5e0c671756d5bff10d873d25bfcc54cbe834eedb1c59ed82c118adad3b4f2b48ba246fdcf61e5c472afcd0f015fc81f9a833cccd2f543d30d')
+
+package() {
+  install -Dm755 "${srcdir}/steam-arm-game-launch" "${pkgdir}/usr/bin/steam-arm-game-launch"
+}
