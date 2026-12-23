@@ -8,19 +8,21 @@ arch=('aarch64')
 depends=(
 	'bootmac'
 	'hexagonrpcd'
-	'pipa-kernel-hooks'
-	'linux'
+	'pipa-kernel-hooks>=1.0-9'
+	'linux-pipa'
 	'mesa'
 	'pipa-pipewire'
 	'pipewire-audio'
 	'pipewire-libcamera'
-	'mkbootimg'
+	'mkbootimg-pipa'
 	'qbootctl'
 	'pipa-sensors'
 	'swclock-offset'
+	'wireless-regdb'
 	'pipa-orientation'
 	'pipa-camera'
 	'lsp-plugins-lv2'
+	'qcom-va-driver'
 	'bankstown'
 )
 source=(
@@ -112,4 +114,14 @@ package() {
 	ln -sf /usr/lib/systemd/user/pipa-orientation.service \
 		"$pkgdir"/etc/systemd/user/default.target.wants/pipa-orientation.service
 
+	# Restore the clock from a saved offset: the PMIC RTC is TZ-locked, as on
+	# Android, which keeps the offset in userspace.
+	install -d "$pkgdir"/etc/systemd/system/sysinit.target.wants
+	ln -sf /usr/lib/systemd/system/swclock-offset-boot.service \
+		"$pkgdir"/etc/systemd/system/sysinit.target.wants/swclock-offset-boot.service
+	for target in shutdown reboot halt; do
+		install -d "$pkgdir"/etc/systemd/system/$target.target.wants
+		ln -sf /usr/lib/systemd/system/swclock-offset-shutdown.service \
+			"$pkgdir"/etc/systemd/system/$target.target.wants/swclock-offset-shutdown.service
+	done
 }
