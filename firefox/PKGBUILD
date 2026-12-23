@@ -1,6 +1,7 @@
+# Maintainer: Hemanth <maaki@duck.com>
 pkgname=firefox
 pkgver=162.0.2
-pkgrel=1
+pkgrel=2
 pkgdesc="Fast, Private & Safe Web Browser (official Mozilla aarch64 build)"
 arch=('aarch64')
 url="https://www.mozilla.org/firefox/"
@@ -23,10 +24,12 @@ optdepends=(
 options=('!strip')
 source=("https://archive.mozilla.org/pub/firefox/releases/$pkgver/linux-aarch64/en-US/firefox-$pkgver.tar.xz"
 	'firefox.desktop'
-	'policies.json')
+	'policies.json'
+	'firefox-icons.tar.gz')
 sha512sums=('b58124dd713b2f132903db2119a29b8431491d512738c2d839edac03b64b0777410483964ea0433e2344708ecd2fb1dcbe2c7acb74844cca5eb3c560be9b8c65'
-	'8c7c15d6899f86e0caa5da3513f0ce92697716ea1ba5b29d7d3e881368c83331bb38ed3081a003f6ef12fb80792c20760177a06b28b65dc9bb826a333d11527e'
-	'5ed67bde39175d4d10d50ba5b12063961e725e94948eadb354c0588b30d3f97d2178b66c1af466a6e7bd208ab694227a1391c4141f88d3da1a1178454eba5308')
+	'4a92f606764b3aef5997fd48b152983f34d6c2f7ed8ff51ae2f991227f0d30c3acf3f3bfb88a034758a4518779d7fe68131dfd8ffafa596d215524873a1406eb'
+	'5ed67bde39175d4d10d50ba5b12063961e725e94948eadb354c0588b30d3f97d2178b66c1af466a6e7bd208ab694227a1391c4141f88d3da1a1178454eba5308'
+	'fc7fd3def3f2cac9a1867535dff1430ef336c3731cea713bedef903d8ef4e0258a3b8a4bb3c09bd081ea0704fe4e383bbbad3d2b556e86e73a144cab64970550')
 
 package() {
 	install -d "$pkgdir/usr/lib/firefox"
@@ -40,9 +43,7 @@ package() {
 
 	install -Dm644 "$srcdir/firefox.desktop" "$pkgdir/usr/share/applications/firefox.desktop"
 
-	local size
-	for size in 16 32 48 64 128; do
-		install -Dm644 "$srcdir/firefox/browser/chrome/icons/default/default$size.png" \
-			"$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/firefox.png"
-	done
+	# Same icon set as the ALARM firefox package
+	install -d "$pkgdir/usr/share/icons/hicolor"
+	tar -xzf "$srcdir/firefox-icons.tar.gz" -C "$pkgdir/usr/share/icons/hicolor"
 }
