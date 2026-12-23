@@ -1,0 +1,30 @@
+_pipa_ppd_config() {
+	local conf=/etc/tuned/ppd.conf
+
+	[ -f "$conf" ] || return 0
+	grep -q "pipa-balanced" "$conf" && return 0
+
+	cp -a "$conf" "$conf.pipa-bak"
+	cat > "$conf" <<'EOF'
+[main]
+# The default PPD profile
+default=balanced
+battery_detection=false
+sysfs_acpi_monitor=false
+
+[profiles]
+# PPD = TuneD
+power-saver=pipa-powersave
+balanced=pipa-balanced
+performance=pipa-performance
+EOF
+	echo "==> /etc/tuned/ppd.conf now maps the power profiles to the pipa TuneD profiles"
+}
+
+post_install() {
+	_pipa_ppd_config
+}
+
+post_upgrade() {
+	_pipa_ppd_config
+}
