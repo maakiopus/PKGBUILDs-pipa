@@ -1,8 +1,8 @@
 # Maintainer: LinusDierheimer <Linus@Dierheimer.de>
 
 pkgname=pipa-kernel-hooks
-pkgver=1.0
-pkgrel=9
+pkgver=1.1
+pkgrel=1
 pkgdesc="Pacman hooks to build and deploy kernel on Xiaomi Pad 6 [Pipa]"
 arch=("any")
 url=""
@@ -37,7 +37,7 @@ sha512sums=(
 "a6b5b2d4987d4532a67c06d072a3b79b9b138deb8dd3d2aba4996d995f94c05def7e02cd014974b549038e2db6b1cc841ab8976fd202e4901479fbfd95e0f7e6"
 "304b9c1174b0210291649a84fa86538a172425b83eac21acf818dcc97dc3b4d79fb6d68f3089f9744dd93819036fece5dd1a99fa571cdec042b136362baf45a9"
 "d67ec3e2e833bd1520de97a91dee511183454b2842f56c4741bcdbc1f3d7a8db3128a6e929370bdb4503ca6c978de48ea4c6a81ef53abebfb3dc7a4ee1ce0918"
-"b3acc4f008860e1841b6351adac80a5688404b5da9c4a36e719662f5f5b2f5fd8cfe32adff226e025abca09e8c02cc3ef06c8548ad4077912c1d9586e4270e23"
+"1c93045880a8e92d42b5176aacfc0e98a024844647ad94d8ed29af53c39728161c99e8ee556a1a03072630ec98a1b90e72edf575e6ab9e3b666a06d1e12f87cd"
 )
 
 backup=('etc/mkinitcpio.conf')
