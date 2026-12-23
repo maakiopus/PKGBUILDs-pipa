@@ -1,0 +1,50 @@
+_fingerprint=AE4108FA5E91E26BE0EE331E0F5B3AD16E023091
+_key=/usr/share/pacman/keyrings/denial-repo.gpg
+
+_trust_key() {
+	local key=$1 fingerprint=$2 gpgdir=${3:-/etc/pacman.d/gnupg}
+
+	[ -d "$gpgdir" ] || return 0
+	pacman-key --gpgdir "$gpgdir" --add "$key" >/dev/null 2>&1 || return 1
+	pacman-key --gpgdir "$gpgdir" --lsign-key "$fingerprint" >/dev/null 2>&1 || return 1
+}
+
+_add_include() {
+	local conf=$1 include=$2 repo=$3
+
+	[ -f "$conf" ] || return 0
+	grep -qxF "Include = $include" "$conf" && return 0
+	if pacman-conf --config "$conf" --repo-list 2>/dev/null | grep -qx "$repo"; then
+		return 0
+	fi
+	cp -p "$conf" "$conf.denial.bak" || return 1
+	printf '\nInclude = %s\n' "$include" >> "$conf" || return 1
+}
+
+_remove_include() {
+	local conf=$1 include=$2
+
+	[ -f "$conf" ] || return 0
+	grep -qxF "Include = $include" "$conf" || return 0
+	awk -v line="Include = $include" '$0 != line' "$conf" > "$conf.denial.tmp" &&
+		mv "$conf.denial.tmp" "$conf"
+}
+
+_configure() {
+	_trust_key "$_key" "$_fingerprint"
+	_add_include /etc/pacman.conf /etc/pacman.d/denial.conf denial
+	_add_include /etc/pacman.conf /etc/pacman.d/droidloom.conf droidloom
+}
+
+post_install() {
+	_configure
+}
+
+post_upgrade() {
+	_configure
+}
+
+pre_remove() {
+	_remove_include /etc/pacman.conf /etc/pacman.d/denial.conf
+	_remove_include /etc/pacman.conf /etc/pacman.d/droidloom.conf
+}

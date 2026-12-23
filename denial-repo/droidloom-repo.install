@@ -1,0 +1,45 @@
+_fingerprint=AE4108FA5E91E26BE0EE331E0F5B3AD16E023091
+_key=/usr/share/pacman/keyrings/droidloom-repo.gpg
+_include=/etc/pacman.d/droidloom.conf
+
+_trust_key() {
+	local key=$1 fingerprint=$2 gpgdir=${3:-/etc/pacman.d/gnupg}
+
+	[ -d "$gpgdir" ] || return 0
+	pacman-key --gpgdir "$gpgdir" --add "$key" >/dev/null 2>&1 || return 1
+	pacman-key --gpgdir "$gpgdir" --lsign-key "$fingerprint" >/dev/null 2>&1 || return 1
+}
+
+_add_include() {
+	local conf=$1 include=$2
+
+	[ -f "$conf" ] || return 0
+	grep -qxF "Include = $include" "$conf" && return 0
+	if pacman-conf --config "$conf" --repo-list 2>/dev/null | grep -qx droidloom; then
+		return 0
+	fi
+	cp -p "$conf" "$conf.droidloom.bak" || return 1
+	printf '\nInclude = %s\n' "$include" >> "$conf" || return 1
+}
+
+_remove_include() {
+	local conf=$1 include=$2
+
+	[ -f "$conf" ] || return 0
+	grep -qxF "Include = $include" "$conf" || return 0
+	awk -v line="Include = $include" '$0 != line' "$conf" > "$conf.droidloom.tmp" &&
+		mv "$conf.droidloom.tmp" "$conf"
+}
+
+post_install() {
+	_trust_key "$_key" "$_fingerprint"
+	_add_include /etc/pacman.conf "$_include"
+}
+
+post_upgrade() {
+	post_install
+}
+
+pre_remove() {
+	_remove_include /etc/pacman.conf "$_include"
+}
