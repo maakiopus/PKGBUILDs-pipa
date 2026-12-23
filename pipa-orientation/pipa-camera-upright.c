@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: MIT
 // Upright camera bridge for pipa.
 //
-// Captures one PipeWire camera, applies a single combined videoflip direction
-// and exposes the result as a virtual Video/Source. The direction is updated
-// at runtime by writing one 0..7 GstVideoOrientationMethod value per line to
-// stdin. pipa-orientation owns the display/sensor/mirror math and sends those
-// lines whenever the display transform changes.
+// A persistent, cheap provider pipeline exposes the virtual PipeWire camera
+// (and optional v4l2loopback device). It is fed by appsrc and does not touch
+// the physical camera while idle.
 //
-// Output caps are pinned to RGBA with the source width/height/framerate so the
-// link does not renegotiate on every rotation or frame. videorate keeps the
-// framerate fixed and a leaky queue bounds latency if a consumer is slow.
+// A separate capture pipeline (pipewiresrc -> ... -> appsink) is created only
+// when pipa-orientation says the virtual node has a consumer (or the V4L2
+// device has a reader). Starting/stopping it opens/closes the camera, so the
+// privacy indicator is off and no CPU is spent when nobody is using it.
+//
+// Direction updates arrive on stdin as one 0..7 GstVideoOrientationMethod
+// value per line. "start" and "stop" control the capture pipeline.
 
 #include <glib-unix.h>
+#include <gst/app/gstappsink.h>
+#include <gst/app/gstappsrc.h>
 #include <gst/gst.h>
 #include <signal.h>
 #include <stdio.h>
@@ -20,24 +24,26 @@
 #include <unistd.h>
 
 typedef struct {
-  GstElement *pipeline;
-  GstElement *source;
-  GstElement *capsfilter;
-  GstElement *flip;
+  GstElement *provider;
+  GstElement *appsrc;
   GstElement *v4l2sink;
+
+  GstElement *capture;
+  GstElement *capture_flip;
+
   GMainLoop *loop;
-  GstCaps *filter_caps;
   GIOChannel *stdin_channel;
-  guint bus_watch;
+  guint provider_bus_watch;
+  guint capture_bus_watch;
   guint stdin_watch;
   guint sigint_watch;
   guint sigterm_watch;
-} App;
 
-typedef struct {
-  App *app;
-  GstCaps *caps;
-} CapsUpdate;
+  GstCaps *appsrc_caps;
+  gint direction;
+  gboolean capture_active;
+  gboolean capture_failed;
+} App;
 
 static void quit_loop(App *app) {
   if (app->loop != NULL)
@@ -46,120 +52,11 @@ static void quit_loop(App *app) {
 
 static gboolean on_signal(gpointer data) {
   App *app = data;
-  // The signal source is removed by GLib after this callback; do not try to
-  // remove it again during shutdown.
+  // The signal source is removed by GLib after this callback.
   app->sigint_watch = 0;
   app->sigterm_watch = 0;
   quit_loop(app);
   return G_SOURCE_REMOVE;
-}
-
-static gboolean on_bus(GstBus *bus, GstMessage *msg, gpointer data) {
-  App *app = data;
-  (void)bus;
-
-  switch (GST_MESSAGE_TYPE(msg)) {
-  case GST_MESSAGE_ERROR: {
-    GError *error = NULL;
-    gchar *debug = NULL;
-    gst_message_parse_error(msg, &error, &debug);
-    g_printerr("pipa-camera-upright: error from %s: %s (%s)\n",
-               GST_MESSAGE_SRC_NAME(msg), error->message,
-               debug != NULL ? debug : "no debug");
-    g_error_free(error);
-    g_free(debug);
-    if (app->v4l2sink != NULL &&
-        GST_MESSAGE_SRC(msg) == GST_OBJECT_CAST(app->v4l2sink)) {
-      // The loopback device can disappear while the app runs. Keep the
-      // PipeWire output alive instead of tearing down the whole bridge.
-      g_printerr("pipa-camera-upright: v4l2 branch failed, "
-                 "continuing with the PipeWire camera\n");
-    } else {
-      quit_loop(app);
-    }
-    break;
-  }
-  case GST_MESSAGE_WARNING: {
-    GError *error = NULL;
-    gchar *debug = NULL;
-    gst_message_parse_warning(msg, &error, &debug);
-    g_printerr("pipa-camera-upright: warning from %s: %s (%s)\n",
-               GST_MESSAGE_SRC_NAME(msg), error->message,
-               debug != NULL ? debug : "no debug");
-    g_error_free(error);
-    g_free(debug);
-    break;
-  }
-  case GST_MESSAGE_EOS:
-    quit_loop(app);
-    break;
-  default:
-    break;
-  }
-  return G_SOURCE_CONTINUE;
-}
-
-static void apply_filter_caps(App *app, GstCaps *caps) {
-  const GstStructure *s = gst_caps_get_structure(caps, 0);
-  gint width = 0, height = 0, fps_n = 0, fps_d = 1;
-  gchar *text;
-
-  if (s != NULL) {
-    gst_structure_get_int(s, "width", &width);
-    gst_structure_get_int(s, "height", &height);
-    gst_structure_get_fraction(s, "framerate", &fps_n, &fps_d);
-  }
-
-  if (width > 0 && height > 0) {
-    if (fps_n <= 0 || fps_d <= 0) {
-      fps_n = 30;
-      fps_d = 1;
-    }
-    text = g_strdup_printf("video/x-raw,format=RGBA,width=%d,height=%d,"
-                          "framerate=%d/%d",
-                          width, height, fps_n, fps_d);
-  } else {
-    // Source caps are not available yet; notify::caps will set them later.
-    text = g_strdup("video/x-raw,format=RGBA");
-  }
-
-  GstCaps *new_caps = gst_caps_from_string(text);
-  g_free(text);
-  if (app->filter_caps != NULL && gst_caps_is_equal(app->filter_caps, new_caps)) {
-    gst_caps_unref(new_caps);
-    return;
-  }
-
-  g_object_set(app->capsfilter, "caps", new_caps, NULL);
-  if (app->filter_caps != NULL)
-    gst_caps_unref(app->filter_caps);
-  app->filter_caps = gst_caps_ref(new_caps);
-
-  gchar *caps_text = gst_caps_to_string(new_caps);
-  g_printerr("pipa-camera-upright: output caps %s\n", caps_text);
-  g_free(caps_text);
-  gst_caps_unref(new_caps);
-}
-
-static gboolean caps_update_idle(gpointer data) {
-  CapsUpdate *update = data;
-  if (update->caps != NULL)
-    apply_filter_caps(update->app, update->caps);
-  if (update->caps != NULL)
-    gst_caps_unref(update->caps);
-  g_free(update);
-  return G_SOURCE_REMOVE;
-}
-
-static void on_source_caps(GstPad *pad, GParamSpec *pspec, gpointer data) {
-  (void)pspec;
-  GstCaps *caps = gst_pad_get_current_caps(pad);
-  if (caps == NULL)
-    return;
-  CapsUpdate *update = g_new0(CapsUpdate, 1);
-  update->app = data;
-  update->caps = caps;
-  g_idle_add(caps_update_idle, update);
 }
 
 static void configure_queue(GstElement *queue) {
@@ -178,6 +75,119 @@ static gboolean link_tee_branch(GstElement *tee, GstElement *branch) {
   if (branch_pad != NULL)
     gst_object_unref(branch_pad);
   return linked;
+}
+
+static void push_black_frame(App *app) {
+  const gint width = 1280, height = 720;
+  GstBuffer *buffer = gst_buffer_new_allocate(NULL, width * height * 4, NULL);
+  gst_buffer_memset(buffer, 0, 0, width * height * 4);
+  GST_BUFFER_PTS(buffer) = 0;
+  GST_BUFFER_DURATION(buffer) = GST_SECOND / 30;
+  GstFlowReturn ret = GST_FLOW_ERROR;
+  g_signal_emit_by_name(app->appsrc, "push-buffer", buffer, &ret);
+  gst_buffer_unref(buffer);
+  if (ret != GST_FLOW_OK)
+    g_printerr("pipa-camera-upright: initial frame push failed: %s\n",
+               gst_flow_get_name(ret));
+}
+
+static GstFlowReturn on_new_sample(GstAppSink *sink, gpointer data) {
+  App *app = data;
+  GstSample *sample = gst_app_sink_pull_sample(sink);
+  if (sample == NULL)
+    return GST_FLOW_EOS;
+
+  GstBuffer *buffer = gst_sample_get_buffer(sample);
+  if (buffer != NULL) {
+    GstFlowReturn ret = GST_FLOW_ERROR;
+    g_signal_emit_by_name(app->appsrc, "push-buffer", buffer, &ret);
+    if (ret != GST_FLOW_OK)
+      g_printerr("pipa-camera-upright: push-buffer failed: %s\n",
+                 gst_flow_get_name(ret));
+  }
+  gst_sample_unref(sample);
+  return GST_FLOW_OK;
+}
+
+static void set_capture_active(App *app, gboolean active) {
+  if (app->capture == NULL || app->capture_active == active ||
+      app->capture_failed)
+    return;
+
+  g_printerr("pipa-camera-upright: capture %s requested\n",
+             active ? "start" : "stop");
+  GstStateChangeReturn ret =
+      gst_element_set_state(app->capture, active ? GST_STATE_PLAYING
+                                                : GST_STATE_NULL);
+  if (ret == GST_STATE_CHANGE_FAILURE) {
+    g_printerr("pipa-camera-upright: capture %s failed\n",
+               active ? "start" : "stop");
+    app->capture_failed = TRUE;
+    return;
+  }
+  app->capture_active = active;
+  g_printerr("pipa-camera-upright: capture %s (%s)\n",
+             active ? "started" : "stopped",
+             gst_element_state_change_return_get_name(ret));
+}
+
+static gboolean on_provider_bus(GstBus *bus, GstMessage *msg, gpointer data) {
+  App *app = data;
+  (void)bus;
+  switch (GST_MESSAGE_TYPE(msg)) {
+  case GST_MESSAGE_ERROR: {
+    GError *error = NULL;
+    gchar *debug = NULL;
+    gst_message_parse_error(msg, &error, &debug);
+    g_printerr("pipa-camera-upright: provider error from %s: %s (%s)\n",
+               GST_MESSAGE_SRC_NAME(msg), error->message,
+               debug != NULL ? debug : "no debug");
+    g_error_free(error);
+    g_free(debug);
+    if (app->v4l2sink != NULL &&
+        GST_MESSAGE_SRC(msg) == GST_OBJECT_CAST(app->v4l2sink)) {
+      g_printerr("pipa-camera-upright: v4l2 branch failed, "
+                 "continuing with the PipeWire camera\n");
+    } else {
+      quit_loop(app);
+    }
+    break;
+  }
+  case GST_MESSAGE_EOS:
+    quit_loop(app);
+    break;
+  default:
+    break;
+  }
+  return G_SOURCE_CONTINUE;
+}
+
+static gboolean on_capture_bus(GstBus *bus, GstMessage *msg, gpointer data) {
+  App *app = data;
+  (void)bus;
+  switch (GST_MESSAGE_TYPE(msg)) {
+  case GST_MESSAGE_ERROR: {
+    GError *error = NULL;
+    gchar *debug = NULL;
+    gst_message_parse_error(msg, &error, &debug);
+    g_printerr("pipa-camera-upright: capture error from %s: %s (%s)\n",
+               GST_MESSAGE_SRC_NAME(msg), error->message,
+               debug != NULL ? debug : "no debug");
+    g_error_free(error);
+    g_free(debug);
+    // Do not kill the provider: apps can keep the virtual node and the
+    // daemon can tear this capture pipeline down.
+    app->capture_active = FALSE;
+    app->capture_failed = TRUE;
+    gst_element_set_state(app->capture, GST_STATE_NULL);
+    break;
+  }
+  case GST_MESSAGE_EOS:
+    break;
+  default:
+    break;
+  }
+  return G_SOURCE_CONTINUE;
 }
 
 static gboolean on_stdin(GIOChannel *channel, GIOCondition condition,
@@ -202,13 +212,22 @@ static gboolean on_stdin(GIOChannel *channel, GIOCondition condition,
   }
   if (status == G_IO_STATUS_NORMAL && line != NULL) {
     g_strchomp(line);
-    gchar *end = NULL;
-    long value = strtol(line, &end, 10);
-    if (end != line && *end == '\0' && value >= 0 && value <= 7) {
-      g_object_set(app->flip, "video-direction", (gint)value, NULL);
-      g_printerr("pipa-camera-upright: direction %ld\n", value);
+    if (g_strcmp0(line, "start") == 0) {
+      set_capture_active(app, TRUE);
+    } else if (g_strcmp0(line, "stop") == 0) {
+      set_capture_active(app, FALSE);
     } else {
-      g_printerr("pipa-camera-upright: ignoring direction '%s'\n", line);
+      gchar *end = NULL;
+      long value = strtol(line, &end, 10);
+      if (end != line && *end == '\0' && value >= 0 && value <= 7) {
+        app->direction = (gint)value;
+        if (app->capture_flip != NULL)
+          g_object_set(app->capture_flip, "video-direction", (gint)value,
+                       NULL);
+        g_printerr("pipa-camera-upright: direction %ld\n", value);
+      } else {
+        g_printerr("pipa-camera-upright: ignoring command '%s'\n", line);
+      }
     }
     g_free(line);
   }
@@ -217,12 +236,147 @@ static gboolean on_stdin(GIOChannel *channel, GIOCondition condition,
   return G_SOURCE_CONTINUE;
 }
 
+static gboolean build_provider(App *app, const gchar *node_name,
+                               const gchar *description,
+                               const gchar *v4l2_device) {
+  app->provider = gst_pipeline_new("pipa-camera-upright-provider");
+  app->appsrc = gst_element_factory_make("appsrc", "src");
+  GstElement *queue = gst_element_factory_make("queue", NULL);
+  GstElement *tee = gst_element_factory_make("tee", NULL);
+  GstElement *pw_queue = gst_element_factory_make("queue", NULL);
+  GstElement *pw_convert = gst_element_factory_make("videoconvert", NULL);
+  GstElement *sink = gst_element_factory_make("pipewiresink", NULL);
+  GstElement *keep_queue = gst_element_factory_make("queue", NULL);
+  GstElement *keep_sink = gst_element_factory_make("fakesink", NULL);
+
+  if (app->provider == NULL || app->appsrc == NULL || queue == NULL ||
+      tee == NULL || pw_queue == NULL || pw_convert == NULL || sink == NULL ||
+      keep_queue == NULL || keep_sink == NULL) {
+    g_printerr("pipa-camera-upright: missing provider element\n");
+    return FALSE;
+  }
+
+  // Fixed provider format: consumers negotiate once and never see a caps
+  // change when capture starts or the camera renegotiates.
+  GstCaps *initial_caps = gst_caps_from_string(
+      "video/x-raw,format=RGBA,width=1280,height=720,framerate=30/1");
+  g_object_set(app->appsrc, "is-live", TRUE, "format", GST_FORMAT_TIME,
+               "block", TRUE, "caps", initial_caps, NULL);
+  app->appsrc_caps = initial_caps;
+
+  configure_queue(queue);
+  configure_queue(pw_queue);
+  configure_queue(keep_queue);
+  g_object_set(keep_sink, "sync", FALSE, "async", FALSE, NULL);
+
+  GstStructure *stream_props =
+      gst_structure_new("props", "media.class", G_TYPE_STRING, "Video/Source",
+                        "node.name", G_TYPE_STRING, node_name,
+                        "node.description", G_TYPE_STRING, description,
+                        "media.role", G_TYPE_STRING, "Camera",
+                        "priority.session", G_TYPE_INT, 2000, NULL);
+  g_object_set(sink, "mode", 2 /* provide */, "stream-properties",
+               stream_props, "async", FALSE, "sync", FALSE, NULL);
+  gst_structure_free(stream_props);
+
+  gst_bin_add_many(GST_BIN(app->provider), app->appsrc, queue, tee, pw_queue,
+                   pw_convert, sink, keep_queue, keep_sink, NULL);
+  gboolean linked = gst_element_link_many(app->appsrc, queue, tee, NULL) &&
+                    link_tee_branch(tee, pw_queue) &&
+                    gst_element_link_many(pw_queue, pw_convert, sink, NULL) &&
+                    link_tee_branch(tee, keep_queue) &&
+                    gst_element_link_many(keep_queue, keep_sink, NULL);
+
+  if (linked && v4l2_device != NULL) {
+    GstElement *v4l2_queue = gst_element_factory_make("queue", NULL);
+    GstElement *v4l2_convert = gst_element_factory_make("videoconvert", NULL);
+    app->v4l2sink = gst_element_factory_make("v4l2sink", NULL);
+    if (v4l2_queue == NULL || v4l2_convert == NULL || app->v4l2sink == NULL) {
+      g_printerr("pipa-camera-upright: v4l2sink unavailable, "
+                 "skipping the V4L2 output\n");
+      if (v4l2_queue != NULL)
+        gst_object_unref(v4l2_queue);
+      if (v4l2_convert != NULL)
+        gst_object_unref(v4l2_convert);
+      if (app->v4l2sink != NULL)
+        gst_object_unref(app->v4l2sink);
+      app->v4l2sink = NULL;
+    } else {
+      configure_queue(v4l2_queue);
+      g_object_set(app->v4l2sink, "device", v4l2_device, "sync", FALSE, NULL);
+      gst_bin_add_many(GST_BIN(app->provider), v4l2_queue, v4l2_convert,
+                       app->v4l2sink, NULL);
+      linked = link_tee_branch(tee, v4l2_queue) &&
+               gst_element_link_many(v4l2_queue, v4l2_convert, app->v4l2sink,
+                                     NULL);
+      if (linked)
+        g_printerr("pipa-camera-upright: V4L2 output on %s\n", v4l2_device);
+    }
+  }
+
+  if (!linked) {
+    g_printerr("pipa-camera-upright: failed to link provider\n");
+    return FALSE;
+  }
+  return TRUE;
+}
+
+static gboolean build_capture(App *app, const gchar *target) {
+  app->capture = gst_pipeline_new("pipa-camera-upright-capture");
+  GstElement *source = gst_element_factory_make("pipewiresrc", "source");
+  GstElement *convert = gst_element_factory_make("videoconvert", NULL);
+  GstElement *capsfilter = gst_element_factory_make("capsfilter", NULL);
+  GstElement *videorate = gst_element_factory_make("videorate", NULL);
+  app->capture_flip = gst_element_factory_make("videoflip", "flip");
+  GstElement *videoscale = gst_element_factory_make("videoscale", NULL);
+  GstElement *out_capsfilter = gst_element_factory_make("capsfilter", NULL);
+  GstElement *appsink = gst_element_factory_make("appsink", "sink");
+
+  if (app->capture == NULL || source == NULL || convert == NULL ||
+      capsfilter == NULL || videorate == NULL || app->capture_flip == NULL ||
+      videoscale == NULL || out_capsfilter == NULL || appsink == NULL) {
+    g_printerr("pipa-camera-upright: missing capture element\n");
+    return FALSE;
+  }
+
+  GstStructure *source_props = gst_structure_new(
+      "props", "node.dont-fallback", G_TYPE_BOOLEAN, TRUE, NULL);
+  g_object_set(source, "target-object", target, "client-name",
+               "pipa-camera-upright-capture", "stream-properties",
+               source_props, NULL);
+  gst_structure_free(source_props);
+
+  GstCaps *caps = gst_caps_from_string("video/x-raw,format=RGBA");
+  g_object_set(capsfilter, "caps", caps, NULL);
+  gst_caps_unref(caps);
+  GstCaps *out_caps = gst_caps_from_string(
+      "video/x-raw,format=RGBA,width=1280,height=720,framerate=30/1");
+  g_object_set(out_capsfilter, "caps", out_caps, NULL);
+  gst_caps_unref(out_caps);
+
+  g_object_set(app->capture_flip, "video-direction", app->direction, NULL);
+  g_object_set(appsink, "emit-signals", TRUE, "max-buffers", 2, "drop", TRUE,
+               "sync", FALSE, NULL);
+  g_signal_connect(appsink, "new-sample", G_CALLBACK(on_new_sample), app);
+
+  gst_bin_add_many(GST_BIN(app->capture), source, convert, capsfilter, videorate,
+                   app->capture_flip, videoscale, out_capsfilter, appsink, NULL);
+  if (!gst_element_link_many(source, convert, capsfilter, videorate,
+                            app->capture_flip, videoscale, out_capsfilter,
+                            appsink, NULL)) {
+    g_printerr("pipa-camera-upright: failed to link capture\n");
+    return FALSE;
+  }
+  return TRUE;
+}
+
 int main(int argc, char **argv) {
   gchar *target = NULL;
   gchar *node_name = NULL;
   gchar *description = NULL;
   gchar *v4l2_device = NULL;
   gint direction = 0;
+  gboolean start_idle = FALSE;
   GError *error = NULL;
 
   GOptionEntry entries[] = {
@@ -236,6 +390,8 @@ int main(int argc, char **argv) {
        "Initial GstVideoOrientationMethod value (0..7)", "N"},
       {"v4l2-device", 0, 0, G_OPTION_ARG_STRING, &v4l2_device,
        "Optional v4l2loopback device for V4L2-only apps", "/dev/videoN"},
+      {"start-idle", 0, 0, G_OPTION_ARG_NONE, &start_idle,
+       "Do not start camera capture until told to", NULL},
       {NULL}};
 
   GOptionContext *context = g_option_context_new("- pipa upright camera");
@@ -260,142 +416,48 @@ int main(int argc, char **argv) {
     return 1;
   }
 
-  App app = {0};
-  app.pipeline = gst_pipeline_new("pipa-camera-upright");
-  app.source = gst_element_factory_make("pipewiresrc", "source");
-  GstElement *convert_in = gst_element_factory_make("videoconvert", NULL);
-  app.capsfilter = gst_element_factory_make("capsfilter", NULL);
-  GstElement *videorate = gst_element_factory_make("videorate", NULL);
-  app.flip = gst_element_factory_make("videoflip", NULL);
-  GstElement *queue = gst_element_factory_make("queue", NULL);
-  GstElement *convert_out = gst_element_factory_make("videoconvert", NULL);
-  GstElement *sink = gst_element_factory_make("pipewiresink", NULL);
-
-  if (app.pipeline == NULL || app.source == NULL || convert_in == NULL ||
-      app.capsfilter == NULL || videorate == NULL || app.flip == NULL ||
-      queue == NULL || convert_out == NULL || sink == NULL) {
-    g_printerr("pipa-camera-upright: missing GStreamer element "
-               "(pipewiresrc/videoconvert/capsfilter/videorate/videoflip/"
-               "queue/pipewiresink)\n");
-    return 1;
-  }
-
-  GstStructure *source_props = gst_structure_new(
-      "props", "node.dont-fallback", G_TYPE_BOOLEAN, TRUE, NULL);
-  g_object_set(app.source, "target-object", target, "client-name",
-               "pipa-camera-upright", "stream-properties", source_props, NULL);
-  gst_structure_free(source_props);
-
-  GstStructure *stream_props =
-      gst_structure_new("props", "media.class", G_TYPE_STRING, "Video/Source",
-                        "node.name", G_TYPE_STRING, node_name,
-                        "node.description", G_TYPE_STRING, description,
-                        "media.role", G_TYPE_STRING, "Camera",
-                        "priority.session", G_TYPE_INT, 2000, NULL);
-  g_object_set(sink, "mode", 2 /* provide */, "stream-properties",
-               stream_props, "async", FALSE, "sync", FALSE, NULL);
-  gst_structure_free(stream_props);
-
-  g_object_set(app.flip, "video-direction", direction, NULL);
-  configure_queue(queue);
-
-  GstElement *tee = gst_element_factory_make("tee", NULL);
-  GstElement *keep_queue = gst_element_factory_make("queue", NULL);
-  GstElement *keep_sink = gst_element_factory_make("fakesink", NULL);
-  GstElement *queue_v4l2 = NULL;
-  GstElement *convert_v4l2 = NULL;
-  if (tee == NULL || keep_queue == NULL || keep_sink == NULL) {
-    g_printerr("pipa-camera-upright: missing tee/queue/fakesink\n");
-    gst_object_unref(app.pipeline);
-    return 1;
-  }
-  configure_queue(keep_queue);
-  g_object_set(keep_sink, "sync", FALSE, "async", FALSE, NULL);
-
-  gboolean use_v4l2 = v4l2_device != NULL;
-  if (use_v4l2 && access(v4l2_device, W_OK) != 0) {
+  if (v4l2_device != NULL && access(v4l2_device, W_OK) != 0) {
     g_printerr("pipa-camera-upright: %s is not writable, "
                "skipping the V4L2 output\n",
                v4l2_device);
-    use_v4l2 = FALSE;
-  }
-  if (use_v4l2) {
-    queue_v4l2 = gst_element_factory_make("queue", NULL);
-    convert_v4l2 = gst_element_factory_make("videoconvert", NULL);
-    app.v4l2sink = gst_element_factory_make("v4l2sink", NULL);
-    if (queue_v4l2 == NULL || convert_v4l2 == NULL || app.v4l2sink == NULL) {
-      g_printerr("pipa-camera-upright: v4l2sink unavailable, "
-                 "skipping the V4L2 output\n");
-      if (queue_v4l2 != NULL)
-        gst_object_unref(queue_v4l2);
-      if (convert_v4l2 != NULL)
-        gst_object_unref(convert_v4l2);
-      if (app.v4l2sink != NULL)
-        gst_object_unref(app.v4l2sink);
-      queue_v4l2 = NULL;
-      convert_v4l2 = NULL;
-      app.v4l2sink = NULL;
-      use_v4l2 = FALSE;
-    } else {
-      configure_queue(queue_v4l2);
-      g_object_set(app.v4l2sink, "device", v4l2_device, "sync", FALSE, NULL);
-    }
+    g_free(v4l2_device);
+    v4l2_device = NULL;
   }
 
-  GstCaps *initial_caps = gst_caps_from_string("video/x-raw,format=RGBA");
-  g_object_set(app.capsfilter, "caps", initial_caps, NULL);
-  app.filter_caps = gst_caps_ref(initial_caps);
-  gst_caps_unref(initial_caps);
+  App app = {0};
+  app.direction = direction;
+  app.loop = g_main_loop_new(NULL, FALSE);
 
-  gst_bin_add_many(GST_BIN(app.pipeline), app.source, convert_in,
-                   app.capsfilter, videorate, app.flip, tee, queue,
-                   convert_out, sink, keep_queue, keep_sink, NULL);
-  if (use_v4l2)
-    gst_bin_add_many(GST_BIN(app.pipeline), queue_v4l2, convert_v4l2,
-                     app.v4l2sink, NULL);
-
-  gboolean linked =
-      gst_element_link_many(app.source, convert_in, app.capsfilter, videorate,
-                            app.flip, tee, NULL) &&
-      link_tee_branch(tee, queue) &&
-      gst_element_link_many(queue, convert_out, sink, NULL) &&
-      link_tee_branch(tee, keep_queue) &&
-      gst_element_link_many(keep_queue, keep_sink, NULL);
-  // Keep one always-linked branch: without a consumer, pipewiresink can
-  // return not-linked and stop the whole capture.
-  if (linked && use_v4l2) {
-    linked = link_tee_branch(tee, queue_v4l2) &&
-             gst_element_link_many(queue_v4l2, convert_v4l2, app.v4l2sink, NULL);
-    if (linked)
-      g_printerr("pipa-camera-upright: V4L2 output on %s\n", v4l2_device);
+  if (!build_provider(&app, node_name, description, v4l2_device)) {
+    g_main_loop_unref(app.loop);
+    return 1;
   }
-  if (!linked) {
-    g_printerr("pipa-camera-upright: failed to link pipeline\n");
-    gst_object_unref(app.pipeline);
+  if (!build_capture(&app, target)) {
+    gst_object_unref(app.provider);
+    g_main_loop_unref(app.loop);
     return 1;
   }
 
-  app.loop = g_main_loop_new(NULL, FALSE);
-  GstBus *bus = gst_element_get_bus(app.pipeline);
-  app.bus_watch = gst_bus_add_watch(bus, on_bus, &app);
-  gst_object_unref(bus);
+  GstBus *provider_bus = gst_element_get_bus(app.provider);
+  app.provider_bus_watch = gst_bus_add_watch(provider_bus, on_provider_bus, &app);
+  gst_object_unref(provider_bus);
+  GstBus *capture_bus = gst_element_get_bus(app.capture);
+  app.capture_bus_watch = gst_bus_add_watch(capture_bus, on_capture_bus, &app);
+  gst_object_unref(capture_bus);
   app.sigint_watch = g_unix_signal_add(SIGINT, on_signal, &app);
   app.sigterm_watch = g_unix_signal_add(SIGTERM, on_signal, &app);
 
-  // Connect before going to PLAYING: a PAUSED->PLAYING transition on a live
-  // source can race the first buffer and make pipewiresrc report not-linked.
-  GstPad *source_pad = gst_element_get_static_pad(app.source, "src");
-  g_signal_connect(source_pad, "notify::caps", G_CALLBACK(on_source_caps),
-                   &app);
-  gst_object_unref(source_pad);
-
-  if (gst_element_set_state(app.pipeline, GST_STATE_PLAYING) ==
+  if (gst_element_set_state(app.provider, GST_STATE_PLAYING) ==
       GST_STATE_CHANGE_FAILURE) {
-    g_printerr("pipa-camera-upright: failed to play pipeline\n");
+    g_printerr("pipa-camera-upright: failed to play provider\n");
     g_main_loop_unref(app.loop);
-    gst_object_unref(app.pipeline);
+    gst_object_unref(app.provider);
+    gst_object_unref(app.capture);
     return 1;
   }
+  // Give the virtual node a first frame so v4l2loopback with exclusive_caps=1
+  // advertises capture and consumers can negotiate.
+  push_black_frame(&app);
 
   app.stdin_channel = g_io_channel_unix_new(STDIN_FILENO);
   g_io_channel_set_encoding(app.stdin_channel, NULL, NULL);
@@ -403,22 +465,32 @@ int main(int argc, char **argv) {
       g_io_add_watch(app.stdin_channel, G_IO_IN | G_IO_HUP | G_IO_ERR,
                      on_stdin, &app);
 
+  if (start_idle)
+    g_printerr("pipa-camera-upright: capture idle\n");
+  else
+    set_capture_active(&app, TRUE);
+
   g_main_loop_run(app.loop);
 
+  set_capture_active(&app, FALSE);
   if (app.stdin_watch != 0)
     g_source_remove(app.stdin_watch);
   g_io_channel_unref(app.stdin_channel);
-  if (app.bus_watch != 0)
-    g_source_remove(app.bus_watch);
+  if (app.provider_bus_watch != 0)
+    g_source_remove(app.provider_bus_watch);
+  if (app.capture_bus_watch != 0)
+    g_source_remove(app.capture_bus_watch);
   if (app.sigint_watch != 0)
     g_source_remove(app.sigint_watch);
   if (app.sigterm_watch != 0)
     g_source_remove(app.sigterm_watch);
-  gst_element_set_state(app.pipeline, GST_STATE_NULL);
-  gst_object_unref(app.pipeline);
+  gst_element_set_state(app.provider, GST_STATE_NULL);
+  gst_element_set_state(app.capture, GST_STATE_NULL);
+  gst_object_unref(app.provider);
+  gst_object_unref(app.capture);
   g_main_loop_unref(app.loop);
-  if (app.filter_caps != NULL)
-    gst_caps_unref(app.filter_caps);
+  if (app.appsrc_caps != NULL)
+    gst_caps_unref(app.appsrc_caps);
   g_free(target);
   g_free(node_name);
   g_free(description);

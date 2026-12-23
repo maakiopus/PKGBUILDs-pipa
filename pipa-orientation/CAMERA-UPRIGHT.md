@@ -1,7 +1,8 @@
 # Upright camera bridge (opt-in)
 
-Goal: give apps that ignore `SPA_META_VideoTransform` (Firefox, Discord/Electron)
-already-upright camera frames, without changing the default camera behaviour.
+Goal: give apps that ignore `SPA_META_VideoTransform` already-upright camera
+frames, without changing the default camera behaviour and without holding the
+camera when nobody is using it.
 
 ## What PipeWire 1.6 offers
 
@@ -17,58 +18,81 @@ Checked against the 1.6.12 packages used by this project:
   pixel transform inside the source would need a converter in the source and a
   stream renegotiation on every rotation. That is more fragile than a bridge.
 
-So the feasible route in this stack is a GStreamer bridge.
+So the feasible route in this stack is a GStreamer user-space bridge.
 
 ## Chosen design
 
-`pipa-orientation` starts `pipa-camera-upright` (a small C helper) once per
-camera when `PIPA_CAMERA_UPRIGHT` is enabled. The helper builds:
+`pipa-orientation` starts one `pipa-camera-upright` helper per camera when
+`PIPA_CAMERA_UPRIGHT` is enabled. The helper has two pipelines:
+
+Provider (always running, no camera access):
 
 ```
-pipewiresrc target-object=<camera>
-  ! videoconvert
-  ! capsfilter video/x-raw,format=RGBA,width=<src>,height=<src>,framerate=<src>
-  ! videorate
-  ! videoflip video-direction=<combined 0..7>
+appsrc is-live=true format=time
+  ! queue (leaky)
   ! tee
-      ! queue (max 3 buffers, leaky downstream)
-      ! videoconvert
-      ! pipewiresink mode=provide
+      ! queue ! videoconvert
+      ! pipewiresink mode=provide async=false sync=false
           stream-properties=props,media.class=Video/Source,
                            node.name=pipa-camera-upright-<front|back>,
                            node.description=Upright_<Front|Back>_Camera,
                            media.role=Camera,priority.session=2000
-      ! queue (keepalive, leaky downstream)
-      ! fakesink sync=false
-      ! queue (optional V4L2 branch)
-      ! videoconvert
-      ! v4l2sink device=/dev/videoN
+      ! queue ! fakesink sync=false
+      ! queue ! videoconvert ! v4l2sink device=/dev/videoN   (optional)
 ```
 
-Stability details:
+Capture (created on demand, camera access only here):
 
-- Output caps are pinned to RGBA with the source width, height and framerate.
-  The helper starts with `format=RGBA`, then refreshes the capsfilter from the
-  `pipewiresrc` src pad's `notify::caps` (the caps are parsed for width,
-  height and framerate).
-- `videorate` keeps the framerate fixed; the leaky queues drop old frames
-  instead of accumulating latency if a consumer stalls.
-- `pipewiresink` runs with `async=false` and `sync=false`; the camera is the
-  clock. The always-linked fakesink branch prevents `pipewiresrc` from
-  reporting `not-linked` when no app is consuming the virtual camera yet.
-- The V4L2 branch is optional and isolated behind its own queue. If the
-  loopback device disappears, the helper keeps the PipeWire output running.
+```
+pipewiresrc target-object=<camera> node.dont-fallback=true
+  ! videoconvert
+  ! capsfilter video/x-raw,format=RGBA
+  ! videorate
+  ! videoflip video-direction=<combined 0..7>
+  ! videoscale
+  ! capsfilter video/x-raw,format=RGBA,width=1280,height=720,framerate=30/1
+  ! appsink emit-signals=true max-buffers=2 drop=true sync=false
+```
+
+`appsink` pushes samples into the provider's `appsrc`. The provider format is
+fixed at 1280x720@30 RGBA, so the virtual camera negotiates once and does not
+change caps when capture starts, stops, or the physical camera renegotiates.
+The capture side converts and scales to that format.
 
 The direction is not taken from `videoflip auto` / the `image-orientation`
 tag. `pipa-orientation` computes one combined `GstVideoOrientationMethod`
 value from the live display transform and writes it as a decimal line to the
 helper's stdin whenever the transform changes. The helper sets
-`video-direction` on the single `videoflip` element in the main loop. The
-pipeline is not restarted on rotation.
+`video-direction` on the capture `videoflip`. The pipeline is not restarted
+on rotation.
 
-Package dependencies for the opt-in path: `gstreamer`, `gst-plugin-pipewire`,
-`gst-plugins-base`, `gst-plugins-good`. The V4L2 output additionally needs a
-`v4l2loopback` kernel module and `v4l-utils` for inspection.
+## On-demand lifecycle
+
+The provider process stays alive so the virtual camera remains visible in
+Firefox, GNOME Camera and other pickers. It holds no camera and pushes no
+frames while idle. The capture pipeline is set to `NULL` until needed.
+
+`pipa-orientation` watches the PipeWire registry:
+
+- `Link` globals with `link.output.node` equal to the upright provider node id
+  count as consumers. A link is created when an app opens the virtual camera.
+- The last link removal stops capture.
+
+For the V4L2 loopback there is no PipeWire link. The daemon scans
+`/proc/<pid>/fd` every two seconds for readers of
+`PIPA_CAMERA_UPRIGHT_V4L2_*`, excluding itself and the helper. A reader starts
+capture; the last reader closes it.
+
+Capture start/stop is sent to the helper over stdin as `start` / `stop`.
+Stopping sets the capture pipeline to `NULL`, which closes `pipewiresrc` and
+releases the camera, so the privacy indicator turns off. The provider and
+`v4l2sink` stay open so the nodes remain discoverable; with v4l2loopback
+`exclusive_caps=1` the capture side must have a producer attached.
+
+A pure "no helper process at all" design would require implementing the
+provider node inside `pipa-orientation` itself. The current design keeps one
+lightweight provider process per camera; the end-to-end test asserts that no
+capture pipeline or camera holder exists while idle.
 
 ## Discord Phoenix, Electron and Chromium camera paths
 
@@ -143,7 +167,7 @@ The `(rotation, mirror)` pair is converted to the single GStreamer enum:
 With mirror applied after rotation, `M*R90 = ul-lr`, `M*R180 = vert`,
 `M*R270 = ur-ll`.
 
-## Opt-in switch
+## Opt-in switches
 
 `PIPA_CAMERA_UPRIGHT=1` (also accepts `true`/`yes`) is read in
 `camera_upright_enabled()`. Without it, no helper is spawned and no virtual
@@ -166,17 +190,17 @@ The virtual cameras are named `pipa-camera-upright-front` and
 
 ## V4L2 fallback (v4l2loopback)
 
-v4l2loopback is not installed on pipa by default: there is no module and no
-package, only the camss `/dev/video0-15` nodes. This is an optional extra for
+v4l2loopback is not installed on pipa by default. On the current device it is
+loaded after reboot and `/dev/video20`/`/dev/video21` exist with a udev rule
+granting the user access. This is still an optional extra for
 Electron/Chromium apps that only enumerate V4L2.
 
-Setup on the device:
+Setup:
 
 1. Check availability: `pacman -Ss v4l2loopback`. If the pipa/ALARM repos have
-   `v4l2loopback-dkms`, install it together with `linux-pipa-headers` (the
-   linux-pipa split provides headers). Otherwise build v4l2loopback from
-   upstream/AUR against the running `linux-pipa` kernel. Do not assume the
-   package exists.
+   `v4l2loopback-dkms`, install it with `linux-pipa-headers`. Otherwise build
+   v4l2loopback from upstream/AUR against the running `linux-pipa` kernel. Do
+   not assume the package exists.
 2. Load two devices with exclusive caps (required by Chromium/Electron):
 
    ```
@@ -207,8 +231,8 @@ device disappears later, only the V4L2 branch fails.
 preferred quick V4L2 fallback when the only goal is "the app sees a camera":
 run `libcamerify <app>`. It exposes libcamera's physical cameras to a
 V4L2-only app without a kernel module. It bypasses this bridge, though, so it
-does not apply the display/mount/mirror correction. Use the v4l2loopback
-branch when the app must receive the upright frames.
+does not apply the display/mount/mirror correction. Use v4l2loopback when the
+app must receive the upright frames.
 
 ## Hiding the original cameras
 
@@ -230,10 +254,9 @@ below.
   permissions to NONE for all clients. The shipped script has no per-client
   exemption, so it would hide the camera from the bridge too.
 
-Decision: the bridge is opt-in and the upright nodes get
-`priority.session=2000`, so default-camera pickers prefer them, but the
-originals stay visible. A user who accepts the failure risk can add a manual
-WirePlumber drop-in and restart WirePlumber:
+Decision: the upright nodes get `priority.session=2000`, so default-camera
+pickers prefer them, but the originals stay visible. A user who accepts the
+failure risk can add a manual WirePlumber drop-in and restart WirePlumber:
 
 ```
 monitor.libcamera.rules = [
@@ -246,106 +269,102 @@ monitor.libcamera.rules = [
 
 Do not use `node.disabled` for this: the bridge needs the node.
 
-## Limitations
+## Tests
 
-- A bridge starts for each camera node once the display transform is known,
-  even if no app is consuming the virtual camera. The camera is captured
-  while the bridge runs. This is why the feature is opt-in.
-- If `pipa-camera-upright` or a GStreamer plugin is missing, the daemon logs
-  one failure per camera and keeps the normal cameras working.
-- Restarting `pipa-orientation` restarts the bridges; consumers of the
-  virtual camera see the stream disappear and must reconnect.
-- The physical camera is still exposed unchanged. Apps must select the
-  "Upright" camera unless the manual hiding rule above is used.
-- The V4L2 fallback needs a separately installed kernel module and two free
-  loopback devices; without them only the PipeWire outputs exist.
+Host end-to-end test (`tests/upright-e2e.py`) uses a synthetic PipeWire
+source and a normal `pipewiresrc` consumer linked with `pw-link`:
+
+```
+python3 tests/upright-e2e.py
+python3 tests/upright-e2e.py --v4l2-device /dev/video20   # on device
+```
+
+It asserts:
+
+- idle: the helper is in `capture idle` and never logged `capture started`;
+- consumer attached: `capture started` and the consumer file grows;
+- direction update: `direction <n>` is applied live;
+- consumer still attached but `stop`: `capture stopped` and the file stops
+  growing;
+- restart: frames flow again;
+- V4L2 path (when a device is supplied): a reader of the loopback device
+  starts capture and frames arrive.
+
+Unit tests in `main.rs` cover the rotation tables, the orientation enum
+mapping, upright consumer counting and the `/proc` reader scan (with an
+excluded pid).
 
 ## Device test plan
 
 Device: Xiaomi Pad 6 (pipa). Host-side build is done in this repo; run the
 device steps over the usual console/SSH access.
 
-1. Install the runtime deps and enable the switch with the drop-in above.
-   Restart the user service and check:
-   - `journalctl --user -u pipa-orientation -b | grep -E 'upright|method'`
-     shows one "upright bridge started" per camera and a method value on
-     each rotation.
-   - `pw-cli ls Node | grep -A3 pipa-camera-upright` lists `Video/Source`
-     nodes for front and back.
-   - `pipa-camera-upright: output caps video/x-raw,format=RGBA,width=...`
-     appears once per bridge, with the source width/height/framerate.
-2. Rotate the tablet through all four `wl_output` transforms (auto-rotate on
-   and locked). In each orientation open each app, select the Upright camera,
-   and check:
-   - Firefox: upright, not sideways; front preview is mirrored.
-   - Discord Phoenix: record which devices are listed. If it uses the
-     PipeWire/Chromium path, select `Upright_Front/Back_Camera`; if it only
-     lists V4L2, test the loopback devices from step 3. Do not assume a flag
-     name that Phoenix does not ship.
-   - GNOME Camera: upright; check both front and back.
-   Record the observed orientation and the logged method for each
-   app/transform.
-3. V4L2 fallback: with v4l2loopback loaded and the two env vars set, confirm
-   `v4l2-ctl --list-devices` shows two loopback devices and the journal says
-   `V4L2 output on /dev/videoN`. Then:
-   - Vesktop: the loopback devices should appear in the camera dropdown.
-     Verify upright and mirrored front. If nothing appears, confirm
-     `exclusive_caps=1`, then restart Vesktop/WirePlumber and retry.
-   - Discord Phoenix: same check if it is V4L2-only.
-   - Firefox/GNOME Camera: confirm they can still use the PipeWire
-     `Upright_*` nodes, and optionally the loopback device.
-   - If v4l2loopback cannot be installed, try `libcamerify <app>` and record
-     whether the camera appears. Expect no upright correction on that path.
-4. Watch for glitching while rotating and while moving the tablet: the bridge
-   PIDs should stay the same (no restart), and the image should not tear or
-   freeze. If it does, check the logged caps and whether the source
-   renegotiated.
-5. Compare against the ordinary `Built-in Front/Back Camera` entries. They
+1. Enable the switch and restart the user service. Check
+   `journalctl --user -u pipa-orientation -b | grep -E 'upright|method|capture'`:
+   each camera logs `upright bridge started` and the helper logs
+   `capture idle`. Confirm the camera privacy indicator is off.
+2. Open Firefox, choose `Upright_Front_Camera` (or Back) in a
+   `getUserMedia` test page. Expect `capture started`, indicator on, upright
+   and mirrored front preview. Close the camera tab: expect
+   `capture stopped` and indicator off. Repeat for GNOME Camera.
+3. Rotate the tablet through all four `wl_output` transforms while a preview
+   is open. The logged method should change, the image should stay upright,
+   and the helper PID should not change (no pipeline restart).
+4. Discord Phoenix: record which devices are listed. If it exposes the
+   PipeWire camera, select `Upright_*`; if it only lists V4L2, test
+   `/dev/video20`/`21`. Do not assume a flag name that Phoenix does not ship.
+5. Vesktop: it is Electron, so expect only V4L2 devices. Verify
+   `/dev/video20` appears with `exclusive_caps=1`, select it, and check the
+   preview. If it does not appear, restart Vesktop/WirePlumber and retry. If
+   v4l2loopback is unavailable, try `libcamerify vesktop` and expect a camera
+   without upright correction.
+6. Direct V4L2 reader:
+   `gst-launch-1.0 v4l2src device=/dev/video20 num-buffers=10 ! fakesink`.
+   Within two seconds the daemon should log `capture start requested`, the
+   indicator should turn on, and it should stop when the reader exits.
+7. Idle CPU check: with no preview open, `pidstat -p <helper-pid> 1 5` (or
+   `top -p`) should show near-zero CPU and no `pipewiresrc` capture threads.
+8. Compare against the ordinary `Built-in Front/Back Camera` entries. They
    should keep the old metadata behaviour.
-6. Graceful fallback: unset the V4L2 env vars or unload v4l2loopback, restart
-   the service, and confirm the PipeWire Upright cameras still work with only
-   a skip message.
-7. Regression check: remove the drop-in, restart the service, confirm the
-   Upright nodes disappear and the normal cameras still work.
-8. If the front preview is consistently 180 degrees off in every orientation,
-   re-check the mount sign: the formula adds the mount rotation
-   (`(display + mount) mod 4`); a sensor whose mount is the rotation to undo
-   needs it subtracted instead (`+3` and `-3` differ by 2 quarter turns). The
-   back camera (mount 0) isolates the display term and should be checked
-   first.
-9. Optional hiding test (manual rule above): confirm apps list only the
-   Upright cameras while `pw-cli ls Node` still shows the original nodes, and
-   confirm the bridge can still link by serial.
+9. Regression: remove the drop-in, restart the service, confirm the Upright
+   nodes disappear and the normal cameras still work.
+10. If the front preview is consistently 180 degrees off in every
+    orientation, re-check the mount sign: the formula adds the mount rotation
+    (`(display + mount) mod 4`); a sensor whose mount is the rotation to undo
+    needs it subtracted instead (`+3` and `-3` differ by 2 quarter turns). The
+    back camera (mount 0) isolates the display term and should be checked
+    first.
+11. Optional hiding test (manual rule above): confirm apps list only the
+    Upright cameras while `pw-cli ls Node` still shows the original nodes, and
+    confirm the bridge can still link by serial.
 
-Host verification in this repo:
+## Limitations
+
+- One lightweight provider process per camera remains while opted in; it
+  owns the virtual nodes but holds no camera and does no frame processing
+  while idle. A helper-free design would need the provider node implemented
+  inside `pipa-orientation`.
+- The V4L2 device stays attached while the provider runs, so
+  `exclusive_caps=1` keeps advertising capture; the camera itself is only
+  opened by the capture pipeline.
+- If `pipa-camera-upright` or a GStreamer plugin is missing, the daemon logs
+  one failure per camera and keeps the normal cameras working.
+- Restarting `pipa-orientation` restarts the providers; consumers of the
+  virtual camera see the stream disappear and must reconnect.
+- The physical camera is still exposed unchanged. Apps must select the
+  "Upright" camera unless the manual hiding rule above is used.
+
+## Host verification
 
 ```
 cargo test --release --locked --offline
 cargo clippy --release --locked --offline -- -D warnings
+python3 tests/upright-e2e.py
 gcc -O2 -Wall -Wextra -Werror -o /tmp/pipa-camera-upright \
-  pipa-camera-upright.c $(pkg-config --cflags --libs gstreamer-1.0)
+  pipa-camera-upright.c \
+  $(pkg-config --cflags --libs gstreamer-1.0 gstreamer-app-1.0)
 ```
 
 The enum mapping was also checked on the host by pushing a 4x4 RGBA frame
 through each single `videoflip` direction and through the corresponding
 rotation-then-mirror pair. All eight combinations produced identical bytes.
-
-The helper itself was run against a synthetic PipeWire source on the host: it
-pinned the output to `RGBA 320x240@30/1`, applied direction changes
-`1 -> 2 -> 6` received on stdin without restarting, and skipped a missing
-`/dev/video99` V4L2 device while keeping the PipeWire output alive.
-
-
-## Workaround switches (all default off)
-
-These exist only to work around apps that ignore libcamera/PipeWire orientation
-metadata; drop them once the ecosystem honours the transform.
-
-| Switch | Effect |
-|---|---|
-| `PIPA_CAMERA_UPRIGHT=1` | Start the upright bridge virtual cameras (`pipa-camera-upright-front/back`). |
-| `PIPA_CAMERA_UPRIGHT_V4L2_FRONT=/dev/videoN` | Also feed the front upright stream to a V4L2 loopback device. |
-| `PIPA_CAMERA_UPRIGHT_V4L2_BACK=/dev/videoN` | Same for the back camera. |
-
-Set them in the user manager (`systemctl --user set-environment ...`) or in a
-`pipa-orientation` service drop-in. No switch is on by default.

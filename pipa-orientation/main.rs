@@ -16,7 +16,9 @@
 //   * Camera nodes: set pipa's runtime orientation prop
 //     (SPA_PROP_START_CUSTOM + 0x10000000) on the libcamera SPA sources.
 //     With PIPA_CAMERA_UPRIGHT=1, each camera is also bridged through
-//     GStreamer into a virtual "Upright" camera, see CAMERA-UPRIGHT.md.
+//     GStreamer into a virtual "Upright" camera. The bridge keeps the virtual
+//     node alive but only captures while that node has a consumer (or the
+//     optional V4L2 loopback device has a reader), see CAMERA-UPRIGHT.md.
 //
 // Orientation mapping (calibrated on device):
 //   wl 0: portrait cam-right, front 1, back 1
@@ -38,7 +40,7 @@ use std::env;
 use std::fs;
 use std::io::{Cursor, Read, Write};
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -102,6 +104,13 @@ fn back_transform(transform: u8) -> i32 {
         2 => 3,
         3 => 0,
         _ => 0,
+    }
+}
+
+fn sensor_key(sensor: Sensor) -> u8 {
+    match sensor {
+        Sensor::Front => 0,
+        Sensor::Back => 1,
     }
 }
 
@@ -179,6 +188,44 @@ fn v4l2_device(sensor: Sensor) -> Option<String> {
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
+}
+
+fn upright_consumer_count(links: &HashMap<u32, (u32, u32)>, node_id: u32) -> usize {
+    links
+        .values()
+        .filter(|(output_node, _)| *output_node == node_id)
+        .count()
+}
+
+fn v4l2_has_reader_in(proc_root: &Path, device: &str, exclude: &[u32]) -> bool {
+    let Ok(entries) = fs::read_dir(proc_root) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        if exclude.contains(&pid) {
+            continue;
+        }
+        let Ok(fds) = fs::read_dir(entry.path().join("fd")) else {
+            continue;
+        };
+        for fd in fds.flatten() {
+            if fs::read_link(fd.path()).is_ok_and(|path| path == Path::new(device)) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn v4l2_has_reader(device: &str, exclude: &[u32]) -> bool {
+    v4l2_has_reader_in(Path::new("/proc"), device, exclude)
 }
 
 fn remove_legacy_config() {
@@ -275,6 +322,7 @@ struct UprightBridge {
     child: Child,
     input: ChildStdin,
     applied_method: Option<u32>,
+    active: bool,
 }
 
 impl UprightBridge {
@@ -293,7 +341,8 @@ impl UprightBridge {
             .arg("--description")
             .arg(description)
             .arg("--direction")
-            .arg(method.to_string());
+            .arg(method.to_string())
+            .arg("--start-idle");
         if let Some(device) = v4l2_device(sensor) {
             command.arg("--v4l2-device").arg(device);
         }
@@ -311,6 +360,7 @@ impl UprightBridge {
             child,
             input,
             applied_method: Some(method),
+            active: false,
         })
     }
 
@@ -319,6 +369,20 @@ impl UprightBridge {
         self.input.flush()?;
         self.applied_method = Some(method);
         Ok(())
+    }
+
+    fn set_active(&mut self, active: bool) -> std::io::Result<()> {
+        if self.active == active {
+            return Ok(());
+        }
+        writeln!(self.input, "{}", if active { "start" } else { "stop" })?;
+        self.input.flush()?;
+        self.active = active;
+        Ok(())
+    }
+
+    fn pid(&self) -> u32 {
+        self.child.id()
     }
 
     fn exited(&mut self) -> Option<String> {
@@ -343,11 +407,14 @@ struct CameraState {
     applied_transform: Option<i32>,
     upright: Option<UprightBridge>,
     upright_failed: bool,
+    upright_node_id: Option<u32>,
 }
 
 struct Daemon {
     sink: Option<SinkState>,
     cameras: HashMap<u32, CameraState>,
+    links: HashMap<u32, (u32, u32)>,
+    upright_nodes: HashMap<u8, u32>,
     transform: Arc<AtomicU8>,
     camera_upright: bool,
 }
@@ -357,6 +424,8 @@ impl Daemon {
         Self {
             sink: None,
             cameras: HashMap::new(),
+            links: HashMap::new(),
+            upright_nodes: HashMap::new(),
             transform,
             camera_upright: camera_upright_enabled(),
         }
@@ -424,6 +493,32 @@ impl Daemon {
                         eprintln!("pipa-orientation: camera {name} upright bridge failed: {err}");
                     }
                 }
+            }
+
+            // Only capture while the upright node has a PipeWire consumer or
+            // the loopback device has a reader. The helper keeps the virtual
+            // nodes alive but releases the camera when idle.
+            let mut exclude = vec![std::process::id()];
+            if let Some(bridge) = camera.upright.as_ref() {
+                exclude.push(bridge.pid());
+            }
+            let pipewire_active = camera
+                .upright_node_id
+                .is_some_and(|id| upright_consumer_count(&self.links, id) > 0);
+            let v4l2_active =
+                v4l2_device(camera.sensor).is_some_and(|device| v4l2_has_reader(&device, &exclude));
+            let want_active = pipewire_active || v4l2_active;
+
+            let mut active_error = None;
+            if let Some(bridge) = camera.upright.as_mut() {
+                if let Err(err) = bridge.set_active(want_active) {
+                    active_error = Some(err);
+                }
+            }
+            if let Some(err) = active_error {
+                eprintln!("pipa-orientation: camera {name} upright activity update failed: {err}");
+                camera.upright = None;
+                camera.upright_failed = true;
             }
         }
         let Some(sink) = self.sink.as_mut() else {
@@ -666,12 +761,44 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let registry = registry.clone();
             let daemon = daemon.clone();
             move |global| {
+                if global.type_ == ObjectType::Link {
+                    let Some(props) = global.props else { return };
+                    let parse =
+                        |key: &str| props.get(key).and_then(|value| value.parse::<u32>().ok());
+                    let (Some(output), Some(input)) =
+                        (parse("link.output.node"), parse("link.input.node"))
+                    else {
+                        return;
+                    };
+                    let mut daemon = daemon.borrow_mut();
+                    daemon.links.insert(global.id, (output, input));
+                    daemon.apply();
+                    return;
+                }
                 if global.type_ != ObjectType::Node {
                     return;
                 }
                 let Some(props) = global.props else { return };
                 let name = props.get("node.name").unwrap_or("");
                 let desc = props.get("node.description").unwrap_or("");
+                let upright_sensor = match name {
+                    "pipa-camera-upright-front" => Some(Sensor::Front),
+                    "pipa-camera-upright-back" => Some(Sensor::Back),
+                    _ => None,
+                };
+                if let Some(sensor) = upright_sensor {
+                    let mut daemon = daemon.borrow_mut();
+                    daemon.upright_nodes.insert(sensor_key(sensor), global.id);
+                    if let Some(camera) = daemon
+                        .cameras
+                        .values_mut()
+                        .find(|camera| camera.sensor == sensor)
+                    {
+                        camera.upright_node_id = Some(global.id);
+                    }
+                    daemon.apply();
+                    return;
+                }
                 let is_sink = name == SINK_NAME;
                 let sensor = match desc {
                     FRONT_DESC => Some(Sensor::Front),
@@ -696,17 +823,22 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     });
                     daemon.apply();
                 } else {
-                    let target = props.get("object.serial").unwrap_or(name).to_string();
+                    let sensor = sensor.unwrap();
+                    // pipewiresrc resolves node names reliably; numeric ids/serials can fail
+                    // with "defined target not found".
+                    let target = name.to_string();
                     let mut daemon = daemon.borrow_mut();
+                    let upright_node_id = daemon.upright_nodes.get(&sensor_key(sensor)).copied();
                     daemon.cameras.insert(
                         global.id,
                         CameraState {
                             node,
-                            sensor: sensor.unwrap(),
+                            sensor,
                             target,
                             applied_transform: None,
                             upright: None,
                             upright_failed: false,
+                            upright_node_id,
                         },
                     );
                     daemon.apply();
@@ -717,10 +849,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let daemon = daemon.clone();
             move |id| {
                 let mut daemon = daemon.borrow_mut();
+                daemon.links.remove(&id);
+                if daemon.upright_nodes.values().any(|node| *node == id) {
+                    daemon.upright_nodes.retain(|_, node| *node != id);
+                    for camera in daemon.cameras.values_mut() {
+                        if camera.upright_node_id == Some(id) {
+                            camera.upright_node_id = None;
+                        }
+                    }
+                }
                 if daemon.sink.as_ref().is_some_and(|sink| sink.id == id) {
                     daemon.sink = None;
                 }
                 daemon.cameras.remove(&id);
+                daemon.apply();
             }
         })
         .register();
@@ -740,6 +882,23 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     });
+
+    // Poll V4L2 readers: a plain /dev/video reader creates no PipeWire link.
+    // This only runs when the upright bridge is opted in.
+    let _activity_timer = if camera_upright_enabled() {
+        let timer = mainloop.loop_().add_timer({
+            let daemon = daemon.clone();
+            move |_| {
+                if let Ok(mut daemon) = daemon.try_borrow_mut() {
+                    daemon.apply();
+                }
+            }
+        });
+        let _ = timer.update_timer(Some(Duration::from_secs(2)), Some(Duration::from_secs(2)));
+        Some(timer)
+    } else {
+        None
+    };
 
     let wake_thread = wake_tx.try_clone()?;
     thread::Builder::new()
@@ -820,5 +979,28 @@ mod tests {
         assert_eq!(orientation_method(1, true), 6); // ul-lr
         assert_eq!(orientation_method(2, true), 5); // vert
         assert_eq!(orientation_method(3, true), 7); // ur-ll
+    }
+
+    #[test]
+    fn only_links_from_the_upright_node_count_as_consumers() {
+        let links = HashMap::from([(10, (100, 200)), (11, (100, 201)), (12, (101, 202))]);
+        assert_eq!(upright_consumer_count(&links, 100), 2);
+        assert_eq!(upright_consumer_count(&links, 101), 1);
+        assert_eq!(upright_consumer_count(&links, 999), 0);
+    }
+
+    #[test]
+    fn v4l2_reader_scan_finds_open_device_and_honours_exclusions() {
+        let root = env::temp_dir().join(format!("pipa-v4l2-scan-{}", std::process::id()));
+        let fds = root.join("4242/fd");
+        fs::create_dir_all(&fds).unwrap();
+        std::os::unix::fs::symlink("/dev/video20", fds.join("3")).unwrap();
+
+        assert!(v4l2_has_reader_in(&root, "/dev/video20", &[]));
+        assert!(v4l2_has_reader_in(&root, "/dev/video20", &[1]));
+        assert!(!v4l2_has_reader_in(&root, "/dev/video20", &[4242]));
+        assert!(!v4l2_has_reader_in(&root, "/dev/video21", &[]));
+
+        fs::remove_dir_all(&root).unwrap();
     }
 }
