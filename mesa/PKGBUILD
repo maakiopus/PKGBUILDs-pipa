@@ -1,0 +1,98 @@
+# mesa-pipa - Mesa trimmed to freedreno GL + turnip Vulkan for the Xiaomi Pad 6 (SM8250).
+# x11+GLX stays enabled: Steam and desktop apps run under XWayland and need GLX/EGL-x11.
+# The package supersedes ALARM's mesa and vulkan-freedreno, so dependents keep resolving
+# 'mesa'/'vulkan-freedreno' without pulling a second copy of the same libraries.
+pkgname=mesa-pipa
+pkgver=26.3.2
+_srcver=${pkgver}
+# differs from pkgver only for RCs: the tarball keeps the hyphen makepkg forbids in pkgver
+pkgrel=1
+pkgdesc="Mesa for the Xiaomi Pad 6: freedreno GL + turnip Vulkan, SoC-tuned (${_srcver})"
+arch=('aarch64')
+url="https://www.mesa3d.org/"
+license=("MIT AND BSD-3-Clause AND SGI-B-2.0")
+depends=(
+  expat glibc libdrm libdisplay-info libglvnd libx11 libxcb libxext libxshmfence
+  libxxf86vm spirv-tools systemd-libs vulkan-icd-loader wayland xcb-util-keysyms zlib zstd
+)
+# glslang: newer mesa folds freedreno into the BVH shader set, so glslangValidator is a hard
+# requirement of any build with vulkan-drivers=freedreno.
+makedepends=(
+  meson ninja python-mako python-packaging python-yaml python-ply glslang
+  expat libdrm libglvnd libdisplay-info spirv-tools systemd-libs vulkan-icd-loader
+  wayland wayland-protocols zlib zstd
+  xorgproto libx11 libxcb libxext libxshmfence libxxf86vm libxrandr xcb-util-keysyms
+)
+provides=(
+  "mesa=${pkgver}"
+  "mesa-libgl=${pkgver}"
+  'opengl-driver'
+  "vulkan-freedreno=${pkgver}"
+  'vulkan-driver'
+)
+conflicts=('mesa' 'vulkan-freedreno')
+replaces=('mesa' 'vulkan-freedreno')
+# upstream considers LTO broken until explicit notice
+options=(!lto)
+source=("https://archive.mesa3d.org/mesa-${_srcver}.tar.xz"
+        '0011-tu-z-mutable-ubwc.patch'
+        '0012-tu-z-mutable-ubwc-copy-format.patch')
+sha512sums=('5310730e3f3e4b8c258667dc0d38cb363da9ba29898ab20f47616e229817ca023ba6b2e660abf4392f72911e3211320d36ead699d09a615b3316060cbfd3b31a'
+            'ce9a05825c4008e851935d9e88c63823ff42359bc836bd9ffeced934d35a6be626256bd946a6ec8659aa5eb88a805aae76971da26251fb7eea1407ed78fbbcdb'
+            '985c2e1b549a7d967130a0e8e469e3b9854f84e06f51d23e0fd092eeb1c4813ddae691aa6560f1dc773b70a2ba7cc511d3868cdf166325ecded47a3039155af9')
+
+prepare() {
+  cd "mesa-${_srcver}"
+  patch -p1 < "${srcdir}/0011-tu-z-mutable-ubwc.patch"
+  patch -p1 < "${srcdir}/0012-tu-z-mutable-ubwc-copy-format.patch"
+  # package release in the version string so Chromium/CEF (steamwebhelper) invalidates
+  # its GPU cache across our rebuilds.
+  echo "${pkgver}-pipa${pkgrel}" > VERSION
+}
+
+build() {
+  # After ALARM's defaults so -march/-mtune win; buildtype=plain below makes meson honour them.
+  # The SM8250 fallback (Cortex-A77) keeps a standalone makepkg identical to the shipped build.
+  local _pipa_tune="${PIPA_TUNE_CFLAGS:--march=armv8.2-a+crypto+crc -mtune=cortex-a77 -mno-outline-atomics}"
+  export CFLAGS="${CFLAGS} ${_pipa_tune}"
+  export CXXFLAGS="${CXXFLAGS} ${_pipa_tune}"
+
+  # llvm=disabled kills llvmpipe/lavapipe and the llvm-libs runtime dep - softpipe is then
+  # the only CPU fallback, so it must stay in gallium-drivers.
+  meson setup build "mesa-${_srcver}" --prefix=/usr --buildtype=plain \
+    -Db_ndebug=true \
+    -Dplatforms=x11,wayland \
+    -Dglx=dri \
+    -Degl=enabled \
+    -Dgbm=enabled \
+    -Dglvnd=enabled \
+    -Dopengl=true \
+    -Dgles1=disabled \
+    -Dgles2=enabled \
+    -Dgallium-drivers=freedreno,zink,softpipe \
+    -Dvulkan-drivers=freedreno \
+    -Dfreedreno-kmds=msm \
+    -Dvulkan-layers= \
+    -Dllvm=disabled \
+    -Ddraw-use-llvm=false \
+    -Dgallium-rusticl=false \
+    -Dgallium-va=disabled \
+    -Dgallium-extra-hud=false \
+    -Dshader-cache=enabled \
+    -Dandroid-libbacktrace=disabled \
+    -Dlibunwind=disabled \
+    -Dlmsensors=disabled \
+    -Dvalgrind=disabled \
+    -Dmicrosoft-clc=disabled \
+    -Dbuild-tests=false
+  meson compile -C build
+}
+
+package() {
+  meson install -C build --destdir "${pkgdir}" --no-rebuild
+
+  # indirect rendering (glvnd looks for libGLX_indirect)
+  ln -sr "${pkgdir}/usr/lib/libGLX_mesa.so.0" "${pkgdir}/usr/lib/libGLX_indirect.so.0"
+
+  install -Dm644 "mesa-${_srcver}/docs/license.rst" -t "${pkgdir}/usr/share/licenses/${pkgname}"
+}

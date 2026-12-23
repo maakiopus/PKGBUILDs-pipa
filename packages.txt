@@ -34,3 +34,7 @@ box64
 mangohud-git
 widevine
 firefox
+mesa
+turnip                        # requires: mesa
+mangohud
+gamescope

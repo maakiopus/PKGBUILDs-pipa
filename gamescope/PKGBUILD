@@ -1,0 +1,101 @@
+# gamescope - Valve tag plus a small series for msm handhelds.
+# A session that passes logical LANDSCAPE -W/-H relies on upstream composite rotation;
+# a build without it requests a plane rotation the msm DPU rejects.
+# epoch=1 outranks ALARM's gamescope. The pkgver segment after "pipa." must vercmp higher
+# on every bump, hence commit date then sha - a bare sha is non-monotonic.
+pkgname=gamescope
+epoch=1
+pkgver=3.17.1.pipa.20261203.1058731
+pkgrel=1
+_commit=1058731efb46f634d3cec0b354aa2d40ad85b5df
+install=gamescope.install
+pkgdesc="SteamOS session compositing WM - patched (for msm handhelds)"
+arch=('aarch64')
+url="https://github.com/ValveSoftware/gamescope"
+license=('BSD-2-Clause')
+depends=('wayland' 'libdrm' 'libinput' 'libxkbcommon' 'pixman' 'systemd-libs' 'libcap'
+         'luajit' 'libdecor' 'libx11' 'libxext' 'libxfixes' 'libxdamage' 'libxcomposite'
+         'libxrender' 'libxxf86vm' 'libxtst' 'libxi' 'libxcursor' 'libxmu' 'libxres'
+         'libxcb' 'xcb-util-wm' 'seatd' 'hwdata' 'sdl2' 'pipewire' 'vulkan-icd-loader'
+         'glslang' 'xorg-xwayland' 'libdisplay-info')
+makedepends=('git' 'meson' 'ninja' 'cmake' 'pkgconf' 'glslang' 'vulkan-headers'
+             'wayland-protocols' 'python' 'libxkbcommon' 'wayland'
+             # wlroots subproject build-deps (else meson tries to build them itself):
+             'xorg-xwayland' 'libdisplay-info' 'xcb-util-errors' 'xcb-util-renderutil'
+             'xcb-util-image' 'xcb-util-keysyms')
+source=("gamescope::git+https://github.com/ValveSoftware/gamescope.git#commit=${_commit}"
+        '0004-DRMBackend-Add-GAMESCOPE_FAKE_OUTPUT_MM-env-to-set-c.patch'
+        '0006-steamcompmgr-fix-gamepad-cursor-sprite-frozen-via-XTest.patch'
+        '0009-steamcompmgr-run-SGSR-when-FSR-is-requested-on-SDR-content.patch'
+        '0011-steamcompmgr-skip-identity-colour-LUTs-in-the-composite.patch'
+        '0012-libliftoff-treat-enodev-as-no-fit.patch'
+        '0013-libliftoff-give-planes-the-layer-zpos.patch'
+        '0014-steamcompmgr-report-wayland-windows-to-steam.patch'
+        '0015-wlserver-pass-touch-through-to-native-wayland-windows.patch'
+        '0016-drm-sdr-color-management-through-dpu-output-luts.patch'
+        '0017-drm-synthesize-edid-for-edidless-internal-panels.patch'
+        '0018-drm-support-known-display-profiles-for-edidless-panels.patch'
+        '0019-color-p3-red-is-wide-gamut.patch')
+sha512sums=('SKIP'
+            'd0daa77ce06f16c5729a564bc79a1c74e9a8c27c2cf52e4d7c7f25a3fedfe15501b03e89b45580507cc95971c4667a6b78aaa848fb03ea9ca1680fec1fd5260d'
+            '29611fb67002b7297fcb5748eddd34fcbc68fb7dfb3abcc3faa3bb1b5e7a3b2605e5cb7522de61f3cdf18f7c55cd48dcff2a7166b6c52e9026ec2b7335d89d0f'
+            'fff31b13ab881d1dd28b1ea8609e6f111015be91889e4d804cd42bb75f2d53853d6017b285910990816125e02dc4a61b9aab6b4bce55f9a42a5616a7d5ca4a7f'
+            '54f8544a1777185fb47978a353da51cfa7f156647b8b9dfe716322071cf6856c12e84dd48a3d5348b65d6e8baae53529cc6bdfe0a20d98b3a6987420506b9006'
+            '21d4e38a3c0fb9533748929e139c1a70b28778d23472449952442165f8920d9d9ebcac15a8428c44052a565ada5e083feb34f4182c1e206259daaa7580e26669'
+            'e28d53e49210a19bebe3875b12dd59653db568a63178a2aef8dfcc7e1005fafd0dc8ca1ec3268a66d2fc6942cd6b02d53bc0b9f82290ecaba6d943984729046e'
+            'd736d06a9d6a3dabc2f380b3ed65f8263207868997f097753b3d5e5f1cc7ee019f2728ff0ebccb4833b2020c05465bc8c603ac529f478a11ed55a56e246e8832'
+            '5b122a8ce664fcd179ae1db2d80793b5f41d14ccd15b414d88b9aa9f366996c6b50e682b69f48c0edefab2d88fbe87e11eaf32746b9aaad97e42721a25b51142'
+            'e32ffa93db3cf4457b9096baa1edd36b56b90773287b4382f84cc7095723efb4bdb4826604645db23958bf2633105aa01e91f3f0df1a5f33912add82e6fd73ed'
+            'd2f9397e2aa395500cce8a699381e6821d3da167e80cca108e51614066216a4d8f9e8d89607bc4715e60e34ee7afd7427399c3439fe0d4ca652ada3589c2be85'
+            '449a96a5345ca9b82407410758341d4e0d69687dcd9a5019ca7a604d7a251421e9459ed37c0ab75a827b904fcca67878f8863fdb231a1aeb195bcf6e509a3f57'
+            '00b8c63a8fe5c73ec474b0973dad45e9b274e46016289c42220c67ef1cc17208395853fbbc82e0b74c911c30e6a8c6831a7e63eb4cab860397013476279ceab5')
+
+prepare() {
+  cd gamescope
+  git submodule update --init --recursive
+  # Patch numbers are never reused; dropped ones are listed in PATCHES.md.
+  patch -p1 < "${srcdir}/0004-DRMBackend-Add-GAMESCOPE_FAKE_OUTPUT_MM-env-to-set-c.patch"
+  patch -p1 < "${srcdir}/0006-steamcompmgr-fix-gamepad-cursor-sprite-frozen-via-XTest.patch"
+  patch -p1 < "${srcdir}/0009-steamcompmgr-run-SGSR-when-FSR-is-requested-on-SDR-content.patch"
+  patch -p1 < "${srcdir}/0011-steamcompmgr-skip-identity-colour-LUTs-in-the-composite.patch"
+  patch -p1 < "${srcdir}/0012-libliftoff-treat-enodev-as-no-fit.patch"
+  patch -p1 < "${srcdir}/0013-libliftoff-give-planes-the-layer-zpos.patch"
+  patch -p1 < "${srcdir}/0014-steamcompmgr-report-wayland-windows-to-steam.patch"
+  patch -p1 < "${srcdir}/0015-wlserver-pass-touch-through-to-native-wayland-windows.patch"
+  patch -p1 < "${srcdir}/0016-drm-sdr-color-management-through-dpu-output-luts.patch"
+  patch -p1 < "${srcdir}/0017-drm-synthesize-edid-for-edidless-internal-panels.patch"
+  patch -p1 < "${srcdir}/0018-drm-support-known-display-profiles-for-edidless-panels.patch"
+  patch -p1 < "${srcdir}/0019-color-p3-red-is-wide-gamut.patch"
+}
+
+build() {
+  cd gamescope
+  # -Werror breaks against ALARM's newer libs (libinput enums trip -Werror=switch); appended
+  # last, this wins, subprojects included.
+  export CFLAGS+=" -Wno-error" CXXFLAGS+=" -Wno-error"
+  # Appended last so -march/-mtune override ALARM's defaults, subprojects included.
+  # SM8250 (Cortex-A77) fallback, as in mesa.
+  local _pipa_tune="${PIPA_TUNE_CFLAGS:--march=armv8.2-a+crypto+crc -mtune=cortex-a77 -mno-outline-atomics}"
+  export CFLAGS+=" ${_pipa_tune}" CXXFLAGS+=" ${_pipa_tune}"
+  meson setup build \
+    --prefix=/usr --buildtype=release -Db_lto=false \
+    -Ddrm_backend=enabled \
+    -Dpipewire=enabled \
+    -Denable_openvr_support=false \
+    -Davif_screenshots=disabled \
+    -Dbenchmark=disabled \
+    -Dinput_emulation=disabled \
+    -Drt_cap=enabled \
+    -Denable_tests=false \
+    -Dsdl2_backend=enabled
+  meson compile -C build
+}
+
+package() {
+  cd gamescope
+  meson install -C build --destdir "${pkgdir}"
+
+  # Vendored subprojects install files that their standalone packages own.
+  rm -rf "${pkgdir}/usr/include" "${pkgdir}/usr/lib/pkgconfig"
+  rm -f "${pkgdir}/usr/bin/di-edid-decode" "${pkgdir}/usr/lib/libdisplay-info.a"
+}
