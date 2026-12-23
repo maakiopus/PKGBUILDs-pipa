@@ -1,7 +1,7 @@
 pkgname=device-xiaomi-pipa
 pkgdesc="Package containing configurations for Xiaomi Pad 6"
 pkgver=3
-pkgrel=25
+pkgrel=26
 url="https://postmarketos.org"
 license=('MIT')
 arch=('aarch64')
@@ -20,7 +20,6 @@ depends=(
 	'swclock-offset'
 	'wireless-regdb'
 	'pipa-orientation'
-	'pipa-speakersafetyd'
 	'pipa-camera'
 	'lsp-plugins-lv2'
 	'qcom-va-driver'
@@ -54,7 +53,7 @@ sha512sums=(
 	'3a94070fc23b4cc97d0c97601e9e1c50f8fb659e47c08d4ad07bfd2057f599b7dafeaad574ec4c4c411a66b10b9d66970dac7070de752e0013c1fedf297a197e'
 	'a4e581c2c025146369f5d9c4bec4aa8c18a05241c99d4f75d2c20cbe604bb02121db4a5f56a02b483596f6619525e83f13bbf5bf3994646b053a9ac2e3621f46'
 	'f52a42f661fd05ac18c6b0d3c39dda25169398f9b6074cde26aecb51a0e894237a67ed3d5d39ff39b0d941631c403e372e6db8106fa5eb25edf4385874e61f4e'
-	'477cf228e094d210d0d3cfe6c1bd1c985be37368b8ba1020c3b22f4c5d284e89d755306f924394490b19e49eb6a9c08960cbaa28622c51d2b99abfcec96508a7'
+	'7df5a1a7ece12532534f05926a06213f52c093de8596168d5622ffffdddf9c8e98b033ed7feeaf89c1a3e258997e716d73505c6f1019fbdfab32fc196f3adab2'
 )
 
 package() {
@@ -114,11 +113,6 @@ package() {
 	install -d "$pkgdir"/etc/systemd/user/default.target.wants
 	ln -sf /usr/lib/systemd/user/pipa-orientation.service \
 		"$pkgdir"/etc/systemd/user/default.target.wants/pipa-orientation.service
-
-	# Enable speaker protection daemon (unit ships in pipa-speakersafetyd)
-	install -d "$pkgdir"/etc/systemd/system/multi-user.target.wants
-	ln -sf /usr/lib/systemd/system/pipa-speakersafetyd.service \
-		"$pkgdir"/etc/systemd/system/multi-user.target.wants/pipa-speakersafetyd.service
 
 	# Restore the clock from a saved offset: the PMIC RTC is TZ-locked, as on
 	# Android, which keeps the offset in userspace.

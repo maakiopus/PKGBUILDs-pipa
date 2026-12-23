@@ -21,12 +21,11 @@ libcamera
 pipewire                      # requires: libcamera
 bankstown
 pipa-orientation              # requires: pipewire
-pipa-speakersafetyd
 pipa-camera                   # requires: libcamera
 pipa-camera-app               # requires: libcamera
 iio-sensor-proxy
 qcom-va-driver
-device-xiaomi-pipa            # requires: bootmac hexagonrpcd pipa-kernel-hooks qbootctl pipewire pipa-orientation pipa-speakersafetyd pipa-camera qcom-va-driver bankstown
+device-xiaomi-pipa            # requires: bootmac hexagonrpcd pipa-kernel-hooks qbootctl pipewire pipa-orientation pipa-camera qcom-va-driver bankstown
 box64
 mangohud-git
 widevine
