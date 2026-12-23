@@ -1,0 +1,8 @@
+#!/bin/sh
+# Compat-tool entrypoint: the tool dir is root-owned, so the ARM plumbing
+# cannot be written from the user-level prep. Falls back to plain Proton.
+set -u
+tool_dir=$(dirname "$0")
+wrapper=/usr/lib/proton-arm/proton-wrapper
+[ -x "$wrapper" ] || exec "$tool_dir/proton" "$@"
+exec "$wrapper" "$tool_dir/proton" "$@"
