@@ -1,0 +1,34 @@
+name: Update firefox
+on:
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: firefox-update
+  cancel-in-progress: true
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Check Mozilla for a new release
+        run: bash scripts/update-firefox.sh
+      - name: Commit and push
+        run: |
+          if git diff --quiet; then
+            echo "nothing to update"
+            exit 0
+          fi
+          version=$(sed -n 's/^pkgver=//p' firefox/PKGBUILD)
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          git add firefox/PKGBUILD
+          git commit -m "firefox: update to $version"
+          git push
