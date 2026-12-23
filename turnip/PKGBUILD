@@ -1,0 +1,85 @@
+# turnip-pipa - a pinned aarch64 Turnip build of Mesa main, kept out of the default
+# Vulkan search path: select it per game with VK_DRIVER_FILES pointing at its icd.json.
+# Same per-SoC tuning contract as mesa.
+pkgname=turnip-pipa
+pkgver=20261214
+pkgrel=1
+pkgdesc="Pinned aarch64 Turnip build of Mesa main for per-game driver selection (SoC-tuned)"
+arch=('aarch64')
+url="https://www.mesa3d.org/"
+license=("MIT AND BSD-3-Clause AND SGI-B-2.0")
+# Also the host libs user-supplied Linux Turnip builds link against (xcb-util-keysyms included).
+depends=(expat glibc libdrm libdisplay-info libx11 libxcb libxshmfence spirv-tools
+         systemd-libs vulkan-icd-loader wayland xcb-util-keysyms zlib zstd)
+optdepends=('mesa-pipa: default freedreno driver and ICD manifest')
+# glslang: newer mesa folds freedreno into the BVH shader set, so glslangValidator is a hard
+# requirement of any build with vulkan-drivers=freedreno.
+makedepends=(meson ninja python-mako python-packaging python-yaml python-ply glslang
+             expat libdrm libglvnd libdisplay-info spirv-tools systemd-libs vulkan-icd-loader
+             wayland wayland-protocols zlib zstd
+             xorgproto libx11 libxcb libxext libxshmfence libxxf86vm libxrandr xcb-util-keysyms)
+options=(!lto)
+# Pinned, not floating, so rebuilds reproduce.
+_develcommit=d5381d540534f46308b6a3b0ea05252c3bfa8f63
+source=("https://gitlab.freedesktop.org/mesa/mesa/-/archive/${_develcommit}/mesa-${_develcommit}.tar.gz"
+        '0011-tu-z-mutable-ubwc.patch'
+        '0012-tu-z-mutable-ubwc-copy-format.patch')
+sha512sums=('14258502af32ca13845ab1c05d23281f4557d2ad52b69529e50670a0e1a85eaa377600c248696d3a1b8d5049ab1f293f3f92c7e900731e32ddb3b0da60ed4b04'
+            'ce9a05825c4008e851935d9e88c63823ff42359bc836bd9ffeced934d35a6be626256bd946a6ec8659aa5eb88a805aae76971da26251fb7eea1407ed78fbbcdb'
+            '985c2e1b549a7d967130a0e8e469e3b9854f84e06f51d23e0fd092eeb1c4813ddae691aa6560f1dc773b70a2ba7cc511d3868cdf166325ecded47a3039155af9')
+
+prepare() {
+  cd "mesa-${_develcommit}"
+  patch -p1 < "${srcdir}/0011-tu-z-mutable-ubwc.patch"
+  patch -p1 < "${srcdir}/0012-tu-z-mutable-ubwc-copy-format.patch"
+}
+
+build() {
+  # Same tuning contract as mesa (SM8250 fallback for a standalone makepkg).
+  local _pipa_tune="${PIPA_TUNE_CFLAGS:--march=armv8.2-a+crypto+crc -mtune=cortex-a77 -mno-outline-atomics}"
+  export CFLAGS="${CFLAGS} ${_pipa_tune}"
+  export CXXFLAGS="${CXXFLAGS} ${_pipa_tune}"
+
+  # Both WSI platforms stay on: x11 for XWayland games, wayland for gamescope-native ones.
+  meson setup build "mesa-${_develcommit}" --prefix=/usr --buildtype=plain \
+    -Db_ndebug=true \
+    -Dplatforms=x11,wayland \
+    -Dglx=disabled \
+    -Degl=disabled \
+    -Dgbm=disabled \
+    -Dopengl=false \
+    -Dgles1=disabled \
+    -Dgles2=disabled \
+    -Dgallium-drivers= \
+    -Dvulkan-drivers=freedreno \
+    -Dfreedreno-kmds=msm \
+    -Dvulkan-layers= \
+    -Dllvm=disabled \
+    -Dshader-cache=enabled \
+    -Dandroid-libbacktrace=disabled \
+    -Dlibunwind=disabled \
+    -Dvalgrind=disabled \
+    -Dbuild-tests=false
+  meson compile -C build
+}
+
+package() {
+  # The snapshot's VERSION (X.Y.0-devel) names the dir, so several pinned builds can coexist.
+  local ver stage="${srcdir}/stage"
+  ver="$(<"mesa-${_develcommit}/VERSION")"
+  local dir="${pkgdir}/usr/share/pipa/vk-arm/${ver//-/}"
+  meson install -C build --destdir "${stage}" --no-rebuild
+  install -Dm755 "${stage}/usr/lib/libvulkan_freedreno.so" "${dir}/libvulkan_freedreno.so"
+  # ICD manifest name has varied across releases, hence the glob.
+  sed -E "s|\"library_path\": *\"[^\"]*\"|\"library_path\": \"${dir#"${pkgdir}"}/libvulkan_freedreno.so\"|" \
+    "${stage}"/usr/share/vulkan/icd.d/freedreno_icd*.json > "${dir}/icd.json"
+  chmod 0644 "${dir}/icd.json"
+  cat > "${dir}/README" <<'EOF'
+Pinned Turnip build, not loaded by default. To use it for one game:
+
+  VK_DRIVER_FILES=/usr/share/pipa/vk-arm/<version>/icd.json <game>
+
+The default driver from mesa-pipa stays in /usr/share/vulkan/icd.d.
+EOF
+  install -Dm644 "mesa-${_develcommit}/docs/license.rst" -t "${pkgdir}/usr/share/licenses/${pkgname}"
+}
