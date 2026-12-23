@@ -9,12 +9,12 @@ permissions:
 
 concurrency:
   group: update-upstream
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   update:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,8 +37,14 @@ jobs:
           git config user.email 'github-actions[bot]@users.noreply.github.com'
           git add -u
           git commit -m "update upstream packages: $packages"
-          git pull --rebase
-          git push
+          for attempt in 1 2 3; do
+            if git pull --rebase && git push; then
+              exit 0
+            fi
+            git rebase --abort 2>/dev/null || true
+            sleep $((attempt * 5))
+          done
+          exit 1
       - name: Report updater failures
         if: steps.update.outcome == 'failure'
         run: exit 1
