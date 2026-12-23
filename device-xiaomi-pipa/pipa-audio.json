@@ -8,7 +8,7 @@
                 "name": "gainL",
                 "label": "mixer",
                 "control": {
-                    "Gain 1": 7.943282347242816
+                    "Gain 1": 10.0
                 }
             },
             {
@@ -16,7 +16,7 @@
                 "name": "gainR",
                 "label": "mixer",
                 "control": {
-                    "Gain 1": 7.943282347242816
+                    "Gain 1": 10.0
                 }
             },
             {
@@ -44,8 +44,8 @@
                 "plugin": "https://chadmed.au/bankstown",
                 "name": "bass",
                 "control": {
-                    "bypass": 1,
-                    "amt": 0.25,
+                    "bypass": 0,
+                    "amt": 1.5,
                     "sat_second": 1.3,
                     "sat_third": 1.75,
                     "blend": 1.0,
@@ -56,50 +56,10 @@
             },
             {
                 "type": "lv2",
-                "plugin": "http://lsp-plug.in/plugins/lv2/compressor_mono",
-                "name": "compL",
-                "control": {
-                    "g_in": 1.0,
-                    "g_out": 1.0,
-                    "sct": 0,
-                    "scm": 1,
-                    "cm": 0,
-                    "al": 0.251188643150958,
-                    "cr": 2.0,
-                    "at": 30.0,
-                    "rl": 0.5011872336272722,
-                    "rt": 200.0,
-                    "kn": 6.0,
-                    "mk": 1.5848931924611136,
-                    "enabled": 1
-                }
-            },
-            {
-                "type": "lv2",
-                "plugin": "http://lsp-plug.in/plugins/lv2/compressor_mono",
-                "name": "compR",
-                "control": {
-                    "g_in": 1.0,
-                    "g_out": 1.0,
-                    "sct": 0,
-                    "scm": 1,
-                    "cm": 0,
-                    "al": 0.251188643150958,
-                    "cr": 2.0,
-                    "at": 30.0,
-                    "rl": 0.5011872336272722,
-                    "rt": 200.0,
-                    "kn": 6.0,
-                    "mk": 1.5848931924611136,
-                    "enabled": 1
-                }
-            },
-            {
-                "type": "lv2",
                 "plugin": "http://lsp-plug.in/plugins/lv2/limiter_mono",
                 "name": "limL",
                 "control": {
-                    "enabled": 1,
+                    "enabled": 0,
                     "alr": 0,
                     "th": 0.8912509381337456,
                     "knee": 1.0,
@@ -114,7 +74,7 @@
                 "plugin": "http://lsp-plug.in/plugins/lv2/limiter_mono",
                 "name": "limR",
                 "control": {
-                    "enabled": 1,
+                    "enabled": 0,
                     "alr": 0,
                     "th": 0.8912509381337456,
                     "knee": 1.0,
@@ -172,7 +132,7 @@
                 "label": "mixer",
                 "control": {
                     "Gain 1": 1.075,
-                    "Gain 2": -0.07499999999999996
+                    "Gain 2": -0.075
                 }
             },
             {
@@ -180,7 +140,7 @@
                 "name": "widthR",
                 "label": "mixer",
                 "control": {
-                    "Gain 1": -0.07499999999999996,
+                    "Gain 1": -0.075,
                     "Gain 2": 1.075
                 }
             },
@@ -229,6 +189,32 @@
                     "Gain 1": 0.0,
                     "Gain 2": 1.0
                 }
+            },
+            {
+                "type": "lv2",
+                "plugin": "http://lsp-plug.in/plugins/lv2/clipper_mono",
+                "name": "clipL",
+                "control": {
+                    "enabled": 0,
+                    "g_in": 1.0,
+                    "g_out": 1.0,
+                    "thresh": 0.99,
+                    "kn": 3.0,
+                    "op": 1.0
+                }
+            },
+            {
+                "type": "lv2",
+                "plugin": "http://lsp-plug.in/plugins/lv2/clipper_mono",
+                "name": "clipR",
+                "control": {
+                    "enabled": 0,
+                    "g_in": 1.0,
+                    "g_out": 1.0,
+                    "thresh": 0.99,
+                    "kn": 3.0,
+                    "op": 1.0
+                }
             }
         ],
         "links": [
@@ -239,14 +225,6 @@
             {
                 "output": "gainR:Out",
                 "input": "volR:in"
-            },
-            {
-                "output": "limL:out",
-                "input": "addL:In 1"
-            },
-            {
-                "output": "limR:out",
-                "input": "addR:In 1"
             },
             {
                 "output": "pilotL:out",
@@ -322,19 +300,27 @@
             },
             {
                 "output": "bass:out_l",
-                "input": "compL:in"
-            },
-            {
-                "output": "bass:out_r",
-                "input": "compR:in"
-            },
-            {
-                "output": "compL:out",
                 "input": "limL:in"
             },
             {
-                "output": "compR:out",
+                "output": "bass:out_r",
                 "input": "limR:in"
+            },
+            {
+                "output": "limL:out",
+                "input": "clipL:in"
+            },
+            {
+                "output": "limR:out",
+                "input": "clipR:in"
+            },
+            {
+                "output": "clipL:out",
+                "input": "addL:In 1"
+            },
+            {
+                "output": "clipR:out",
+                "input": "addR:In 1"
             }
         ],
         "inputs": [
