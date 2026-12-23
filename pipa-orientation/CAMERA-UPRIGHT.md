@@ -334,3 +334,18 @@ The helper itself was run against a synthetic PipeWire source on the host: it
 pinned the output to `RGBA 320x240@30/1`, applied direction changes
 `1 -> 2 -> 6` received on stdin without restarting, and skipped a missing
 `/dev/video99` V4L2 device while keeping the PipeWire output alive.
+
+
+## Workaround switches (all default off)
+
+These exist only to work around apps that ignore libcamera/PipeWire orientation
+metadata; drop them once the ecosystem honours the transform.
+
+| Switch | Effect |
+|---|---|
+| `PIPA_CAMERA_UPRIGHT=1` | Start the upright bridge virtual cameras (`pipa-camera-upright-front/back`). |
+| `PIPA_CAMERA_UPRIGHT_V4L2_FRONT=/dev/videoN` | Also feed the front upright stream to a V4L2 loopback device. |
+| `PIPA_CAMERA_UPRIGHT_V4L2_BACK=/dev/videoN` | Same for the back camera. |
+
+Set them in the user manager (`systemctl --user set-environment ...`) or in a
+`pipa-orientation` service drop-in. No switch is on by default.
