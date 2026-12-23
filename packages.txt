@@ -29,3 +29,4 @@ device-xiaomi-pipa            # requires: bootmac hexagonrpcd pipa-kernel-hooks 
 box64
 mangohud-git
 widevine
+firefox
