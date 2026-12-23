@@ -151,7 +151,7 @@ def main() -> int:
             "- Default login: `root` / `root`. Change it with `passwd`.",
             "- Grow the filesystem: `resize2fs /dev/disk/by-label/arch_rootfs`.",
             "- The pipa-alarm repository is preconfigured in `/etc/pacman.conf`.",
-            "- Full guide: <https://maakiopus.github.io/pipa-alarm/wiki/>",
+            "- Full guide: <https://alarm.maaki.cc/>",
             "",
             "## Changed base package sets",
             "",

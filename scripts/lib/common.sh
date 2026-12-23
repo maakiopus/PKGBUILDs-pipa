@@ -152,14 +152,27 @@ restore_package_hooks() {
 finalize_pacman_config() {
     local rootfs="$1" repo_name="$2"
     local conf="$rootfs/etc/pacman.conf"
-    local url="https://maakiopus.github.io/pipa-alarm/repo/"
+    local url="https://alarm.maaki.cc/repo/"
+    local gpgdir="$rootfs/etc/pacman.d/gnupg"
+    local key
+    key="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/pipa-alarm.gpg"
+    local fingerprint="EE38C665B60ABB17D5C225E66609F7308409D3AF"
 
     [[ -f "$conf" ]] || die "missing $conf"
+    [[ -d "$gpgdir" ]] || die "missing $gpgdir"
+    [[ -f "$key" ]] || die "missing repository key $key"
+
+    # Trust the package signing key in the shipped keyring.
+    pacman-key --gpgdir "$gpgdir" --add "$key" >/dev/null 2>&1 || \
+        die "failed to add the repository key"
+    pacman-key --gpgdir "$gpgdir" --lsign-key "$fingerprint" >/dev/null 2>&1 || \
+        die "failed to locally sign the repository key"
+    install -Dm644 "$key" "$rootfs/usr/share/pacman/keyrings/pipa-alarm.gpg"
 
     awk -v name="$repo_name" -v url="$url" '
         $0 == "[" name "]" { in_repo = 1; print; next }
         /^\[/ { in_repo = 0 }
-        in_repo && /^SigLevel/ { print "SigLevel = Optional"; next }
+        in_repo && /^SigLevel/ { print "SigLevel = Required DatabaseRequired"; next }
         in_repo && /^Server/ { print "Server = " url; next }
         /^NoExtract = usr\/share\/libalpm\/hooks\/\*$/ { next }
         { print }
