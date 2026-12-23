@@ -1,0 +1,20 @@
+# Maintainer: Hemanth <maaki@duck.com>
+pkgname=tuned-ppd
+pkgver=2.29.0
+pkgrel=1
+pkgdesc="Power Profiles Daemon API compatibility daemon for TuneD"
+arch=('any')
+url="https://github.com/redhat-performance/tuned"
+license=('GPL-2.0-or-later')
+depends=('tuned' 'python-dbus' 'python-gobject')
+makedepends=('make')
+conflicts=('power-profiles-daemon')
+provides=('power-profiles-daemon')
+install=tuned-ppd.install
+source=("https://github.com/redhat-performance/tuned/archive/refs/tags/v$pkgver.tar.gz")
+sha512sums=('a1a270eed5b79129be3b73c7971b574e5032ef3c772b10807e43a5311b3f876abc92c40bc4731e1df6fb7506c50e644db088b1f45a8e2d919bf0799d2bcd2a53')
+
+package() {
+	cd "tuned-$pkgver"
+	make DESTDIR="$pkgdir" SBINDIR=/usr/bin install-ppd
+}

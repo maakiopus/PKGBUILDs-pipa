@@ -1,0 +1,16 @@
+_ppd_enable() {
+	systemctl daemon-reload >/dev/null 2>&1 || true
+	systemctl enable tuned-ppd.service >/dev/null 2>&1 || true
+}
+
+post_install() {
+	_ppd_enable
+}
+
+post_upgrade() {
+	_ppd_enable
+}
+
+pre_remove() {
+	systemctl disable tuned-ppd.service >/dev/null 2>&1 || true
+}
