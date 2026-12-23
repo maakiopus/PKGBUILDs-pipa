@@ -5,7 +5,7 @@
 pkgname=fex-emu
 _commit=89de358992ff7d14a789010f320d067866d9697d
 pkgver=2612.1.20261210.89de3589
-pkgrel=2
+pkgrel=3
 pkgdesc="Fast usermode x86/x86-64 emulator for AArch64, built with host+guest thunks"
 arch=('aarch64')
 url="https://github.com/FEX-Emu/FEX"
@@ -85,6 +85,8 @@ build() {
   export CFLAGS CXXFLAGS
   # TUNE_CPU tunes only FEX's own engine (JIT output is tuned at runtime), so target the weakest
   # little core of any device (A55, armv8.2): on an armv9 target the build's host tools SIGILL.
+  # CMAKE_CXX_SCAN_FOR_MODULES=OFF: CMake 4.5+ scans libstdc++ modules and fails on bits/std.cc
+  # (cmake/cmake#28313).
   cmake -G Ninja -S . -B build \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX=/usr \
@@ -94,6 +96,7 @@ build() {
     -DENABLE_OFFLINE_TELEMETRY=OFF \
     -DBUILD_TESTING=OFF \
     -DBUILD_FEX_LINUX_TESTS=OFF \
+    -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
     -DBUILD_FEXCONFIG=OFF \
     -DBUILD_THUNKS=ON \
     -DENABLE_CLANG_THUNKS=ON \
