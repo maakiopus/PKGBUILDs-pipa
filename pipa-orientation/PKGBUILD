@@ -1,7 +1,7 @@
 # Maintainer: Maaki
 pkgname=pipa-orientation
 pkgver=0.1.0
-pkgrel=6
+pkgrel=8
 pkgdesc="Display-orientation manager for pipa audio channels and camera transforms"
 url="https://github.com/maakiopus/PKGBUILDs-pipa"
 license=('MIT')
@@ -18,13 +18,17 @@ depends=(
 	'wireplumber'
 )
 optdepends=(
-	'gstreamer: PIPA_CAMERA_UPRIGHT camera bridge (gst-launch-1.0)'
+	'gstreamer: PIPA_CAMERA_UPRIGHT camera bridge'
 	'gst-plugin-pipewire: PIPA_CAMERA_UPRIGHT camera bridge'
 	'gst-plugins-base: PIPA_CAMERA_UPRIGHT camera bridge'
-	'gst-plugins-good: PIPA_CAMERA_UPRIGHT camera bridge (videoflip)'
+	'gst-plugins-good: PIPA_CAMERA_UPRIGHT camera bridge (videoflip, v4l2sink)'
+	'v4l2loopback-dkms: optional V4L2 fallback for Electron/Chromium apps'
+	'v4l-utils: inspect the V4L2 fallback devices'
 )
 makedepends=(
 	'clang'
+	'gcc'
+	'gstreamer'
 	'pkgconf'
 	'rust'
 )
@@ -32,12 +36,14 @@ source=(
 	'Cargo.toml'
 	'Cargo.lock'
 	'main.rs'
+	'pipa-camera-upright.c'
 	'pipa-orientation.service'
 )
 sha512sums=(
 	'db3b55ece393fc7cb2d1cccf032fa9089daee31ddafc4f731e8658ff9d3f115f8ff3dfe2a8cc715cb43fb58604bf986718510569192d098be5c23b1415cf5a82'
 	'f460686c9b8100e45062425c87ad48acfc4d1349ed7e8ad91e5bcd4cba02d3be08845488b4eea6670dfed4bd6fea22862b32d1491e8b7422b5665805bf2e8b74'
-	'ff35cba79aa4fca9dca06b02dc46f22a0805d177aa3b43ea68d584c0ec315d957f670ec8efdbb3685434336a4dd79df3964d2e82067770ca5e4a9be1779bcab6'
+	'3fcaf0acfb02d27d883b34d4cce282c513c596e98d61149a39ffd48e8b9128cd43b4096074eedb5734ce1de2293e4c93d0771add5e76b1313dab3e09c8eee1cd'
+	'b572f4afe3d848709dd06209d9156e5a8c9b230fffb7274f9992aa21df8dd42433df8d2ddb6502b0e2c58d1514363fa23be4adadfb66dce1aada8f292ed801c2'
 	'73f83da727a0866d566c10c244ab40d5f9f86cdaccc7553e50c77cac1ee1e28fd45ac17ff0b24c1c8fe33194cb66dcecc0fe91c8dfb6c536fe29ab4de9b4388c'
 )
 
@@ -49,6 +55,8 @@ prepare() {
 build() {
 	cd "$srcdir"
 	cargo build --release --locked --frozen --offline
+	gcc -O2 -Wall -Wextra -o pipa-camera-upright pipa-camera-upright.c \
+		$(pkg-config --cflags --libs gstreamer-1.0)
 }
 
 check() {
@@ -59,6 +67,8 @@ check() {
 package() {
 	install -Dm755 "$srcdir/target/release/pipa-orientation" \
 		"$pkgdir/usr/bin/pipa-orientation"
+	install -Dm755 "$srcdir/pipa-camera-upright" \
+		"$pkgdir/usr/bin/pipa-camera-upright"
 	install -Dm644 "$srcdir/pipa-orientation.service" \
 		"$pkgdir/usr/lib/systemd/user/pipa-orientation.service"
 }
