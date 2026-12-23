@@ -25,11 +25,7 @@ pipa-camera                   # requires: libcamera
 pipa-camera-app               # requires: libcamera
 iio-sensor-proxy
 qcom-va-driver
-python-pyudev
-python-linux-procfs
-python-pyinotify
-tuned                         # requires: python-pyudev python-linux-procfs python-pyinotify
-device-xiaomi-pipa            # requires: bootmac hexagonrpcd pipa-kernel-hooks qbootctl pipewire pipa-orientation pipa-camera qcom-va-driver bankstown tuned
+device-xiaomi-pipa            # requires: bootmac hexagonrpcd pipa-kernel-hooks qbootctl pipewire pipa-orientation pipa-camera qcom-va-driver bankstown
 box64
 mangohud-git
 widevine
