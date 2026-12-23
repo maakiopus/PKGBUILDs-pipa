@@ -40,3 +40,30 @@ jobs:
           ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts 2>/dev/null
           rsync -a --delete -e "ssh -i ~/.ssh/id_deploy" \
             docs/book/ "$DEPLOY_USER@$DEPLOY_HOST:wiki/"
+      - name: Checkout pipa-alarm pages
+        uses: actions/checkout@v4
+        with:
+          repository: maakiopus/pipa-alarm
+          token: ${{ secrets.PIPA_ALARM_TOKEN }}
+          path: pages
+          fetch-depth: 1
+      - name: Publish the wiki to GitHub Pages
+        run: |
+          rsync -a --delete docs/book/ pages/wiki/
+          cd pages
+          if git diff --quiet; then
+            echo "wiki is unchanged"
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          git add -A wiki
+          git commit -m "wiki: rebuild from PKGBUILDs-pipa@${GITHUB_SHA:0:12} [skip ci]"
+          for attempt in 1 2 3; do
+            if git pull --rebase && git push; then
+              exit 0
+            fi
+            git rebase --abort 2>/dev/null || true
+            sleep $((attempt * 5))
+          done
+          exit 1
