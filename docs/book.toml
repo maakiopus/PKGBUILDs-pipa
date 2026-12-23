@@ -1,0 +1,19 @@
+[book]
+title = "Xiaomi Pad 6 (Pipa) ArchLinux ARM"
+authors = ["pipa-alarm contributors"]
+description = "Linux on the Xiaomi Pad 6 (pipa)"
+language = "en"
+src = "src"
+
+[build]
+build-dir = "book"
+
+[output.html]
+site-url = "/"
+git-repository-url = "https://github.com/maakiopus/PKGBUILDs-pipa"
+edit-url-template = "https://github.com/maakiopus/PKGBUILDs-pipa/edit/main/docs/{path}"
+additional-css = ["theme/pipa.css"]
+additional-js = ["theme/pipa.js"]
+default-theme = "ayu"
+preferred-dark-theme = "ayu"
+no-section-label = true

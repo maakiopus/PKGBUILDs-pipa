@@ -46,3 +46,8 @@ src/
 # Clean chroot artifacts (optional)
 *.log.*
 *.build
+
+# mdBook: keep the wiki sources, ignore the built book
+!docs/src/
+!docs/src/**
+docs/book/
