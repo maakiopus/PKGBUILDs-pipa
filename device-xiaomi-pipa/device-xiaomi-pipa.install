@@ -21,10 +21,68 @@ EOF
 	echo "==> /etc/tuned/ppd.conf now maps the power profiles to the pipa TuneD profiles"
 }
 
+_pipa_repo_notice() {
+	cat <<'EOF'
+
+==> The pipa-alarm package repository moved to https://alarm.maaki.cc/repo/
+    The old GitHub Pages repository is no longer updated.
+
+    Trust the new key once:
+      curl -fsSLO https://alarm.maaki.cc/repo/pipa-alarm.gpg
+      sudo pacman-key --add pipa-alarm.gpg
+      sudo pacman-key --lsign-key EE38C665B60ABB17D5C225E66609F7308409D3AF
+
+    Then use this in /etc/pacman.conf:
+      [pipa-alarm]
+      SigLevel = Required DatabaseRequired
+      Server = https://alarm.maaki.cc/repo/
+
+EOF
+}
+
+_pipa_repo_rewrite() {
+	local conf=$1
+
+	awk '
+		/^\[pipa-alarm\]$/ { print; in_repo = 1; next }
+		/^\[/ { in_repo = 0 }
+		in_repo && /^SigLevel/ { print "SigLevel = Required DatabaseRequired"; next }
+		in_repo && /^Server/ { print "Server = https://alarm.maaki.cc/repo/"; next }
+		{ print }
+	' "$conf" > "$conf.pipa-new"
+	mv "$conf.pipa-new" "$conf"
+}
+
+_pipa_repo_migration() {
+	local conf=/etc/pacman.conf
+	local key=/etc/pacman.d/pipa-alarm.gpg
+	local fpr=EE38C665B60ABB17D5C225E66609F7308409D3AF
+	local answer
+
+	grep -q 'maakiopus.github.io/pipa-alarm' "$conf" 2>/dev/null || return 0
+	_pipa_repo_notice
+
+	[ -r /dev/tty ] || return 0
+	printf 'Migrate pipa-alarm to https://alarm.maaki.cc/repo/ now? [Y/n] ' > /dev/tty
+	read -r answer < /dev/tty || answer=""
+	case $answer in
+	[nN]*) return 0 ;;
+	esac
+
+	curl -fsSL https://alarm.maaki.cc/repo/pipa-alarm.gpg -o "$key" || return 1
+	pacman-key --add "$key" >/dev/null 2>&1 || return 1
+	pacman-key --lsign-key "$fpr" >/dev/null 2>&1 || return 1
+	cp -a "$conf" "$conf.pipa-bak"
+	_pipa_repo_rewrite "$conf"
+	echo "==> pipa-alarm now uses https://alarm.maaki.cc/repo/"
+}
+
 post_install() {
 	_pipa_ppd_config
+	_pipa_repo_migration
 }
 
 post_upgrade() {
 	_pipa_ppd_config
+	_pipa_repo_migration
 }
