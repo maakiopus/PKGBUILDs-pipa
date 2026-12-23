@@ -1,0 +1,119 @@
+# fex-emu - FEX x86/x86-64 -> AArch64 emulator, built WITH thunks.
+# Built from source because no aarch64 Arch/ALARM prebuilt ships thunks; the x86
+# GUEST thunks cross-compile with plain clang against a sysroot assembled from pinned
+# Arch x86_64 + lib32 packages, so the build needs no foreign-arch chroot.
+pkgname=fex-emu
+_commit=89de358992ff7d14a789010f320d067866d9697d
+pkgver=2612.1.20261210.89de3589
+pkgrel=1
+pkgdesc="Fast usermode x86/x86-64 emulator for AArch64, built with host+guest thunks"
+arch=('aarch64')
+url="https://github.com/FEX-Emu/FEX"
+license=('MIT')
+depends=('systemd-libs' 'squashfuse' 'erofs-utils' 'fuse2'
+         'alsa-lib' 'libdrm' 'libglvnd' 'libx11' 'libxrandr' 'wayland' 'vulkan-icd-loader')
+# clang is mandatory (FEX upstream only builds with clang); lld for the guest cross-link.
+makedepends=('git' 'clang' 'lld' 'llvm' 'cmake' 'ninja' 'pkgconf'
+             'python' 'python-setuptools'
+             'qt6-base' 'qt6-declarative'
+             'libepoxy' 'sdl2-compat'
+             'alsa-lib' 'libdrm' 'libglvnd' 'libx11' 'libxrandr' 'openssl' 'wayland' 'zlib')
+# FEX uses its pinned External/ submodules only when find_package misses, and Arch's rolling fmt
+# rejects FEX's join_view<std::byte*> calls: hence CMAKE_DISABLE_FIND_PACKAGE_* and no fmt makedep.
+options=('!lto')   # FEX manages its own LTO; let the upstream build decide.
+
+# pinned x86 dev sysroot (build-time only; for compiling the x86 guest thunks)
+_glibc='2.43+r22+g8362e8ce10b2-2'
+_gcc='16.1.1+r12+g301eb08fa2c5-1'
+_apihdr='7.1-1'
+_arch='https://archive.archlinux.org/packages'
+
+source=("fex::git+https://github.com/FEX-Emu/FEX.git#commit=${_commit}"
+        'toolchain_x86_64.cmake'
+        'toolchain_x86_32.cmake'
+        'Config.json'
+        "fexsysroot-glibc.pkg.tar.zst::${_arch}/g/glibc/glibc-${_glibc}-x86_64.pkg.tar.zst"
+        "fexsysroot-lib32-glibc.pkg.tar.zst::${_arch}/l/lib32-glibc/lib32-glibc-${_glibc}-x86_64.pkg.tar.zst"
+        "fexsysroot-gcc.pkg.tar.zst::${_arch}/g/gcc/gcc-${_gcc}-x86_64.pkg.tar.zst"
+        "fexsysroot-gcc-libs.pkg.tar.zst::${_arch}/g/gcc-libs/gcc-libs-${_gcc}-x86_64.pkg.tar.zst"
+        "fexsysroot-lib32-gcc-libs.pkg.tar.zst::${_arch}/l/lib32-gcc-libs/lib32-gcc-libs-${_gcc}-x86_64.pkg.tar.zst"
+        "fexsysroot-linux-api-headers.pkg.tar.zst::${_arch}/l/linux-api-headers/linux-api-headers-${_apihdr}-x86_64.pkg.tar.zst")
+noextract=('fexsysroot-glibc.pkg.tar.zst'
+           'fexsysroot-lib32-glibc.pkg.tar.zst'
+           'fexsysroot-gcc.pkg.tar.zst'
+           'fexsysroot-gcc-libs.pkg.tar.zst'
+           'fexsysroot-lib32-gcc-libs.pkg.tar.zst'
+           'fexsysroot-linux-api-headers.pkg.tar.zst')
+sha512sums=('SKIP'
+            'e4e419ff0bb95360cf655fba93431377f3b9854c95c540858e706d171fa0026a9bef0e58231dfe5fff475fc3dbbda0d94bc01f16988c73c5f846614a697b9389'
+            'b07d747fa93ac91d204fe28dd301d29e59299124f63f59d0277ee75d09e787f8971bcd8c7892c0f70203cc02e8c18e2233ad136d5406283d74d20784d37d6e0d'
+            'ab5bcdfcc8d4d173653f468b9f4c7a8e6f1de23d8715e6a12c71a476804e4b6d266a15482bfca692c8fb0d12f8c989ee5f96efdcdcdf9dbc822e59fac1594636'
+            'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+
+prepare() {
+  cd "${srcdir}/fex"
+  # FEX pins its deps (vixl, jemalloc, Vulkan-Headers, zydis) as submodules and makepkg's
+  # git source does not recurse them.
+  git submodule update --init --recursive
+
+  msg2 "assembling x86 dev sysroot from pinned Arch x86_64 + lib32 packages"
+  rm -rf "${srcdir}/sysroot"; mkdir -p "${srcdir}/sysroot"
+  local pkg
+  for pkg in "${srcdir}"/fexsysroot-*.pkg.tar.zst; do
+    # Extract whole: some of these pkgs carry no bare `usr/` directory entry, so a `usr`
+    # member filter fails with "usr: Not found in archive".
+    LC_ALL=C bsdtar -xpf "${pkg}" -C "${srcdir}/sysroot"
+  done
+  rm -f "${srcdir}/sysroot"/.{BUILDINFO,INSTALL,MTREE,PKGINFO} 2>/dev/null || true
+  # clang links -lstdc++ for the guest thunks, but gcc-libs ships only libstdc++.so.6.
+  [ -e "${srcdir}/sysroot/usr/lib/libstdc++.so" ]   || ln -sf libstdc++.so.6 "${srcdir}/sysroot/usr/lib/libstdc++.so"
+  [ -e "${srcdir}/sysroot/usr/lib32/libstdc++.so" ] || ln -sf libstdc++.so.6 "${srcdir}/sysroot/usr/lib32/libstdc++.so"
+
+  local cppinc="/$(cd "${srcdir}/sysroot" && ls -d usr/include/c++/*)"
+  sed -i "s,%CPPINC%,${cppinc},g" "${srcdir}/toolchain_x86_64.cmake" "${srcdir}/toolchain_x86_32.cmake"
+}
+
+build() {
+  cd "${srcdir}/fex"
+  # FEX requires clang as the host compiler; makepkg defaults to gcc, so force it.
+  export CC=clang CXX=clang++
+  # FEX adds its own -march=armv8-a+crc only when the flags carry no -march; makepkg's plain
+  # armv8-a would win over -mcpu and break FEXCore's crc32 intrinsics (2612+).
+  CFLAGS="$(sed -E 's/(^| )-march=[^ ]+//g' <<<"${CFLAGS}")"
+  CXXFLAGS="$(sed -E 's/(^| )-march=[^ ]+//g' <<<"${CXXFLAGS}")"
+  export CFLAGS CXXFLAGS
+  # TUNE_CPU tunes only FEX's own engine (JIT output is tuned at runtime), so target the weakest
+  # little core of any device (A55, armv8.2): on an armv9 target the build's host tools SIGILL.
+  cmake -G Ninja -S . -B build \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DTUNE_CPU=cortex-a55 \
+    -DUSE_LINKER=lld \
+    -DENABLE_OFFLINE_TELEMETRY=OFF \
+    -DBUILD_TESTING=OFF \
+    -DBUILD_FEX_LINUX_TESTS=OFF \
+    -DBUILD_THUNKS=ON \
+    -DENABLE_CLANG_THUNKS=ON \
+    -DX86_DEV_ROOTFS="${srcdir}/sysroot" \
+    -DX86_64_TOOLCHAIN_FILE="${srcdir}/toolchain_x86_64.cmake" \
+    -DX86_32_TOOLCHAIN_FILE="${srcdir}/toolchain_x86_32.cmake" \
+    -DCMAKE_DISABLE_FIND_PACKAGE_fmt=ON \
+    -DCMAKE_DISABLE_FIND_PACKAGE_xxhash=ON \
+    -DCMAKE_DISABLE_FIND_PACKAGE_Catch2=ON
+  # OpcodeDispatcher TUs peak at ~2-3 GB RSS each: an unbounded ninja gets oomd-reaped with no
+  # compiler error ("subcommand failed"). -j2 fits ~7-8 GB; raise FEX_NINJA_JOBS on bigger hosts.
+  ninja -C build -j"${FEX_NINJA_JOBS:-2}"
+}
+
+package() {
+  cd "${srcdir}/fex"
+  DESTDIR="${pkgdir}" ninja -C build install
+
+  install -dm0755 "${pkgdir}/usr/share/fex-emu/RootFS"
+  install -dm0755 "${pkgdir}/usr/share/fex-emu/overlays"
+
+  # ThunksDB ships all-zero: a non-zero entry makes pressure-vessel copy guest thunk stubs into the
+  # SLR container, which FEX refuses ("NoExec instruction"). Re-enable per-app via FEX_APP_CONFIG.
+  install -Dm0644 "${srcdir}/Config.json" "${pkgdir}/usr/share/fex-emu/Config.json"
+}

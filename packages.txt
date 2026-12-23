@@ -38,3 +38,5 @@ mesa
 turnip                        # requires: mesa
 mangohud
 gamescope
+fex-emu
+fex-rootfs                    # requires: fex-emu
