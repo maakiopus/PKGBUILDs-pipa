@@ -1,0 +1,291 @@
+/* pipa-alarm wiki theme, styled after the Arch Wiki.
+   Palette: onyx #111518, raspberry #d61f49, ivory #f2f5ea, dust grey #d6dbd2,
+   Arch blue #1793d1. Colours come from mdBook variables so the dark themes
+   keep working. */
+
+/* ---------- Layout ---------- */
+:root {
+    --content-max-width: 62rem;
+}
+
+/* ---------- Light theme colours (Arch Wiki-like) ---------- */
+.light,
+html:not(.js) {
+    --bg: #ffffff;
+    --fg: #202122;
+
+    --sidebar-bg: #f6f6f6;
+    --sidebar-fg: #202122;
+    --sidebar-non-existant: #72777d;
+    --sidebar-active: #0962a4;
+    --sidebar-spacer: #c8ccd1;
+
+    --scrollbar: #c8ccd1;
+
+    --icons: #54595d;
+    --icons-hover: #202122;
+
+    --links: #0962a4;
+
+    --inline-code-color: #202122;
+
+    --theme-popup-bg: #ffffff;
+    --theme-popup-border: #a2a9b1;
+    --theme-hover: #eaecf0;
+
+    --quote-bg: #f8f9fa;
+    --quote-border: #1793d1;
+
+    --warning-border: #d61f49;
+
+    --table-border-color: #a2a9b1;
+    --table-header-bg: #eaecf0;
+    --table-alternate-bg: #f8f9fa;
+
+    --searchbar-border-color: #a2a9b1;
+    --searchbar-bg: #ffffff;
+    --searchbar-fg: #202122;
+    --searchbar-shadow-color: #c8ccd1;
+    --searchresults-header-fg: #54595d;
+    --searchresults-border-color: #a2a9b1;
+    --searchresults-li-bg: #eaf3ff;
+    --search-mark-bg: #ffe0e6;
+
+    --color-scheme: light;
+
+    --footnote-highlight: #d61f49;
+
+    --overlay-bg: rgba(200, 200, 205, 0.4);
+
+    --blockquote-note-color: #0962a4;
+    --blockquote-tip-color: #14866d;
+    --blockquote-important-color: #6b4ba1;
+    --blockquote-warning-color: #b32400;
+    --blockquote-caution-color: #d61f49;
+
+    --sidebar-header-border-color: #1793d1;
+}
+
+/* ---------- Typography ---------- */
+body {
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+}
+
+.content main {
+    font-size: 15px;
+    line-height: 1.65;
+}
+
+.content main h1,
+.content main h2,
+.content main h3,
+.content main h4,
+.content main h5 {
+    font-family: inherit;
+    font-weight: normal;
+}
+
+.content main h1 {
+    font-size: 1.9em;
+    line-height: 1.3;
+    padding-bottom: 0.25em;
+    border-bottom: 1px solid var(--table-border-color);
+    margin: 0 0 0.8em;
+}
+
+.content main h2 {
+    font-size: 1.5em;
+    padding-bottom: 0.2em;
+    border-bottom: 1px solid var(--table-border-color);
+    margin-top: 1.5em;
+}
+
+.content main h3 {
+    font-size: 1.2em;
+    font-weight: bold;
+}
+
+.content main h4 {
+    font-size: 1em;
+    font-weight: bold;
+}
+
+/* ---------- Links ---------- */
+.content main a {
+    text-decoration: none;
+}
+
+.content main p a,
+.content main li a {
+    text-decoration: underline;
+}
+
+.content main a:hover {
+    text-decoration: underline;
+}
+
+.content main a.header {
+    color: inherit;
+}
+
+/* ---------- Code ---------- */
+.content main code {
+    background: var(--quote-bg);
+    border: 1px solid var(--table-border-color);
+    border-radius: 2px;
+    padding: 0.1em 0.25em;
+    font-size: 0.9em;
+}
+
+.content main pre code {
+    border-radius: 2px;
+    padding: 1em;
+}
+
+/* ---------- Tables (wikitable) ---------- */
+.content main table {
+    border-collapse: collapse;
+    border: 1px solid var(--table-border-color);
+    margin: 1em 0;
+}
+
+.content main th,
+.content main td {
+    border: 1px solid var(--table-border-color);
+    padding: 0.35em 0.6em;
+    vertical-align: top;
+}
+
+.content main th {
+    background: var(--table-header-bg);
+    text-align: left;
+    font-weight: bold;
+}
+
+.content main tbody tr:nth-child(even) td {
+    background: var(--table-alternate-bg);
+}
+
+/* ---------- Notes, tips, warnings ---------- */
+.content main blockquote {
+    border-left: 3px solid var(--quote-border);
+    background: var(--quote-bg);
+    margin: 1em 0;
+    padding: 0.6em 1em;
+    color: var(--fg);
+}
+
+.content main blockquote p {
+    margin: 0.35em 0;
+}
+
+/* ---------- Lists ---------- */
+.content main ul,
+.content main ol {
+    padding-left: 1.8em;
+}
+
+/* ---------- Sidebar (wiki navigation) ---------- */
+#mdbook-sidebar {
+    border-right: 1px solid var(--table-border-color);
+    font-size: 0.9em;
+}
+
+.sidebar-scrollbox {
+    padding: 1em 0.6em;
+}
+
+.chapter li.chapter-item {
+    margin: 0.15em 0;
+    line-height: 1.4;
+}
+
+.chapter li.chapter-item a {
+    color: var(--links);
+    padding: 0.15em 0.5em;
+    display: inline-block;
+    border-left: 3px solid transparent;
+}
+
+.chapter li.chapter-item a:hover {
+    text-decoration: underline;
+    background: var(--theme-hover);
+}
+
+.chapter li.chapter-item a.active {
+    color: var(--fg);
+    font-weight: bold;
+    border-left-color: #d61f49;
+    background: var(--searchresults-li-bg);
+}
+
+.on-this-page {
+    margin: 0.6em 0.5em 0.6em 0.8em;
+    padding-left: 0.6em;
+    border-left: 1px solid var(--sidebar-spacer);
+    font-size: 0.9em;
+}
+
+.on-this-page ol {
+    padding-left: 1em;
+}
+
+.on-this-page a {
+    color: var(--sidebar-fg);
+}
+
+.on-this-page a.current-header {
+    font-weight: bold;
+}
+
+/* ---------- Top bar ---------- */
+#mdbook-menu-bar {
+    border-bottom: 1px solid var(--table-border-color);
+    background: var(--bg);
+}
+
+.menu-title {
+    color: var(--sidebar-active);
+    font-size: 1.15em;
+    font-weight: bold;
+    letter-spacing: 0.01em;
+}
+
+/* ---------- Search ---------- */
+.searchbar-outer {
+    border: 1px solid var(--searchbar-border-color);
+    border-radius: 2px;
+}
+
+/* ---------- Downloads ---------- */
+.downloads {
+    margin: 1em 0 1.5em;
+    text-align: center;
+}
+
+.content main .downloads a {
+    display: inline-block;
+    font-size: 1.4em;
+    font-weight: bold;
+    padding: 0.5em 1.3em;
+    border: 1px solid #14866d;
+    border-radius: 3px;
+    background: #14866d;
+    color: #f2f5ea;
+    text-decoration: none;
+}
+
+.content main .downloads a:hover {
+    background: transparent;
+    color: #14866d;
+    text-decoration: none;
+}
+
+/* ---------- Page navigation ---------- */
+.nav-chapters {
+    color: var(--links);
+}
+
+.nav-chapters:hover {
+    color: var(--fg);
+}

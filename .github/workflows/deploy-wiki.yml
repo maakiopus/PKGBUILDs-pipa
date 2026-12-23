@@ -1,0 +1,42 @@
+name: Deploy wiki
+on:
+  push:
+    branches: [main]
+    paths: ['docs/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-wiki
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04-arm
+    container:
+      image: menci/archlinuxarm:base-devel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install mdbook
+        run: pacman -Syu --noconfirm --needed --disable-sandbox mdbook rsync openssh
+      - name: Build
+        run: mdbook build docs
+      - name: Deploy
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          if [ -z "${DEPLOY_HOST:-}" ]; then
+            echo "DEPLOY_HOST is not set; skipping the deploy"
+            exit 0
+          fi
+          install -d -m700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          rsync -a --delete -e "ssh -i ~/.ssh/id_deploy" \
+            docs/book/ "$DEPLOY_USER@$DEPLOY_HOST:wiki/"
