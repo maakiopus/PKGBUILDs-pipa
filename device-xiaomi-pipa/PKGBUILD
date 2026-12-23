@@ -1,10 +1,11 @@
 pkgname=device-xiaomi-pipa
 pkgdesc="Package containing configurations for Xiaomi Pad 6"
 pkgver=3
-pkgrel=28
-url="https://postmarketos.org"
+pkgrel=29
+url="https://github.com/maakiopus/PKGBUILDs-pipa"
 license=('MIT')
 arch=('aarch64')
+install='device-xiaomi-pipa.install'
 optdepends=('sddm: Wayland greeter configuration')
 depends=(
 	'bootmac'
@@ -25,6 +26,7 @@ depends=(
 	'lsp-plugins-lv2'
 	'qcom-va-driver'
 	'bankstown'
+	'tuned'
 )
 source=(
 	'81-libssc-xiaomi-pipa.rules'
@@ -41,6 +43,13 @@ source=(
 	'99-pipa-panic.conf'
 	'pipa-audio.json'
 	'20-wayland.conf'
+	'pipa-performance.conf'
+	'pipa-balanced.conf'
+	'pipa-powersave.conf'
+	'pipa-wifi-performance.sh'
+	'pipa-wifi-balanced.sh'
+	'pipa-wifi-powersave.sh'
+	'device-xiaomi-pipa.install'
 )
 sha512sums=(
 	'35972c384e3328ef55e196f394885cc88e9799def80e8bf00efac9eed2dac66ba3d9b8d0217b8223c4faa550e26f9eafa635d1ca86ab19f5102870ac7de8ef85'
@@ -57,6 +66,13 @@ sha512sums=(
 	'f52a42f661fd05ac18c6b0d3c39dda25169398f9b6074cde26aecb51a0e894237a67ed3d5d39ff39b0d941631c403e372e6db8106fa5eb25edf4385874e61f4e'
 	'7df5a1a7ece12532534f05926a06213f52c093de8596168d5622ffffdddf9c8e98b033ed7feeaf89c1a3e258997e716d73505c6f1019fbdfab32fc196f3adab2'
 	'c972c05320107002e0c017e5a44e89ca573e3f3899c37761d0741861451dd2c9b7fbb6d3fcaedddc4413b597e7c33fb5624a0b0d45113634c6e3eed5e83a0102'
+	'70f58037e6d75d1a734eb15c530b840bba80e3db284cdae17263e37abbb1e5d3f1638df6b0e532fc44ebaf24a4e26125ab232155f94b3805bd8107998db69645'
+	'e8e4cbe79d5631cdd01a28cfd3da7dcc0e8f7fb57532d2bed4a39562094b45b4c713f5a4634a9cc382dc703270e3af26d8032dba1cddc6c74107a929e226f1bf'
+	'3eb1510024e4b5dd471e3edb417acbbb9cc3941c5f629648fc16a5555cadbf906fba72c255272927f51d4c5300168b50451fa0c03ade48fa47e2d575131473cb'
+	'47f52fc28366b334f9081ed030801937c6fce956d709fef6d9bf5c1a5e4b63a6eadf26690fa55c29547b953af77f921c217d77384cf7fed80ef812fedf710080'
+	'4c136fee48d0e482322540475e8bcbcf05e668595b59080aa292915aa24659e4c9b8ec9a74c28a2d81b71fab5e25498c3f1ad1c9b81bc278fcb99e1570a40ea1'
+	'cdaac854ed1971e41cf7cd20f3a5bec7acef899688077310e31f37e83bd3a2618f72bae9ae3a97d2d1246ab85262c04d5d4eed7021cff8c9716f0926b328b775'
+	'06dd043db737de5d0de9a581e6dbe5cc9104bf51d417ab9a595b40f213b1ca34d7692db776b8780a091cb5bd2502b6fa33ec4ed6220257a7da5c9df4e57e764c'
 )
 
 package() {
@@ -130,4 +146,19 @@ package() {
 		ln -sf /usr/lib/systemd/system/swclock-offset-shutdown.service \
 			"$pkgdir"/etc/systemd/system/$target.target.wants/swclock-offset-shutdown.service
 	done
+
+	# Power profiles: TuneD applies them and tuned-ppd exposes the PPD API
+	local profile
+	for profile in performance balanced powersave; do
+		install -Dm644 "$srcdir/pipa-$profile.conf" \
+			"$pkgdir/usr/lib/tuned/profiles/pipa-$profile/tuned.conf"
+		install -Dm755 "$srcdir/pipa-wifi-$profile.sh" \
+			"$pkgdir/usr/lib/tuned/profiles/pipa-$profile/pipa-wifi.sh"
+	done
+	install -d "$pkgdir"/etc/systemd/system/multi-user.target.wants
+	ln -sf /usr/lib/systemd/system/tuned.service \
+		"$pkgdir"/etc/systemd/system/multi-user.target.wants/tuned.service
+	install -d "$pkgdir"/etc/systemd/system/graphical.target.wants
+	ln -sf /usr/lib/systemd/system/tuned-ppd.service \
+		"$pkgdir"/etc/systemd/system/graphical.target.wants/tuned-ppd.service
 }
