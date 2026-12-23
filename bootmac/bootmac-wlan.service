@@ -1,0 +1,17 @@
+[Unit]
+Description=Set Wi-Fi MAC address
+# The Wi-Fi netdev appears after boot, so the udev rule in 90-bootmac-wifi.rules
+# cannot be relied on to queue an instance (the add event is evaluated without
+# systemd in some boots). Bind to the device unit instead.
+Wants=sys-subsystem-net-devices-wlp1s0.device
+After=sys-subsystem-net-devices-wlp1s0.device
+Before=NetworkManager.service
+ConditionPathExists=/sys/class/net/wlp1s0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/bootmac --wlan-if wlp1s0
+
+[Install]
+WantedBy=multi-user.target
