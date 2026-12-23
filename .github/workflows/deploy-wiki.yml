@@ -34,11 +34,16 @@ jobs:
             echo "DEPLOY_HOST is not set; skipping the deploy"
             exit 0
           fi
-          install -d -m700 ~/.ssh
-          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_deploy
-          chmod 600 ~/.ssh/id_deploy
-          ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts 2>/dev/null
-          rsync -a --delete -e "ssh -i ~/.ssh/id_deploy" \
+          ssh_dir="${HOME:-/root}/.ssh"
+          install -d -m700 "$ssh_dir"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$ssh_dir/id_deploy"
+          chmod 600 "$ssh_dir/id_deploy"
+          ssh-keyscan -H "$DEPLOY_HOST" > "$ssh_dir/known_hosts" 2>/dev/null
+          if [ ! -s "$ssh_dir/known_hosts" ]; then
+            echo "ssh-keyscan failed for $DEPLOY_HOST"
+            exit 1
+          fi
+          rsync -a --delete -e "ssh -i $ssh_dir/id_deploy -o IdentitiesOnly=yes -o UserKnownHostsFile=$ssh_dir/known_hosts" \
             docs/book/ "$DEPLOY_USER@$DEPLOY_HOST:wiki/"
       - name: Checkout pipa-alarm pages
         uses: actions/checkout@v4
