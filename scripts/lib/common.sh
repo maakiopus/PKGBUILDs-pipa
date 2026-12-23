@@ -98,18 +98,84 @@ configure_rootfs() {
     [[ -d "$rootfs/etc" && -d "$repo_dir" ]] || die "bad rootfs or repo dir"
 
     prepend_repo "$rootfs/etc/pacman.conf" "$repo_name" "$repo_dir"
-    cat >> "$rootfs/etc/pacman.conf" <<EOF
-
-[options]
-NoExtract = usr/share/libalpm/hooks/*
-EOF
+    # Keep hooks out of the staged rootfs: 91-install-kernel.hook would flash
+    # the host's boot partition. The line is removed again before shipping.
+    sed -i '0,/^\[options\][[:space:]]*$/s//&\nNoExtract = usr\/share\/libalpm\/hooks\/*/' \
+        "$rootfs/etc/pacman.conf"
+    grep -q '^NoExtract = usr/share/libalpm/hooks/\*$' "$rootfs/etc/pacman.conf" || \
+        die "failed to add hook NoExtract to $rootfs/etc/pacman.conf"
 
     # 91-install-kernel.hook runs flashkernel.sh on install, which would flash
-    # the host's boot partition. Delete every alpm hook from the staged rootfs.
-    find "$rootfs/usr/share/libalpm/hooks" -type f -delete 2>/dev/null || true
+    # the host's boot partition. Move the stock hooks aside for the build and
+    # restore them at the end; NoExtract keeps package hooks out meanwhile.
+    if [[ -d "$rootfs/usr/share/libalpm/hooks" ]]; then
+        mv "$rootfs/usr/share/libalpm/hooks" "$rootfs/usr/share/libalpm/hooks.build"
+    fi
     mkdir -p "$rootfs/etc/pacman.d"
     [[ -d /etc/pacman.d/gnupg ]] && cp -a /etc/pacman.d/gnupg "$rootfs/etc/pacman.d/"
     log "Configured pacman in $rootfs with local repo $repo_name"
+}
+
+# NoExtract kept alpm hooks out of the staged rootfs. Put them back from the
+# package archives (pacman cache and the staged repo) so the shipped image
+# keeps working hooks. None of them are executed here.
+restore_package_hooks() {
+    local rootfs="$1" repo_dir="$2"
+    local cache="$rootfs/var/cache/pacman/pkg"
+    local name version pkg dir
+
+    require_bin bsdtar
+
+    while read -r name version; do
+        for dir in "$cache" "$repo_dir"; do
+            [[ -d "$dir" ]] || continue
+            for pkg in "$dir/${name}-${version}-"*.pkg.tar.*; do
+                [[ -f "$pkg" ]] || continue
+                bsdtar -tf "$pkg" 2>/dev/null | grep -q '^usr/share/libalpm/hooks/' || continue
+                bsdtar -xpf "$pkg" -C "$rootfs" 'usr/share/libalpm/hooks/*' || \
+                    die "failed to restore hooks from $pkg"
+            done
+        done
+    done < <(pacman --root "$rootfs" -Q)
+
+    # Bring back the stock hooks that were moved aside during the build.
+    if [[ -d "$rootfs/usr/share/libalpm/hooks.build" ]]; then
+        mkdir -p "$rootfs/usr/share/libalpm/hooks"
+        cp -a "$rootfs/usr/share/libalpm/hooks.build/." "$rootfs/usr/share/libalpm/hooks/"
+        rm -rf "$rootfs/usr/share/libalpm/hooks.build"
+    fi
+    log "Restored package hooks in $rootfs"
+}
+
+# Point the shipped image at the public repository instead of the build-time
+# staging directory, and drop build-only pacman options.
+finalize_pacman_config() {
+    local rootfs="$1" repo_name="$2"
+    local conf="$rootfs/etc/pacman.conf"
+    local url="https://maakiopus.github.io/pipa-alarm/repo/"
+
+    [[ -f "$conf" ]] || die "missing $conf"
+
+    awk -v name="$repo_name" -v url="$url" '
+        $0 == "[" name "]" { in_repo = 1; print; next }
+        /^\[/ { in_repo = 0 }
+        in_repo && /^SigLevel/ { print "SigLevel = Optional"; next }
+        in_repo && /^Server/ { print "Server = " url; next }
+        /^NoExtract = usr\/share\/libalpm\/hooks\/\*$/ { next }
+        { print }
+    ' "$conf" > "$conf.tmp"
+    chmod 0644 "$conf.tmp"
+    mv "$conf.tmp" "$conf"
+
+    # The build-time sync database would resolve stale filenames against the
+    # public repo. Drop it so the first -Syu rebuilds it.
+    rm -f "$rootfs/var/lib/pacman/sync/$repo_name.db" \
+          "$rootfs/var/lib/pacman/sync/$repo_name.files"
+
+    grep -qxF "Server = $url" "$conf" || die "public repo missing from $conf"
+    ! grep -q "^Server = file://" "$conf" || die "build-time repo left in $conf"
+    ! grep -q "^NoExtract = usr/share/libalpm/hooks" "$conf" || die "hook NoExtract left in $conf"
+    log "Pointed $conf at $url"
 }
 
 # The ALARM tarball ships linux-aarch64, which conflicts on the virtual
