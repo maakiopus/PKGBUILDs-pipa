@@ -2,15 +2,26 @@
 
 pkgname=steam
 pkgver=0.1.0
-pkgrel=1
+pkgrel=2
 pkgdesc="Valve's native ARM64 Steam client installer and desktop launcher"
 arch=('aarch64')
 url="https://github.com/maakiopus/pipa-alarm"
 license=('GPL-2.0-or-later')
-depends=('bash' 'python' 'gtk2' 'gdk-pixbuf2' 'openal' 'libcups' 'lsof' 'noto-fonts'
-         'noto-fonts-cjk' 'noto-fonts-emoji' 'networkmanager' 'ffmpeg' 'xorg-xprop'
-         'python-gobject' 'upower' 'wget' 'unzip' 'curl' 'tar')
-optdepends=('xorg-server-xvfb: bootstrap the Steam client under Xvfb on first run'
+depends=('bash' 'python' 'curl' 'tar')
+optdepends=('gtk2: file dialogs and the legacy GTK UI'
+            'gdk-pixbuf2: image loading'
+            'openal: game audio'
+            'libcups: printing'
+            'lsof: diagnostics'
+            'noto-fonts: UI fonts'
+            'noto-fonts-cjk: CJK fonts'
+            'noto-fonts-emoji: emoji fonts'
+            'networkmanager: network configuration'
+            'ffmpeg: H264/AAC/MP3 decoding'
+            'xorg-xprop: window properties'
+            'python-gobject: desktop integration'
+            'upower: battery status'
+            'xorg-server-xvfb: bootstrap the Steam client under Xvfb on first run'
             'steam-game-launch: per-game launch options')
 source=('steam-arm-install'
         'steam'
@@ -26,7 +37,7 @@ source=('steam-arm-install'
         'steam-256.png'
         'steam-512.png'
         'registry.vdf')
-sha512sums=('90550c371499867489890684f8bdf31b6426e8656a8d504d852b6b73cc794a991de5c07e7e03b8ab0d69d1adfa0debef50c0e378e5dd9e2745a629a9d19679cc'
+sha512sums=('2f8658c1ef6d071e0f8cfb3a3170b674248378d3682258bdc8dd556537d857166daae01c3d21b39b5710d24c47483888931e3456169d934026c0729f33f40b40'
             'f9cbd077b515580d6dc03a31c933696a4cdd55b8ac5000cb3d0784463b46ae671ae68f40e616b76c457fcf31ec1bc151f82053a86b658246f06ac68bb2c7c9f6'
             'c3dfced59f4582dfa2ecfa28db82391f3d3cb56e89d8b7cc54074d7cb3309d1061b7ce105dabe1c8ad357e054faf86923b2c73f702e312f445161a200d92d8ec'
             '3dbe36dea08ef5690ef8a0373c131b5f8a0ce23bd5b010ae0959f6916de092871d9f2f5434e2bb8acbc1d233706356df6b17d1bb4f98c12f7078c65a8691599a'
