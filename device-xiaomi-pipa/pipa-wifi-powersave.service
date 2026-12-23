@@ -1,0 +1,12 @@
+[Unit]
+Description=Toggle Wi-Fi power save with the power profile
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/pipa-wifi-powersave
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

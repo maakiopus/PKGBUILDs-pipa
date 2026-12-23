@@ -1,7 +1,7 @@
 pkgname=device-xiaomi-pipa
 pkgdesc="Package containing configurations for Xiaomi Pad 6"
 pkgver=3
-pkgrel=27
+pkgrel=28
 url="https://postmarketos.org"
 license=('MIT')
 arch=('aarch64')
@@ -41,6 +41,8 @@ source=(
 	'99-pipa-panic.conf'
 	'pipa-audio.json'
 	'20-wayland.conf'
+	'pipa-wifi-powersave'
+	'pipa-wifi-powersave.service'
 )
 sha512sums=(
 	'35972c384e3328ef55e196f394885cc88e9799def80e8bf00efac9eed2dac66ba3d9b8d0217b8223c4faa550e26f9eafa635d1ca86ab19f5102870ac7de8ef85'
@@ -56,6 +58,9 @@ sha512sums=(
 	'a4e581c2c025146369f5d9c4bec4aa8c18a05241c99d4f75d2c20cbe604bb02121db4a5f56a02b483596f6619525e83f13bbf5bf3994646b053a9ac2e3621f46'
 	'f52a42f661fd05ac18c6b0d3c39dda25169398f9b6074cde26aecb51a0e894237a67ed3d5d39ff39b0d941631c403e372e6db8106fa5eb25edf4385874e61f4e'
 	'7df5a1a7ece12532534f05926a06213f52c093de8596168d5622ffffdddf9c8e98b033ed7feeaf89c1a3e258997e716d73505c6f1019fbdfab32fc196f3adab2'
+	'c972c05320107002e0c017e5a44e89ca573e3f3899c37761d0741861451dd2c9b7fbb6d3fcaedddc4413b597e7c33fb5624a0b0d45113634c6e3eed5e83a0102'
+	'6e770578e3110d92a372e4d83a71a4c06649e2bb62d865d18efb4d708d5b481ef702d840ceb617b8a106d4d1e115357bce45411d1cbba218ea48f600f1f82761'
+	'14b6b558852f1c9834efd48769df24096a977fca88b81e43153e67c742464fdc87420ade4cfd20e3d546404ef9683cc18a4f6a3426db1789bb79ec231ae457bd'
 )
 
 package() {
@@ -129,4 +134,12 @@ package() {
 		ln -sf /usr/lib/systemd/system/swclock-offset-shutdown.service \
 			"$pkgdir"/etc/systemd/system/$target.target.wants/swclock-offset-shutdown.service
 	done
+
+	# Follow the power profile: keep Wi-Fi power save only in power-saver
+	install -Dm755 "$srcdir"/pipa-wifi-powersave "$pkgdir"/usr/bin/pipa-wifi-powersave
+	install -Dm644 "$srcdir"/pipa-wifi-powersave.service \
+		"$pkgdir"/usr/lib/systemd/system/pipa-wifi-powersave.service
+	install -d "$pkgdir"/etc/systemd/system/multi-user.target.wants
+	ln -sf /usr/lib/systemd/system/pipa-wifi-powersave.service \
+		"$pkgdir"/etc/systemd/system/multi-user.target.wants/pipa-wifi-powersave.service
 }

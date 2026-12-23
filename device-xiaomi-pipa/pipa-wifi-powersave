@@ -1,0 +1,38 @@
+#!/bin/sh
+# Follow power-profiles-daemon's ActiveProfile and toggle Wi-Fi power save:
+# power-saver keeps power save on, every other profile turns it off.
+set -u
+
+IFACE="${WIFI_IFACE:-$(iw dev 2>/dev/null | awk '$1 == "Interface" { print $2; exit }')}"
+[ -n "$IFACE" ] || { echo "no wireless interface" >&2; exit 1; }
+
+# power-profiles-daemon may still be starting; wait up to 60 s for its bus name
+for _ in $(seq 1 60); do
+	busctl get-property --system net.hadess.PowerProfiles \
+		/net/hadess/PowerProfiles net.hadess.PowerProfiles ActiveProfile >/dev/null 2>&1 && break
+	sleep 1
+done
+
+profile() {
+	busctl get-property --system net.hadess.PowerProfiles \
+		/net/hadess/PowerProfiles net.hadess.PowerProfiles ActiveProfile 2>/dev/null |
+		sed -n 's/^s "\(.*\)"$/\1/p'
+}
+
+apply() {
+	case "$1" in
+	power-saver) iw dev "$IFACE" set power_save on ;;
+	*) iw dev "$IFACE" set power_save off ;;
+	esac
+}
+
+apply "$(profile)"
+gdbus monitor --system --dest net.hadess.PowerProfiles --object-path /net/hadess/PowerProfiles |
+while IFS= read -r line; do
+	case "$line" in
+	*PropertiesChanged*)
+		p=$(printf '%s\n' "$line" | grep -oE "'(power-saver|balanced|performance)'" | head -n1 | tr -d "'")
+		[ -n "${p:-}" ] && apply "$p"
+		;;
+	esac
+done
