@@ -4,6 +4,9 @@
 
 The repository is served at <https://alarm.maaki.cc/repo/>.
 
+> **Note:** the old GitHub Pages repository
+> (<https://maakiopus.github.io/pipa-alarm/repo/>) is no longer updated.
+
 Add the following section to `/etc/pacman.conf`:
 
 ```ini
