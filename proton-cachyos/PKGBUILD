@@ -1,0 +1,46 @@
+# Maintainer: Hemanth <maaki@duck.com>
+pkgname=proton-cachyos
+_tag=cachyos-11.0-20261203-slr
+_srctag=${_tag#cachyos-}
+_ver=${_srctag%-slr}
+_major=${_ver%%.*}
+pkgver=${_ver//-/.}
+pkgrel=1
+pkgdesc="CachyOS Proton (official ARM64 build) as a system Steam compatibility tool"
+arch=('aarch64')
+url="https://github.com/CachyOS/proton-cachyos"
+license=('BSD' 'LGPL' 'zlib' 'MIT' 'MPL' 'custom')
+depends=('bash' 'python')
+optdepends=('proton-arm: ARM Proton plumbing')
+options=('!strip' 'emptydirs')
+_dist="proton-cachyos-${_srctag}-arm64"
+source=("https://github.com/CachyOS/proton-cachyos/releases/download/${_tag}/${_dist}.tar.xz"
+	'compatibilitytool.vdf.in'
+	'toolmanifest.vdf'
+	'proton-arm-shim')
+sha512sums=('23c1b311835114ebeb75f01d57b4816a8abac0902026a6123b6675b52bf73aaa0ca03f47b81ac82f2a5fe76c12e3a635a79ecc2440466a067ea6641339a48e5b'
+	'1094773152c8582d9492f7a38d55bfff6018150ff8e94fea28300a056b1c1c652858949473e22405a8105e865fcc6ec185521f4df5ab01f2bbf1f896a9c5f1a3'
+	'854b6a725d03286d89002bce81a3571a8ce98f2c49cfb8c68a29da500fadea306bd1f22307ca36113cfdfc3035a8f226c763c620b1b45e87d32c941b04f08628'
+	'0ad956054d174407ee2130613dd646330e2f1f2a3a28b22961ff33084fcf83979647968cb5027996851b3774c804f7befccc7abbcce0a436b588bdce382b118c')
+
+build() {
+	sed "s|@VER@|${_major}|" compatibilitytool.vdf.in > compatibilitytool.vdf
+}
+
+package() {
+	local tooldir="usr/share/steam/compatibilitytools.d/${pkgname}"
+
+	mkdir -p "$pkgdir/$tooldir"
+	cp -a "$srcdir/$_dist/." "$pkgdir/$tooldir/"
+
+	install -Dm644 "$srcdir/compatibilitytool.vdf" "$pkgdir/$tooldir/compatibilitytool.vdf"
+	install -Dm644 "$srcdir/toolmanifest.vdf" "$pkgdir/$tooldir/toolmanifest.vdf"
+	install -Dm755 "$srcdir/proton-arm-shim" "$pkgdir/$tooldir/proton-arm-shim"
+
+	local f
+	for f in LICENSE LICENSE.OFL PATENTS.AV1; do
+		[ -f "$pkgdir/$tooldir/$f" ] || continue
+		install -Dm644 "$pkgdir/$tooldir/$f" "$pkgdir/usr/share/licenses/$pkgname/$f"
+		rm -f "$pkgdir/$tooldir/$f"
+	done
+}

@@ -1,0 +1,47 @@
+# Maintainer: Hemanth <maaki@duck.com>
+pkgname=proton-ge
+_tag=GE-Proton11-19
+_ver=${_tag#GE-Proton}
+_major=${_ver%%-*}
+pkgver=${_ver//-/.}
+pkgrel=1
+pkgdesc="GE-Proton (official ARM64 build) as a system Steam compatibility tool"
+arch=('aarch64')
+url="https://github.com/GloriousEggroll/proton-ge-custom"
+license=('BSD' 'LGPL' 'zlib' 'MIT' 'MPL' 'custom')
+depends=('bash' 'python')
+optdepends=('proton-arm: ARM Proton plumbing')
+options=('!strip' 'emptydirs')
+source=("https://github.com/GloriousEggroll/proton-ge-custom/releases/download/${_tag}/${_tag}-aarch64.tar.gz"
+	'compatibilitytool.vdf.in'
+	'toolmanifest.vdf'
+	'proton-arm-shim')
+sha512sums=('694e99ec883d267c88fdc01c3eb6b2eb1e0ea3d6ce4dd14411778150f3b6aa532a850ee13374dd6a5f4bd47cb176e69be8f12ea1bc647c576b86810ccf6be131'
+	'bfb1616498e5671940f4695684f707de2484f46ae70e428ca4313b5ec408422f6ad39c9e68459d3f209820e5624973b0da4b8b065f3e3fca3b61bbc8428c8ddd'
+	'854b6a725d03286d89002bce81a3571a8ce98f2c49cfb8c68a29da500fadea306bd1f22307ca36113cfdfc3035a8f226c763c620b1b45e87d32c941b04f08628'
+	'0ad956054d174407ee2130613dd646330e2f1f2a3a28b22961ff33084fcf83979647968cb5027996851b3774c804f7befccc7abbcce0a436b588bdce382b118c')
+
+build() {
+	sed "s|@VER@|${_major}|" compatibilitytool.vdf.in > compatibilitytool.vdf
+}
+
+package() {
+	local tooldir="usr/share/steam/compatibilitytools.d/${pkgname}"
+	local dist
+	dist="$(find "$srcdir" -maxdepth 1 -mindepth 1 -type d -name 'GE-Proton*' | head -1)"
+	[ -n "$dist" ] || { echo "GE-Proton tree not found" >&2; return 1; }
+
+	mkdir -p "$pkgdir/$tooldir"
+	cp -a "$dist/." "$pkgdir/$tooldir/"
+
+	install -Dm644 "$srcdir/compatibilitytool.vdf" "$pkgdir/$tooldir/compatibilitytool.vdf"
+	install -Dm644 "$srcdir/toolmanifest.vdf" "$pkgdir/$tooldir/toolmanifest.vdf"
+	install -Dm755 "$srcdir/proton-arm-shim" "$pkgdir/$tooldir/proton-arm-shim"
+
+	local f
+	for f in LICENSE LICENSE.OFL PATENTS.AV1; do
+		[ -f "$pkgdir/$tooldir/$f" ] || continue
+		install -Dm644 "$pkgdir/$tooldir/$f" "$pkgdir/usr/share/licenses/$pkgname/$f"
+		rm -f "$pkgdir/$tooldir/$f"
+	done
+}
