@@ -154,7 +154,7 @@ jobs:
             gh release upload "$tag" boot.img rootfs.img.zst base.img.zst SHA256SUMS --clobber
           else
             gh release create "$tag" \
-              --title "Pipa base images — ${{ steps.base_check.outputs.summary }}" \
+              --title "Pipa base images - $(date -u +%d%m%Y)" \
               --notes-file "$notes_file" \
               boot.img rootfs.img.zst base.img.zst SHA256SUMS
           fi
