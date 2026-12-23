@@ -5,7 +5,7 @@
 pkgname=fex-emu
 _commit=89de358992ff7d14a789010f320d067866d9697d
 pkgver=2612.1.20261210.89de3589
-pkgrel=1
+pkgrel=2
 pkgdesc="Fast usermode x86/x86-64 emulator for AArch64, built with host+guest thunks"
 arch=('aarch64')
 url="https://github.com/FEX-Emu/FEX"
@@ -15,7 +15,6 @@ depends=('systemd-libs' 'squashfuse' 'erofs-utils' 'fuse2'
 # clang is mandatory (FEX upstream only builds with clang); lld for the guest cross-link.
 makedepends=('git' 'clang' 'lld' 'llvm' 'cmake' 'ninja' 'pkgconf'
              'python' 'python-setuptools'
-             'qt6-base' 'qt6-declarative'
              'libepoxy' 'sdl2-compat'
              'alsa-lib' 'libdrm' 'libglvnd' 'libx11' 'libxrandr' 'openssl' 'wayland' 'zlib')
 # FEX uses its pinned External/ submodules only when find_package misses, and Arch's rolling fmt
@@ -35,20 +34,22 @@ source=("fex::git+https://github.com/FEX-Emu/FEX.git#commit=${_commit}"
         "fexsysroot-glibc.pkg.tar.zst::${_arch}/g/glibc/glibc-${_glibc}-x86_64.pkg.tar.zst"
         "fexsysroot-lib32-glibc.pkg.tar.zst::${_arch}/l/lib32-glibc/lib32-glibc-${_glibc}-x86_64.pkg.tar.zst"
         "fexsysroot-gcc.pkg.tar.zst::${_arch}/g/gcc/gcc-${_gcc}-x86_64.pkg.tar.zst"
-        "fexsysroot-gcc-libs.pkg.tar.zst::${_arch}/g/gcc-libs/gcc-libs-${_gcc}-x86_64.pkg.tar.zst"
+        "fexsysroot-libstdc++.pkg.tar.zst::${_arch}/l/libstdc++/libstdc++-${_gcc}-x86_64.pkg.tar.zst"
+        "fexsysroot-libgcc.pkg.tar.zst::${_arch}/l/libgcc/libgcc-${_gcc}-x86_64.pkg.tar.zst"
         "fexsysroot-lib32-gcc-libs.pkg.tar.zst::${_arch}/l/lib32-gcc-libs/lib32-gcc-libs-${_gcc}-x86_64.pkg.tar.zst"
         "fexsysroot-linux-api-headers.pkg.tar.zst::${_arch}/l/linux-api-headers/linux-api-headers-${_apihdr}-x86_64.pkg.tar.zst")
 noextract=('fexsysroot-glibc.pkg.tar.zst'
            'fexsysroot-lib32-glibc.pkg.tar.zst'
            'fexsysroot-gcc.pkg.tar.zst'
-           'fexsysroot-gcc-libs.pkg.tar.zst'
+           'fexsysroot-libstdc++.pkg.tar.zst'
+           'fexsysroot-libgcc.pkg.tar.zst'
            'fexsysroot-lib32-gcc-libs.pkg.tar.zst'
            'fexsysroot-linux-api-headers.pkg.tar.zst')
 sha512sums=('SKIP'
             'e4e419ff0bb95360cf655fba93431377f3b9854c95c540858e706d171fa0026a9bef0e58231dfe5fff475fc3dbbda0d94bc01f16988c73c5f846614a697b9389'
             'b07d747fa93ac91d204fe28dd301d29e59299124f63f59d0277ee75d09e787f8971bcd8c7892c0f70203cc02e8c18e2233ad136d5406283d74d20784d37d6e0d'
             'ab5bcdfcc8d4d173653f468b9f4c7a8e6f1de23d8715e6a12c71a476804e4b6d266a15482bfca692c8fb0d12f8c989ee5f96efdcdcdf9dbc822e59fac1594636'
-            'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+            'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 prepare() {
   cd "${srcdir}/fex"
@@ -65,7 +66,7 @@ prepare() {
     LC_ALL=C bsdtar -xpf "${pkg}" -C "${srcdir}/sysroot"
   done
   rm -f "${srcdir}/sysroot"/.{BUILDINFO,INSTALL,MTREE,PKGINFO} 2>/dev/null || true
-  # clang links -lstdc++ for the guest thunks, but gcc-libs ships only libstdc++.so.6.
+  # clang links -lstdc++ for the guest thunks; libstdc++ ships libstdc++.so, keep the guard for older packages.
   [ -e "${srcdir}/sysroot/usr/lib/libstdc++.so" ]   || ln -sf libstdc++.so.6 "${srcdir}/sysroot/usr/lib/libstdc++.so"
   [ -e "${srcdir}/sysroot/usr/lib32/libstdc++.so" ] || ln -sf libstdc++.so.6 "${srcdir}/sysroot/usr/lib32/libstdc++.so"
 
@@ -93,6 +94,7 @@ build() {
     -DENABLE_OFFLINE_TELEMETRY=OFF \
     -DBUILD_TESTING=OFF \
     -DBUILD_FEX_LINUX_TESTS=OFF \
+    -DBUILD_FEXCONFIG=OFF \
     -DBUILD_THUNKS=ON \
     -DENABLE_CLANG_THUNKS=ON \
     -DX86_DEV_ROOTFS="${srcdir}/sysroot" \
