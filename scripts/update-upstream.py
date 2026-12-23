@@ -66,10 +66,15 @@ def log(message):
 
 def request(url):
     headers = {"User-Agent": USER_AGENT}
-    token = os.environ.get("GITHUB_TOKEN")
-    if token and url.startswith("https://api.github.com/"):
-        headers["Authorization"] = f"Bearer {token}"
-        headers["Accept"] = "application/vnd.github+json"
+    if url.startswith("https://api.github.com/"):
+        token = os.environ.get("GITHUB_TOKEN")
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+            headers["Accept"] = "application/vnd.github+json"
+    elif url.startswith("https://gitlab.postmarketos.org/"):
+        token = os.environ.get("GITLAB_TOKEN")
+        if token:
+            headers["PRIVATE-TOKEN"] = token
     return urllib.request.Request(url, headers=headers)
 
 
