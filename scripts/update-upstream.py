@@ -71,8 +71,10 @@ def request(url):
         if token:
             headers["Authorization"] = f"Bearer {token}"
             headers["Accept"] = "application/vnd.github+json"
-    elif url.startswith("https://gitlab.postmarketos.org/"):
-        token = os.environ.get("GITLAB_TOKEN")
+    elif url.startswith(
+        ("https://gitlab.postmarketos.org/", "https://gitlab.nura.eco/")
+    ):
+        token = os.environ.get("NURA_GITLAB_TOKEN") or os.environ.get("GITLAB_TOKEN")
         if token:
             headers["PRIVATE-TOKEN"] = token
     return urllib.request.Request(url, headers=headers)
@@ -131,9 +133,10 @@ def latest_tag(package):
         base = f"https://api.github.com/repos/{package['repo']}/tags"
     else:
         project = package["project"].replace("/", "%2F")
-        base = (
-            f"https://gitlab.postmarketos.org/api/v4/projects/{project}/repository/tags"
-        )
+        project_id = json.loads(
+            fetch(f"https://gitlab.nura.eco/api/v4/projects/{project}")
+        )["id"]
+        base = f"https://gitlab.nura.eco/api/v4/projects/{project_id}/repository/tags"
 
     versions = [tag[len(prefix) :] for tag in api_tags(base) if tag.startswith(prefix)]
     stable = [
