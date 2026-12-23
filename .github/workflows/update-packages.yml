@@ -162,11 +162,16 @@ jobs:
             echo 'Not deploying because package builds failed'
             exit 0
           fi
-          install -d -m700 ~/.ssh
-          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_deploy
-          chmod 600 ~/.ssh/id_deploy
-          ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts 2>/dev/null
-          rsync -a --delete -e "ssh -i ~/.ssh/id_deploy" \
+          ssh_dir="${HOME:-/root}/.ssh"
+          install -d -m700 "$ssh_dir"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$ssh_dir/id_deploy"
+          chmod 600 "$ssh_dir/id_deploy"
+          ssh-keyscan -H "$DEPLOY_HOST" > "$ssh_dir/known_hosts" 2>/dev/null
+          if [ ! -s "$ssh_dir/known_hosts" ]; then
+            echo "ssh-keyscan failed for $DEPLOY_HOST"
+            exit 1
+          fi
+          rsync -a --delete -e "ssh -i $ssh_dir/id_deploy -o IdentitiesOnly=yes -o UserKnownHostsFile=$ssh_dir/known_hosts" \
             "$REPO_DIR/" "$DEPLOY_USER@$DEPLOY_HOST:repo/"
 
       - name: Back up packages to GitHub releases
