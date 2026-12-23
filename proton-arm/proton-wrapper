@@ -1,0 +1,5 @@
+#!/bin/sh
+# proton-wrapper — pass-through. The name and path stay because proton-arm shims already in
+# Proton dirs, the SLR and the proton-cachyos/-ge packages exec it, and a missing target there
+# would break the launch. Per-game tweaks live in steam-arm-game-launch.
+exec "$@"

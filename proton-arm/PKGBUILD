@@ -1,0 +1,40 @@
+# Maintainer: Hemanth <hemanth@example.com>
+
+pkgname=proton-arm
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="ARM Proton plumbing: FEX profiles, compat-tool wrapper and FEX rootfs mount"
+arch=('aarch64')
+url="https://github.com/maakiopus/pipa-alarm"
+license=('GPL-2.0-or-later')
+depends=('bash' 'util-linux')
+optdepends=('fex-emu: FEX x86 emulation for Proton'
+            'fex-rootfs: x86 rootfs presented at /usr/share/guestos/fex-mesa')
+install=proton-arm.install
+source=('proton-arm-prep'
+        'proton-arm-prep.service'
+        'proton-wrapper'
+        'fex-profiles.json'
+        'graphics_provider.json'
+        'guestos-mount'
+        'proton-arm-guestos.service'
+        'proton-arm.install')
+sha512sums=('8085304319ba33b94d7d29185a5b6e5708650cfbadb6ae86b6bdd77f3e4b1e46846327a519be2122b8b77e733a4872a83335703138f2ebcb6102eae345b050b5'
+            'd29260fca6c77fde838bfafd144d13c930629bf323727af43dd8187765752ca5e8b307641e7921fe666a3d4a0e83eb3034270aa5ed36794cc0e2c0b17a6f729b'
+            'be5710ec54221b7b215eabfef8ba69797d295ed61cb7ccd5947befef2c0df46cdb3fbd0f1d0bf66ab3db09ba8fed5173390a296222f28f451b84c940d12c0785'
+            '971161eb4dd271246bd55299be1460ea0e28874f651cb1420d67cf3885ced8da3db059507b0f1f922e89ae20f45fddb9287dd498e9a48ffce7108813cef73dc2'
+            '57307c6bd53f116e135d651d4af2f5d12388b7303c99c9ea8d68630a87506b5001a91aa747adbdb8e2a46f29d25f3a6ca783db332bcadad86506ce548a34c2b6'
+            'b53b416ff40579b9eb6bdd69bc385d4bc809908de6a5e46b77125a0eed24eba93c65851228ad0a019cd0ee27533c2f4f09aececd02463f978f49b170110d6d34'
+            '0b732989cd0ab117fa99823e5e3a4dff2d8eea972177fb5f8c4b25b70e88a4b55cfd8ced00ae54e09c77e1576e3645be355666948c8f679072048fb0bddf524f'
+            'b83a03dea75caa3c841a016fdc0b9d23a1cc67e70b5ae4e9d88461e29f7029de9bd3018901eb1588208301c92459ebb489785028ced1805de9fffc31b4179424')
+
+package() {
+  install -Dm755 "${srcdir}/proton-arm-prep"          "${pkgdir}/usr/bin/proton-arm-prep"
+  install -Dm644 "${srcdir}/proton-arm-prep.service"  "${pkgdir}/usr/lib/systemd/user/proton-arm-prep.service"
+  # proton-ge and proton-cachyos compat-tool shims exec this exact path: never move or rename it.
+  install -Dm755 "${srcdir}/proton-wrapper"           "${pkgdir}/usr/lib/proton-arm/proton-wrapper"
+  install -Dm644 "${srcdir}/fex-profiles.json"        "${pkgdir}/usr/share/proton-arm/fex-profiles.json"
+  install -Dm644 "${srcdir}/graphics_provider.json"   "${pkgdir}/usr/share/proton-arm/graphics_provider.json"
+  install -Dm755 "${srcdir}/guestos-mount"            "${pkgdir}/usr/lib/proton-arm/guestos-mount"
+  install -Dm644 "${srcdir}/proton-arm-guestos.service" "${pkgdir}/usr/lib/systemd/system/proton-arm-guestos.service"
+}

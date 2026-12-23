@@ -1,0 +1,14 @@
+[Unit]
+Description=proton-arm: keep the ARM Proton compat tools registered (no reboot after Steam downloads/updates them)
+Documentation=https://github.com/ValveSoftware/Proton
+# Must stay a USER service: it reads/writes ~/.local/share/Steam. It covers mid-session downloads
+# and desktop mode only; the game session runs prep synchronously before Steam.
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/proton-arm-prep --watch
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

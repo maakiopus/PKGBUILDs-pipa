@@ -36,3 +36,6 @@ mangohud
 gamescope
 fex-emu
 fex-rootfs                    # requires: fex-emu
+steam
+proton-arm
+steam-game-launch             # requires: proton-arm steam

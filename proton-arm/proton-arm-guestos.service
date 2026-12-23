@@ -1,0 +1,14 @@
+[Unit]
+Description=proton-arm: present the FEX x86 rootfs at the path Steam's FEX compat tool expects
+Documentation=https://github.com/FEX-Emu/FEX
+ConditionPathExists=/usr/share/fex-emu/RootFS/ArchLinux.sqsh
+Before=graphical.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/proton-arm/guestos-mount start
+ExecStop=/usr/lib/proton-arm/guestos-mount stop
+
+[Install]
+WantedBy=multi-user.target

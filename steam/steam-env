@@ -1,0 +1,23 @@
+# steam-env — sourced by both Steam launchers. Pins every game launch to the board's big
+# cores via Valve's steam-launch-wrapper (shortcuts included), and gives Wine a CPU topology over
+# the same cores: a topology that disagrees with the pin shows the game CPUs it may not use.
+# Values already in the env win. No guessed fallback: a board without the key is not pinned.
+# Also carries what Steam's compat tools need from the session (the tail of this file).
+. /usr/lib/steam-arm/cores.sh
+_pocknix_list="$(pocknix_big_cores)"
+if [ -n "${_pocknix_list}" ]; then
+  _pocknix_topology="$(printf '%s' "${_pocknix_list}" | awk -F, '{ print NF }'):${_pocknix_list}"
+  export STEAM_LAUNCH_WRAPPER_AFFINITY_LIST="${STEAM_LAUNCH_WRAPPER_AFFINITY_LIST:-$(pocknix_cores_mask "${_pocknix_list}")}"
+  export WINE_CPU_TOPOLOGY="${WINE_CPU_TOPOLOGY:-${_pocknix_topology}}"
+  export PROTON_CPU_TOPOLOGY="${PROTON_CPU_TOPOLOGY:-${_pocknix_topology}}"
+fi
+unset _pocknix_list _pocknix_topology
+# Steam starts compat tools (Lepton) with no PATH and restores these two for them instead. `-`, not
+# `:-`, for the library path: an empty one must stay empty.
+export SYSTEM_PATH="${SYSTEM_PATH:-${PATH}}"
+export SYSTEM_LD_LIBRARY_PATH="${SYSTEM_LD_LIBRARY_PATH-${LD_LIBRARY_PATH-}}"
+# Lepton runs Steam-launched Android apps headless, with no window, unless this is set.
+export APP_WANTS_FLATSCREEN="${APP_WANTS_FLATSCREEN:-true}"
+# iris decode for Remote Play / Steam Link stays solid green unless Steam resets the V4L2 decoder
+# after the source change's LAST buffer; this opts Steam in.
+export STEAMLINK_V4L2_RESET_AFTER_LAST_BUF="${STEAMLINK_V4L2_RESET_AFTER_LAST_BUF:-1}"

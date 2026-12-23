@@ -1,0 +1,23 @@
+_guestos_enable() {
+	systemctl daemon-reload >/dev/null 2>&1 || true
+	systemctl enable --now proton-arm-guestos.service >/dev/null 2>&1 || true
+}
+
+_pipa_prep_enable() {
+	systemctl --global enable proton-arm-prep.service >/dev/null 2>&1 || true
+}
+
+post_install() {
+	_guestos_enable
+	_pipa_prep_enable
+}
+
+post_upgrade() {
+	systemctl daemon-reload >/dev/null 2>&1 || true
+	_pipa_prep_enable
+}
+
+pre_remove() {
+	systemctl disable --now proton-arm-guestos.service >/dev/null 2>&1 || true
+	systemctl --global disable proton-arm-prep.service >/dev/null 2>&1 || true
+}

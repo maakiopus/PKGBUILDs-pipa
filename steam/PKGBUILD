@@ -1,0 +1,64 @@
+# Maintainer: Hemanth <hemanth@example.com>
+
+pkgname=steam
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Valve's native ARM64 Steam client installer and desktop launcher"
+arch=('aarch64')
+url="https://github.com/maakiopus/pipa-alarm"
+license=('GPL-2.0-or-later')
+depends=('bash' 'python' 'gtk2' 'gdk-pixbuf2' 'openal' 'libcups' 'lsof' 'noto-fonts'
+         'noto-fonts-cjk' 'noto-fonts-emoji' 'networkmanager' 'ffmpeg' 'xorg-xprop'
+         'python-gobject' 'upower' 'wget' 'unzip' 'curl' 'tar')
+optdepends=('xorg-server-xvfb: bootstrap the Steam client under Xvfb on first run'
+            'steam-game-launch: per-game launch options')
+source=('steam-arm-install'
+        'steam'
+        'steam-env'
+        'steam-channel'
+        'steam-storage'
+        'steam_cdp.py'
+        'cores.sh'
+        'steam-arm-tiles'
+        'tiles-users'
+        '60-steam-arm-tiles-remove.hook'
+        'steam.desktop'
+        'steam-256.png'
+        'steam-512.png'
+        'registry.vdf')
+sha512sums=('90550c371499867489890684f8bdf31b6426e8656a8d504d852b6b73cc794a991de5c07e7e03b8ab0d69d1adfa0debef50c0e378e5dd9e2745a629a9d19679cc'
+            'f9cbd077b515580d6dc03a31c933696a4cdd55b8ac5000cb3d0784463b46ae671ae68f40e616b76c457fcf31ec1bc151f82053a86b658246f06ac68bb2c7c9f6'
+            'c3dfced59f4582dfa2ecfa28db82391f3d3cb56e89d8b7cc54074d7cb3309d1061b7ce105dabe1c8ad357e054faf86923b2c73f702e312f445161a200d92d8ec'
+            '3dbe36dea08ef5690ef8a0373c131b5f8a0ce23bd5b010ae0959f6916de092871d9f2f5434e2bb8acbc1d233706356df6b17d1bb4f98c12f7078c65a8691599a'
+            '9ca6958d9c15f24ad6458a822eaea569dea013579a4a3f61f8e7b2c6377ed028ed1a321f4f947246388f9230df75c640b11b50f4c92e5d8c6e7fc09c46c34dc0'
+            '2edd089f888c55afa748d43dac8bbcd448f8c89fb394dac828931f01b2dd57292ddef5176382bd9541fea5ec95dbcf5ec34c461c026a8e8414ab61024aa22ec8'
+            '1e0c40d713a100c03d65bf21545e7847c8aa0fc00c34c39138362aca1c8913fd202db0bb04ff4c239a630472a11eed935b76f2ae7b4602da31b7756755486141'
+            '04e5dba195d07e271ed58b8257c0988b5297e26f6c95376a9101f90a022f773745ca8ce49d9a0036879a22310d9373c23c6075e37894be9e0e5494acb16b6a58'
+            'ceadc663e20178305352b0466e7e8e492817853a3b4f9955759810026a0ed5cf79bea8804c6959606d0901fefb4138e41f5e9c07da9213e91d1061aefb43795c'
+            '688e01b85bb4bc27e527190410e0a31dffbe2681358591a85b0f26c73c1c916fa475f405f685ee27346f0650469ce11ef7c494a872dc997a375ae460081b986e'
+            '94e37138e7860e432a0f209333e1972f40ce36260a0283deab07ae68d69423daeb2bb20d37b83993500c882f2d5b3dba9229becf61ef2f41a74ada2b3f059fad'
+            'e5b145f1fbc03474315be57dc42c0efbc733eaf69b32451f1f5b3a2f302612546a99a52bd6ec6e43c6ea14cc0f1f1977b832313ecc5607d7220e719b5cc755c8'
+            '3b91693e20f32f2e94d3aa8793ea80bcd308c69302456d386cea44cd2ec151d419360277a1243417df65d198ad1069b8fa5fdaa976a25ce810924d9bab2eaf3e'
+            '7e7cb452d72b9864c64ef2d9fd463c0daced60f27c8d5c261dc3ead19b36dd56bb649a5a77f2319694ce40f5af7262fd694ee3c83cbf14bb020ce08b0dbde978')
+
+package() {
+  install -Dm755 "${srcdir}/steam-arm-install" "${pkgdir}/usr/bin/steam-arm-install"
+  install -Dm755 "${srcdir}/steam"             "${pkgdir}/usr/bin/steam"
+  install -Dm644 "${srcdir}/steam-env"         "${pkgdir}/usr/lib/steam-arm/steam-env"
+  install -Dm644 "${srcdir}/steam-channel"     "${pkgdir}/usr/lib/steam-arm/steam-channel"
+  install -Dm755 "${srcdir}/steam-storage"     "${pkgdir}/usr/lib/steam-arm/steam-storage"
+  install -Dm644 "${srcdir}/steam_cdp.py"      "${pkgdir}/usr/lib/steam-arm/steam_cdp.py"
+  install -Dm644 "${srcdir}/cores.sh"          "${pkgdir}/usr/lib/steam-arm/cores.sh"
+  # here, not in the emulation packages: it must still run (and prune) after the layer is removed
+  install -Dm755 "${srcdir}/steam-arm-tiles"   "${pkgdir}/usr/bin/steam-arm-tiles"
+  install -Dm755 "${srcdir}/tiles-users"       "${pkgdir}/usr/lib/steam-arm/tiles-users"
+  install -Dm644 "${srcdir}/60-steam-arm-tiles-remove.hook" "${pkgdir}/usr/share/libalpm/hooks/60-steam-arm-tiles-remove.hook"
+  install -Dm644 "${srcdir}/steam.desktop"     "${pkgdir}/usr/share/applications/steam.desktop"
+  # The native ARM client is not a system package, so nothing else provides the themed `steam`
+  # icon that steam.desktop references.
+  install -Dm644 "${srcdir}/steam-256.png"     "${pkgdir}/usr/share/icons/hicolor/256x256/apps/steam.png"
+  install -Dm644 "${srcdir}/steam-512.png"     "${pkgdir}/usr/share/icons/hicolor/512x512/apps/steam.png"
+  # Pre-completed OOBE registry seed: the Deck OOBE's "required update" step tries to update
+  # SteamOS, which we are not, and dead-ends with "Updater apply error: 2".
+  install -Dm644 "${srcdir}/registry.vdf"      "${pkgdir}/usr/share/steam-arm/registry.vdf"
+}

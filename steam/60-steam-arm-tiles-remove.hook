@@ -1,0 +1,12 @@
+# Before the transaction: afterwards the manifest naming the tile's command is gone.
+[Trigger]
+Operation = Remove
+Type = Path
+Target = usr/share/steam-arm-emulation/steam/*.conf
+Target = usr/share/steam-arm/tiles/*.conf
+
+[Action]
+Description = steam-arm: removing Steam tiles of removed apps...
+When = PreTransaction
+Exec = /usr/lib/steam-arm/tiles-users
+NeedsTargets
