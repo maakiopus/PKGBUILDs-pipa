@@ -1,10 +1,11 @@
 pkgname=device-xiaomi-pipa
 pkgdesc="Package containing configurations for Xiaomi Pad 6"
 pkgver=3
-pkgrel=26
+pkgrel=27
 url="https://postmarketos.org"
 license=('MIT')
 arch=('aarch64')
+optdepends=('sddm: Wayland greeter configuration')
 depends=(
 	'bootmac'
 	'hexagonrpcd'
@@ -39,6 +40,7 @@ source=(
 	'pipa-sensor-restart'
 	'99-pipa-panic.conf'
 	'pipa-audio.json'
+	'20-wayland.conf'
 )
 sha512sums=(
 	'35972c384e3328ef55e196f394885cc88e9799def80e8bf00efac9eed2dac66ba3d9b8d0217b8223c4faa550e26f9eafa635d1ca86ab19f5102870ac7de8ef85'
@@ -57,6 +59,9 @@ sha512sums=(
 )
 
 package() {
+	# Default SDDM to the Wayland greeter so panel orientation and HiDPI work
+	install -Dm644 "${srcdir}/20-wayland.conf" "${pkgdir}/etc/sddm.conf.d/20-wayland.conf"
+
 	# Install udev rules
 	install -Dm644 "${srcdir}/81-libssc-xiaomi-pipa.rules" "${pkgdir}/usr/lib/udev/rules.d/81-libssc-xiaomi-pipa.rules"
 
