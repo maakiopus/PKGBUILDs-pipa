@@ -55,7 +55,55 @@ PACKAGES = (
         "marker": "postmarketOS/swclock-offset",
         "url": "https://gitlab.postmarketos.org/postmarketOS/swclock-offset/-/archive/{ver}/swclock-offset-{ver}.tar.gz",
     },
+    {
+        "dir": "proton-ge",
+        "kind": "github",
+        "auto": True,
+        "repo": "GloriousEggroll/proton-ge-custom",
+        "tag_prefix": "",
+        "tag_regex": r"^GE-Proton\d+-\d+$",
+        "version_var": "_tag",
+        "marker": "GloriousEggroll/proton-ge-custom",
+        "url": "https://github.com/GloriousEggroll/proton-ge-custom/releases/download/{tag}/{tag}-aarch64.tar.gz",
+    },
+    {
+        "dir": "proton-cachyos",
+        "kind": "github",
+        "auto": True,
+        "repo": "CachyOS/proton-cachyos",
+        "tag_prefix": "cachyos-",
+        "tag_regex": r"^cachyos-\d+\.\d+-\d+-slr$",
+        "version_var": "_tag",
+        "marker": "CachyOS/proton-cachyos",
+        "url": "https://github.com/CachyOS/proton-cachyos/releases/download/{tag}/proton-cachyos-{raw}-arm64.tar.xz",
+    },
+    {
+        "dir": "mesa",
+        "kind": "freedesktop",
+        "auto": True,
+        "project": "mesa/mesa",
+        "tag_prefix": "mesa-",
+        "marker": "archive.mesa3d.org",
+        "source_var": "_srcver",
+        "url": "https://archive.mesa3d.org/mesa-{ver}.tar.xz",
+    },
+    {
+        "dir": "mangohud",
+        "kind": "github",
+        "auto": True,
+        "git": True,
+        "repo": "flightlessmango/MangoHud",
+        "tag_prefix": "v",
+        "marker": "flightlessmango/MangoHud",
+        "url": "",
+    },
 )
+MANUAL = {
+    "fex-emu": "git commit pin",
+    "fex-rootfs": "dated rootfs image",
+    "gamescope": "Rocknix fork commit",
+    "turnip": "Mesa devel commit",
+}
 STABLE = re.compile(r"^\d+(\.\d+)+$")
 TAG_SAFE = re.compile(r"^[0-9A-Za-z._+-]+$")
 
@@ -128,9 +176,13 @@ def version_key(version):
 
 
 def latest_tag(package):
-    prefix = package["tag_prefix"]
     if package["kind"] == "github":
         base = f"https://api.github.com/repos/{package['repo']}/tags"
+    elif package["kind"] == "freedesktop":
+        project = package["project"].replace("/", "%2F")
+        base = (
+            f"https://gitlab.freedesktop.org/api/v4/projects/{project}/repository/tags"
+        )
     else:
         project = package["project"].replace("/", "%2F")
         project_id = json.loads(
@@ -138,7 +190,18 @@ def latest_tag(package):
         )["id"]
         base = f"https://gitlab.nura.eco/api/v4/projects/{project_id}/repository/tags"
 
-    versions = [tag[len(prefix) :] for tag in api_tags(base) if tag.startswith(prefix)]
+    tags = list(api_tags(base))
+    pattern = package.get("tag_regex")
+    if pattern:
+        matching = [
+            tag for tag in tags if re.fullmatch(pattern, tag) and TAG_SAFE.match(tag)
+        ]
+        if not matching:
+            raise ValueError(f"{package['dir']}: no stable tags found")
+        return max(matching, key=version_key)
+
+    prefix = package["tag_prefix"]
+    versions = [tag[len(prefix) :] for tag in tags if tag.startswith(prefix)]
     stable = [
         version
         for version in versions
@@ -150,7 +213,31 @@ def latest_tag(package):
 
 
 def tarball_sha512(url):
-    return hashlib.sha512(fetch(url, timeout=180)).hexdigest()
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        digest = hashlib.sha512()
+        try:
+            with urllib.request.urlopen(request(url), timeout=180) as response:
+                for chunk in iter(lambda: response.read(1 << 20), b""):
+                    digest.update(chunk)
+            return digest.hexdigest()
+        except urllib.error.HTTPError as error:
+            rate_limited = (
+                error.code == 403 and error.headers.get("X-RateLimit-Remaining") == "0"
+            )
+            if not (rate_limited or error.code == 429 or 500 <= error.code < 600):
+                raise
+            if attempt == MAX_ATTEMPTS:
+                raise
+            delay = retry_delay(error, attempt)
+            log(f"warning: {url}: HTTP {error.code}, retrying in {delay:.1f}s")
+            time.sleep(delay)
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
+            if attempt == MAX_ATTEMPTS:
+                raise
+            delay = random.uniform(1, min(BACKOFF_CAP, 2**attempt))
+            log(f"warning: {url}: {error}, retrying in {delay:.1f}s")
+            time.sleep(delay)
+    raise RuntimeError(f"unreachable retry loop for {url}")
 
 
 def field(text, key):
@@ -158,11 +245,22 @@ def field(text, key):
     return match.group(1).strip().strip("'\"") if match else ""
 
 
-def rewrite(text, version, checksum):
-    text = re.sub(
-        r"^pkgver\s*=.*$", f"pkgver={version}", text, count=1, flags=re.MULTILINE
-    )
+def rewrite(text, version, checksum=None, version_var="pkgver"):
+    if version_var == "pkgver":
+        text = re.sub(
+            r"^pkgver\s*=.*$", f"pkgver={version}", text, count=1, flags=re.MULTILINE
+        )
+    else:
+        text = re.sub(
+            rf"^{re.escape(version_var)}\s*=.*$",
+            f"{version_var}={version}",
+            text,
+            count=1,
+            flags=re.MULTILINE,
+        )
     text = re.sub(r"^pkgrel\s*=.*$", "pkgrel=1", text, count=1, flags=re.MULTILINE)
+    if checksum is None:
+        return text
     text, replacements = re.subn(
         r"(sha512sums=\(\s*['\"])[0-9a-f]{128}", rf"\g<1>{checksum}", text, count=1
     )
@@ -196,19 +294,37 @@ def first_source(text):
 
 def update(package, root, dry_run):
     path = os.path.join(root, package["dir"], "PKGBUILD")
+    if not os.path.isfile(path):
+        log(f"{package['dir']}: not in the tree, skipping")
+        return False
     with open(path) as handle:
         text = handle.read()
     if package["marker"] not in text:
         raise ValueError(f"marker {package['marker']!r} not in {path}")
 
-    current = field(text, "pkgver")
+    version_var = package.get("version_var", "pkgver")
+    current = field(text, version_var)
     if not current:
-        raise ValueError("no pkgver in the PKGBUILD")
+        raise ValueError(f"no {version_var} in the PKGBUILD")
     source = first_source(text)
-    if "tar." not in source or not re.search(r"\$(?:\{?pkgver\}?|url)", source):
-        raise ValueError(
-            f"first source is not the versioned upstream tarball: {source!r}"
-        )
+    source_var = package.get("source_var", version_var)
+    if source_var != version_var:
+        source_version = field(text, source_var)
+        if source_version not in ("$pkgver", "${pkgver}"):
+            log(
+                f"{package['dir']}: {source_var}={source_version} (RC or pinned), manual update"
+            )
+            return False
+    version_ref = re.search(rf"\$(?:\{{?{re.escape(source_var)}\}}?)", source)
+    url_ref = re.search(r"\$url", source)
+    git_source = package.get("git", False)
+    valid_source = (
+        "git+" in source and version_ref
+        if git_source
+        else "tar." in source and (version_ref or url_ref)
+    )
+    if not valid_source:
+        raise ValueError(f"first source does not track the version: {source!r}")
 
     latest = latest_tag(package)
     if version_key(latest) <= version_key(current):
@@ -219,10 +335,22 @@ def update(package, root, dry_run):
         log(f"{package['dir']}: would update {current} -> {latest}")
         return True
 
-    checksum = tarball_sha512(package["url"].format(ver=latest))
-    new_text = rewrite(text, latest, checksum)
-    if field(new_text, "pkgver") != latest:
-        raise ValueError("pkgver was not rewritten")
+    if package.get("git"):
+        new_text = rewrite(text, latest, version_var=version_var)
+        if field(new_text, version_var) != latest:
+            raise ValueError(f"{version_var} was not rewritten")
+        log(f"{package['dir']}: {current} -> {latest} (git source)")
+        write_atomic(path, new_text)
+        return True
+
+    raw = latest
+    prefix = package.get("tag_prefix", "")
+    if prefix and latest.startswith(prefix):
+        raw = latest[len(prefix) :]
+    checksum = tarball_sha512(package["url"].format(ver=latest, tag=latest, raw=raw))
+    new_text = rewrite(text, latest, checksum, version_var)
+    if field(new_text, version_var) != latest:
+        raise ValueError(f"{version_var} was not rewritten")
     if not re.search(r"sha512sums=\(\s*['\"]" + checksum, new_text):
         raise ValueError("new checksum is not the first sha512sums entry")
 
@@ -253,6 +381,8 @@ def main():
     manual = [package["dir"] for package in PACKAGES if not package["auto"]]
     if manual and not requested and not args.all:
         log(f"manual (not auto-updated): {', '.join(manual)}")
+    if not requested and not args.all:
+        log("manual (no updater): " + ", ".join(f"{name} ({why})" for name, why in MANUAL.items()))
 
     failures = []
     for package in selected:
