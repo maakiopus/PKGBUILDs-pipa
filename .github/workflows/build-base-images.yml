@@ -53,6 +53,14 @@ jobs:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
 
+      - name: Trust pipa-alarm signing key
+        run: |
+          set -euo pipefail
+          fpr="$(gpg --batch --show-keys --with-colons "$SRC_DIR/scripts/pipa-alarm.gpg" | awk -F: '$1 == "fpr" { print $10; exit }')"
+          test -n "$fpr"
+          pacman-key --add "$SRC_DIR/scripts/pipa-alarm.gpg" >/dev/null
+          pacman-key --lsign-key "$fpr" >/dev/null
+
       - name: Download published package repo
         run: |
           set -euo pipefail
