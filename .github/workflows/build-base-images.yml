@@ -44,7 +44,7 @@ jobs:
         run: |
           pacman-key --init >/dev/null
           pacman-key --populate archlinuxarm >/dev/null
-          pacman -Syu --noconfirm --needed --disable-sandbox git curl tar python
+          pacman -Syu --noconfirm --needed --disable-sandbox git curl tar python wget
 
       - name: Checkout PKGBUILDs
         uses: actions/checkout@v4
@@ -53,13 +53,18 @@ jobs:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
 
-      - name: Checkout published package repo
-        uses: actions/checkout@v4
-        with:
-          repository: maakiopus/pipa-alarm
-          token: ${{ secrets.PIPA_ALARM_TOKEN || github.token }}
-          path: seed
-          fetch-depth: 1
+      - name: Download published package repo
+        run: |
+          set -euo pipefail
+          # The package server is alarm.maaki.cc; mirror its directory listing
+          # into the local repo the rootfs build installs from.
+          mkdir -p "$REPO_DIR"
+          wget -q -r -np -nH --cut-dirs=1 -R 'index.html*' -P "$REPO_DIR" \
+            https://alarm.maaki.cc/repo/
+          compgen -G "$REPO_DIR/*.db.tar.gz" >/dev/null || {
+            echo "package repo download failed" >&2
+            exit 1
+          }
 
       - name: Check for base package changes
         id: base_check
