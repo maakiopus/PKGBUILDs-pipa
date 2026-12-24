@@ -99,7 +99,7 @@ jobs:
           mkdir -p "$REPO_DIR"
           find "$REPO_DIR" -maxdepth 1 -type f -name '*.pkg.tar.*' -delete
           cp -a "$OUT_DIR"/*.pkg.tar.xz "$REPO_DIR"/
-          for ext in db db.tar.gz files files.tar.gz; do
+          for ext in db db.sig db.tar.gz db.tar.gz.sig files files.sig files.tar.gz files.tar.gz.sig; do
             if [[ -e "$OUT_DIR/$REPO_NAME.$ext" ]]; then
               cp -a "$OUT_DIR/$REPO_NAME.$ext" "$REPO_DIR"/
             fi
@@ -112,7 +112,9 @@ jobs:
           mkdir -p "$OUT_DIR/upload"
           find "$OUT_DIR" -maxdepth 1 -type f \
             \( -name '*.pkg.tar.xz' -o -name "$REPO_NAME.db.tar.gz" \
-               -o -name "$REPO_NAME.files.tar.gz" \) -print0 |
+               -o -name "$REPO_NAME.db.tar.gz.sig" \
+               -o -name "$REPO_NAME.files.tar.gz" \
+               -o -name "$REPO_NAME.files.tar.gz.sig" \) -print0 |
             while IFS= read -r -d '' f; do
               cp -a "$f" "$OUT_DIR/upload/$(basename "$f" | tr ':' '_')"
             done
