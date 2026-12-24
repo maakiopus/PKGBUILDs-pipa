@@ -2,7 +2,7 @@
 
 pkgname=steam
 pkgver=0.1.0
-pkgrel=2
+pkgrel=3
 pkgdesc="Valve's native ARM64 Steam client installer and desktop launcher"
 arch=('aarch64')
 url="https://github.com/maakiopus/pipa-alarm"
@@ -38,7 +38,7 @@ source=('steam-arm-install'
         'steam-512.png'
         'registry.vdf')
 sha512sums=('2f8658c1ef6d071e0f8cfb3a3170b674248378d3682258bdc8dd556537d857166daae01c3d21b39b5710d24c47483888931e3456169d934026c0729f33f40b40'
-            'f9cbd077b515580d6dc03a31c933696a4cdd55b8ac5000cb3d0784463b46ae671ae68f40e616b76c457fcf31ec1bc151f82053a86b658246f06ac68bb2c7c9f6'
+            '4bf97d86f10cb6d98906ea6610d13d82a8679533f59aeaba6629ae699ca8f577b6643ea319fca8882121c5d3676172a04a9a990dd08bb0f1039ba1958c9aaf30'
             'c3dfced59f4582dfa2ecfa28db82391f3d3cb56e89d8b7cc54074d7cb3309d1061b7ce105dabe1c8ad357e054faf86923b2c73f702e312f445161a200d92d8ec'
             '3dbe36dea08ef5690ef8a0373c131b5f8a0ce23bd5b010ae0959f6916de092871d9f2f5434e2bb8acbc1d233706356df6b17d1bb4f98c12f7078c65a8691599a'
             '9ca6958d9c15f24ad6458a822eaea569dea013579a4a3f61f8e7b2c6377ed028ed1a321f4f947246388f9230df75c640b11b50f4c92e5d8c6e7fc09c46c34dc0'

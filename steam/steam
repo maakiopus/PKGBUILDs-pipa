@@ -17,6 +17,20 @@ CLIENT="${CLIENT_DIR}/steam"
 # Client's own dir FIRST: its bundled libvpx.so.6 must shadow the system one.
 export LD_LIBRARY_PATH="${CLIENT_DIR}:${STEAM}/lib/aarch64-linux-gnu"
 
+# gtk2 is no longer packaged, but steamui.so still links it. Steam's runtime
+# ships a matching copy: expose only the two libraries it needs.
+_gtk_lib=$(find "${STEAM}/steamrtarm64" -path '*files/lib/aarch64-linux-gnu/libgtk-x11-2.0.so.0*' -print -quit 2>/dev/null || true)
+if [ -n "${_gtk_lib}" ]; then
+  _compat="${XDG_CACHE_HOME:-${HOME}/.cache}/steam-arm-compat"
+  mkdir -p "${_compat}"
+  for _lib in libgtk-x11-2.0.so.0 libgdk-x11-2.0.so.0; do
+    _src=$(find "$(dirname "${_gtk_lib}")" -maxdepth 1 -name "${_lib}*" -print -quit 2>/dev/null || true)
+    [ -z "${_src}" ] || ln -sf "${_src}" "${_compat}/${_lib}"
+  done
+  export LD_LIBRARY_PATH="${_compat}:${LD_LIBRARY_PATH}"
+  unset _gtk_lib _compat _lib _src
+fi
+
 if [ ! -x "${CLIENT}" ]; then
   /usr/bin/steam-arm-install
 fi
