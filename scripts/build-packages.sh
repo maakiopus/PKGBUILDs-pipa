@@ -58,9 +58,13 @@ clear_db() {
     local dir="$1" artifact
     for artifact in \
         "$REPO_NAME.db" "$REPO_NAME.db.tar.gz" \
+        "$REPO_NAME.db.sig" "$REPO_NAME.db.tar.gz.sig" \
         "$REPO_NAME.files" "$REPO_NAME.files.tar.gz" \
+        "$REPO_NAME.files.sig" "$REPO_NAME.files.tar.gz.sig" \
         "$REPO_NAME.db.old" "$REPO_NAME.db.tar.gz.old" \
-        "$REPO_NAME.files.old" "$REPO_NAME.files.tar.gz.old"; do
+        "$REPO_NAME.db.sig.old" "$REPO_NAME.db.tar.gz.sig.old" \
+        "$REPO_NAME.files.old" "$REPO_NAME.files.tar.gz.old" \
+        "$REPO_NAME.files.sig.old" "$REPO_NAME.files.tar.gz.sig.old"; do
         rm -f "$dir/$artifact"
     done
 }
@@ -74,9 +78,17 @@ rebuild_db() {
         log "repo-add: $dir"
         repo-add "$REPO_NAME.db.tar.gz" ./*.pkg.tar.* || die "repo-add failed in $dir"
         ln -sfn "$REPO_NAME.db.tar.gz" "$REPO_NAME.db" || die "db symlink failed in $dir"
+        if [[ -f "$REPO_NAME.db.tar.gz.sig" ]]; then
+            ln -sfn "$REPO_NAME.db.tar.gz.sig" "$REPO_NAME.db.sig" || \
+                die "db sig symlink failed in $dir"
+        fi
         if [[ -f "$REPO_NAME.files.tar.gz" ]]; then
             ln -sfn "$REPO_NAME.files.tar.gz" "$REPO_NAME.files" || \
                 die "files symlink failed in $dir"
+        fi
+        if [[ -f "$REPO_NAME.files.tar.gz.sig" ]]; then
+            ln -sfn "$REPO_NAME.files.tar.gz.sig" "$REPO_NAME.files.sig" || \
+                die "files sig symlink failed in $dir"
         fi
         log "repo-add done: $dir"
     )
