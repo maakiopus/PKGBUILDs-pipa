@@ -36,6 +36,7 @@ BASE_DIRS = {
     "pipa-camera-app",
     "pipa-orientation",
     "iio-sensor-proxy",
+    "denial-repo",
 }
 
 # Data files whose edits must rebuild the owning package (and the image)

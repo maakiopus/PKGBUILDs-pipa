@@ -40,6 +40,9 @@ bluez-utils
 bluez-deprecated-tools
 swclock-offset
 
+# Third-party package repositories (pacman repo config + signing key)
+denial-repo
+
 # Networking (nmtui; the ALARM base already ships dhcpcd)
 wpa_supplicant
 networkmanager

@@ -1,0 +1,31 @@
+# Maintainer: Hemanth <maaki@duck.com>
+pkgname=denial-repo
+pkgver=1
+pkgrel=1
+pkgdesc="Denial and Droidloom pacman repositories configuration and signing key"
+arch=('any')
+url="https://denialwm.github.io/denial/"
+license=('custom')
+depends=('pacman')
+install="$pkgname.install"
+source=("denial-repo-key.gpg::https://packages.denialwm.org/denial-repo-key.asc")
+sha512sums=('3ef6b6d7b286d69201094f50128e126075749ab4fe46aeeebd807b2f1f560ef483a8a840fabef4bf7d49b3a070195086a24d2b53b336a9a2b83f8ed5050d8b01')
+
+package() {
+  install -d "$pkgdir/etc/pacman.d"
+  cat > "$pkgdir/etc/pacman.d/denial.conf" <<'EOF'
+[denial]
+SigLevel = Required TrustedOnly
+Server = https://packages.denialwm.org/arch/$arch
+EOF
+  cat > "$pkgdir/etc/pacman.d/droidloom.conf" <<'EOF'
+[droidloom]
+SigLevel = Required
+Server = https://denialwm.github.io/droidloom/$arch
+CacheServer = https://github.com/denialwm/droidloom/releases/download/packages
+EOF
+  chmod 644 "$pkgdir/etc/pacman.d/denial.conf" "$pkgdir/etc/pacman.d/droidloom.conf"
+
+  install -Dm644 "$srcdir/denial-repo-key.gpg" \
+    "$pkgdir/usr/share/pacman/keyrings/denial-repo.gpg"
+}
