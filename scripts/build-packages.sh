@@ -366,6 +366,11 @@ cp "$PACMAN_BASE_CONF" "$PACMAN_CONF"
 
 pacman-key --init >/dev/null
 pacman-key --populate archlinuxarm >/dev/null
+pipa_key_fpr="$(gpg --batch --show-keys --with-colons "$SRC_DIR/scripts/pipa-alarm.gpg" | \
+    awk -F: '$1 == "fpr" { print $10; exit }')"
+[[ -n "$pipa_key_fpr" ]] || die "could not read pipa-alarm key fingerprint"
+pacman-key --add "$SRC_DIR/scripts/pipa-alarm.gpg" >/dev/null
+pacman-key --lsign-key "$pipa_key_fpr" >/dev/null
 
 pacman -Syu --noconfirm --needed --disable-sandbox \
     base-devel git meson ninja cmake python python-mako glslang \
