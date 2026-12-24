@@ -176,7 +176,11 @@ jobs:
 
       - name: Back up packages to GitHub releases
         if: env.HAS_TOKEN == 'true'
+        continue-on-error: true
         working-directory: ${{ env.SEED_DIR }}
+        env:
+          GH_TOKEN: ${{ secrets.PIPA_ALARM_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           if [[ -s "$OUT_DIR/.build-failures" ]]; then
