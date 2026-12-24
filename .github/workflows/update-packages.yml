@@ -56,13 +56,14 @@ jobs:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       HAS_TOKEN: ${{ secrets.PIPA_ALARM_TOKEN != '' }}
       HAS_DEPLOY: ${{ secrets.DEPLOY_SSH_KEY != '' }}
+      HAS_GPG_KEY: ${{ secrets.PIPA_GPG_PRIVATE_KEY != '' }}
 
     steps:
       - name: Bootstrap container tooling
         run: |
           pacman-key --init >/dev/null
           pacman-key --populate archlinuxarm >/dev/null
-          pacman -Syu --noconfirm --needed --disable-sandbox git curl tar rsync openssh github-cli
+          pacman -Syu --noconfirm --needed --disable-sandbox git curl tar rsync openssh github-cli gnupg
 
       - name: Checkout PKGBUILDs
         uses: actions/checkout@v4
@@ -87,6 +88,36 @@ jobs:
           path: ${{ env.CCACHE_DIR }}
           key: ccache-${{ runner.arch }}-${{ github.sha }}
           restore-keys: ccache-${{ runner.arch }}-
+
+      - name: Require repo signing key for publish
+        if: env.HAS_TOKEN == 'true'
+        run: |
+          if [[ "$HAS_GPG_KEY" != "true" ]]; then
+            echo "::error::PIPA_GPG_PRIVATE_KEY secret is required to sign the repo db for publish"
+            exit 1
+          fi
+
+      - name: Import repo signing key
+        if: env.HAS_GPG_KEY == 'true'
+        env:
+          PIPA_GPG_PRIVATE_KEY: ${{ secrets.PIPA_GPG_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.gnupg
+          printf '%s' "$PIPA_GPG_PRIVATE_KEY" | gpg --batch --import
+          key="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" { print $10; exit }')"
+          test -n "$key"
+          expected="$(gpg --batch --show-keys --with-colons "$SRC_DIR/scripts/pipa-alarm.gpg" | awk -F: '$1 == "fpr" { print $10; exit }')"
+          test -n "$expected"
+          if [[ "$key" != "$expected" ]]; then
+            echo "::error::PIPA_GPG_PRIVATE_KEY fingerprint mismatch: got $key expected $expected"
+            exit 1
+          fi
+          if ! printf 'probe\n' | gpg --batch --pinentry-mode error -u "$key" --detach-sign --armor >/dev/null; then
+            echo "::error::PIPA_GPG_PRIVATE_KEY cannot sign non-interactively (passphrase-protected?)"
+            exit 1
+          fi
+          echo "REPO_SIGN_KEY=$key" >> "$GITHUB_ENV"
 
       - name: Build packages
         working-directory: ${{ env.SRC_DIR }}

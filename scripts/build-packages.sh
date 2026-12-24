@@ -76,7 +76,13 @@ rebuild_db() {
         cd "$dir"
         compgen -G './*.pkg.tar.*' > /dev/null || return 0
         log "repo-add: $dir"
-        repo-add "$REPO_NAME.db.tar.gz" ./*.pkg.tar.* || die "repo-add failed in $dir"
+        local repo_add_args
+        if [[ -n "${REPO_SIGN_KEY:-}" ]]; then
+            repo_add_args=(-s -k "$REPO_SIGN_KEY" "$REPO_NAME.db.tar.gz")
+        else
+            repo_add_args=("$REPO_NAME.db.tar.gz")
+        fi
+        repo-add "${repo_add_args[@]}" ./*.pkg.tar.* || die "repo-add failed in $dir"
         ln -sfn "$REPO_NAME.db.tar.gz" "$REPO_NAME.db" || die "db symlink failed in $dir"
         if [[ -f "$REPO_NAME.db.tar.gz.sig" ]]; then
             ln -sfn "$REPO_NAME.db.tar.gz.sig" "$REPO_NAME.db.sig" || \
