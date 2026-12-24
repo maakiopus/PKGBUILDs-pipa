@@ -1,6 +1,6 @@
 # Maintainer: Hemanth <maaki@duck.com>
 pkgname=proton-cachyos
-_tag=cachyos-11.0-20261203-slr
+_tag=cachyos-11.0-20261204-slr
 _srctag=${_tag#cachyos-}
 _ver=${_srctag%-slr}
 _major=${_ver%%.*}
@@ -18,7 +18,7 @@ source=("https://github.com/CachyOS/proton-cachyos/releases/download/${_tag}/${_
 	'compatibilitytool.vdf.in'
 	'toolmanifest.vdf'
 	'proton-arm-shim')
-sha512sums=('23c1b311835114ebeb75f01d57b4816a8abac0902026a6123b6675b52bf73aaa0ca03f47b81ac82f2a5fe76c12e3a635a79ecc2440466a067ea6641339a48e5b'
+sha512sums=('56600ade06596c9d49f399cedfa3af2201ad8f577198556264ed57bd084a4bf888d79f441d27fbc9e98bea24a33945380b713b5316e8b025e5d4c61d18a4ab84'
 	'1094773152c8582d9492f7a38d55bfff6018150ff8e94fea28300a056b1c1c652858949473e22405a8105e865fcc6ec185521f4df5ab01f2bbf1f896a9c5f1a3'
 	'854b6a725d03286d89002bce81a3571a8ce98f2c49cfb8c68a29da500fadea306bd1f22307ca36113cfdfc3035a8f226c763c620b1b45e87d32c941b04f08628'
 	'0ad956054d174407ee2130613dd646330e2f1f2a3a28b22961ff33084fcf83979647968cb5027996851b3774c804f7befccc7abbcce0a436b588bdce382b118c')

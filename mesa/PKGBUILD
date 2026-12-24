@@ -3,7 +3,7 @@
 # The package supersedes ALARM's mesa and vulkan-freedreno, so dependents keep resolving
 # 'mesa'/'vulkan-freedreno' without pulling a second copy of the same libraries.
 pkgname=mesa-pipa
-pkgver=26.3.2
+pkgver=26.3.3
 _srcver=${pkgver}
 # differs from pkgver only for RCs: the tarball keeps the hyphen makepkg forbids in pkgver
 pkgrel=1
@@ -37,7 +37,7 @@ options=(!lto)
 source=("https://archive.mesa3d.org/mesa-${_srcver}.tar.xz"
         '0011-tu-z-mutable-ubwc.patch'
         '0012-tu-z-mutable-ubwc-copy-format.patch')
-sha512sums=('5310730e3f3e4b8c258667dc0d38cb363da9ba29898ab20f47616e229817ca023ba6b2e660abf4392f72911e3211320d36ead699d09a615b3316060cbfd3b31a'
+sha512sums=('cdf57f90f9bec7e9d6480cbce6f449652916c48ff5279cea79ebda1c0e373f5e83044c73fe54555ef36e4a5bfa37ba8864b91726e10d3005a30003c7b6b7760d'
             'ce9a05825c4008e851935d9e88c63823ff42359bc836bd9ffeced934d35a6be626256bd946a6ec8659aa5eb88a805aae76971da26251fb7eea1407ed78fbbcdb'
             '985c2e1b549a7d967130a0e8e469e3b9854f84e06f51d23e0fd092eeb1c4813ddae691aa6560f1dc773b70a2ba7cc511d3868cdf166325ecded47a3039155af9')
 
