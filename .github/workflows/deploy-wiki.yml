@@ -21,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install mdbook
-        run: pacman -Syu --noconfirm --needed --disable-sandbox mdbook rsync openssh
+        run: pacman -Syu --noconfirm --needed --disable-sandbox mdbook rsync openssh git
       - name: Build
         run: mdbook build docs
       - name: Deploy
