@@ -1,0 +1,18 @@
+post_install() {
+	_teto_boot_cfg
+}
+
+post_upgrade() {
+	_teto_boot_cfg
+}
+
+_teto_boot_cfg() {
+	if [[ -f /boot/teto/teto.cfg ]]; then
+		return 0
+	fi
+	mkdir -p /boot/teto
+	if [[ -f /usr/share/teto-boot/teto.cfg ]]; then
+		cp /usr/share/teto-boot/teto.cfg /boot/teto/teto.cfg
+		echo "Created /boot/teto/teto.cfg"
+	fi
+}

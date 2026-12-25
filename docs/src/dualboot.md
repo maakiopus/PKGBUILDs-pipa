@@ -11,8 +11,9 @@ it needs no extra bootloader and is easy to undo. Other approaches:
 
 - U-Boot as a secondary bootloader, providing UEFI and a boot menu (used by
   Nura/postmarketOS)
-- domin746826's boot selector: <https://t.me/pipa_mainline/57486>
-- other bootloaders and selectors discussed in the pipa groups
+- teto (`teto-boot`): bootloader on `boot_b` with a menu for Android and Linux.
+  See [teto bootloader](#teto-bootloader) below.
+- other bootloaders discussed in the pipa groups
 
 > **Warning:** Repartitioning erases all data on the device. Back up first. If a
 > command fails, stop and ask in
@@ -251,3 +252,38 @@ fastboot flash partition:4 gpt_both4.bin
 ```
 
 For deeper recovery, see [EDL recovery](edl.md).
+
+## teto bootloader
+
+`teto-boot` installs the teto menu on `boot_b`. Android stays on slot A.
+Linux kernels stay in `/boot` on the `arch_rootfs` volume. teto reads
+`/boot/teto/teto.cfg`, then `/boot/Image`, `/boot/initramfs.img` and the
+pipa DTB.
+
+1. Install the package and confirm `/boot/teto/teto.cfg` exists:
+
+```bash
+sudo pacman -S teto-boot pipa-kernel-hooks
+```
+
+2. Keep a copy of the current Linux `boot.img` if slot B still holds it.
+3. From the tablet, flash teto to `boot_b`:
+
+```bash
+sudo teto-flash-bootloader
+```
+
+   Or from fastboot: `fastboot flash boot_b /usr/lib/teto-boot/teto_bootloader.img`
+
+4. Set the active slot to `_b` and reboot. The menu selects Android or Arch
+   Linux. A Linux boot adds `bootloader=teto` to the kernel command line.
+
+After that, kernel updates refresh `/boot/Image` and related files.
+`flashkernel.sh` does not rebuild `boot.img` and does not write `boot_a` or
+`boot_b`, so teto on `boot_b` stays in place. Edit `/boot/cmdline.txt` as
+usual; teto reads that file on the next boot.
+
+Until the first reboot through teto, `/proc/cmdline` does not contain
+`bootloader=teto`. In that window `flashkernel.sh` still uses the slot-flash
+path, so do not run it against `boot_b` after flashing teto and before
+rebooting.

@@ -1,0 +1,4 @@
+pkg/
+src/
+*.pkg.tar.*
+pipa_utils/

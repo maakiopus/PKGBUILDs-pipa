@@ -1,12 +1,15 @@
 pkgname=device-xiaomi-pipa
 pkgdesc="Package containing configurations for Xiaomi Pad 6"
 pkgver=3
-pkgrel=30
+pkgrel=31
 url="https://github.com/maakiopus/PKGBUILDs-pipa"
 license=('MIT')
 arch=('aarch64')
 install='device-xiaomi-pipa.install'
-optdepends=('sddm: Wayland greeter configuration')
+optdepends=(
+	'sddm: Wayland greeter configuration'
+	'teto-boot: teto bootloader on boot_b'
+)
 depends=(
 	'bootmac'
 	'hexagonrpcd'

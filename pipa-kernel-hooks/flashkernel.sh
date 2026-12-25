@@ -1,5 +1,54 @@
 #!/bin/bash
 
+# teto keeps the bootloader on boot_b. Do not rebuild or flash boot.img.
+if grep -qw "bootloader=teto" /proc/cmdline; then
+	IMAGE_FILE="/boot/Image"
+	DTB_FILE="/boot/dtbs/qcom/sm8250-xiaomi-pipa.dtb"
+	INITRD_FILE="/boot/initramfs.img"
+	CFG_FILE="/boot/teto/teto.cfg"
+	TEMPLATE="/usr/share/teto-boot/teto.cfg"
+
+	if [[ ! -s "$IMAGE_FILE" ]]; then
+		echo "Error: $IMAGE_FILE does not exist or is empty."
+		exit 1
+	fi
+	if [[ ! -s "$DTB_FILE" ]]; then
+		echo "Error: $DTB_FILE does not exist or is empty."
+		exit 1
+	fi
+	if [[ ! -s "$INITRD_FILE" ]]; then
+		echo "Error: $INITRD_FILE does not exist or is empty."
+		exit 1
+	fi
+
+	mkdir -p /boot/teto
+	if [[ ! -f "$CFG_FILE" ]]; then
+		if [[ -f "$TEMPLATE" ]]; then
+			cp "$TEMPLATE" "$CFG_FILE"
+		else
+			cat > "$CFG_FILE" <<'EOF'
+default arch
+timeout 0
+
+entry android
+  title Android
+
+entry arch
+  title Arch Linux
+  kernel LABEL=arch_rootfs:/boot/Image
+  initrd LABEL=arch_rootfs:/boot/initramfs.img
+  dtb    LABEL=arch_rootfs:/boot/dtbs/qcom/sm8250-xiaomi-pipa.dtb
+  cmdline LABEL=arch_rootfs:/boot/cmdline.txt
+EOF
+		fi
+		echo "Created $CFG_FILE"
+	fi
+
+	sync
+	echo "teto: kernel files stay in /boot; boot_a/boot_b left untouched"
+	exit 0
+fi
+
 # Paths to files
 IMAGE_FILE="/boot/Image.gz"
 DTB_FILE="/boot/dtbs/qcom/sm8250-xiaomi-pipa.dtb"
