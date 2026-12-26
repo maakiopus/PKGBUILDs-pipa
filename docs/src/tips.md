@@ -141,21 +141,69 @@ Firefox and Chromium-based browsers. It does not work for Flatpak browsers.
 
 ## Gaming and x86 software
 
-`box64` and `mangohud-git` are available in this repository, but they are old.
-For newer builds, see [Pocknix](https://github.com/shuuri-labs/pocknix-os),
-which provides packages tuned to the SoC and Linux.
+Native ARM64 Steam, ARM64 Proton builds, FEX emulation, and Turnip are packaged
+directly in `pipa-alarm`:
 
-To use its repositories, add this to `/etc/pacman.conf`:
-
-```ini
-[pocknix]
-SigLevel = Required DatabaseOptional
-Server = https://pocknix.shuuri.net/repo/v2/sm8250
-
-[pocknix-shared]
-SigLevel = Required DatabaseOptional
-Server = https://pocknix.shuuri.net/repo/v2/shared
+```bash
+sudo pacman -S steam proton-ge proton-cachyos proton-arm fex-emu fex-rootfs
 ```
+
+Optional packages for per-game tweaks, compositing, overlays, and newer Turnip:
+
+```bash
+sudo pacman -S steam-game-launch gamescope mangohud turnip-pipa
+```
+
+### Steam and Proton
+
+- **First launch**: Running `steam` invokes `steam-arm-install` if the client is
+  not yet in `~/.local/share/Steam/steamrtarm64`. It downloads Valve's ARM64
+  runtime and client and bootstraps under Xvfb, which can take several minutes.
+- **Display**: Steam requires an X11/XWayland `DISPLAY`. `steam` auto-detects
+  the active `/tmp/.X11-unix/X*` socket when launched from an app grid without
+  `DISPLAY` set.
+- **Proton selection**: `proton-ge` (`Proton-GE ... (ARM64)`) and
+  `proton-cachyos` (`Proton-CachyOS ... (ARM64)`) install to
+  `/usr/share/steam/compatibilitytools.d/`. The `proton-arm-prep.service` user
+  unit automatically symlinks them into
+  `~/.local/share/Steam/compatibilitytools.d/` (or run `proton-arm-prep` once).
+  Enable one in Steam under **Properties → Compatibility → Force the use of a
+  specific Steam Play compatibility tool**.
+- **CPU pinning**: `steam` sources `/usr/lib/steam-arm/steam-env` automatically,
+  pinning games to the SM8250 big cores (`4,5,6,7`, mask `0xf0`) via
+  `STEAM_LAUNCH_WRAPPER_AFFINITY_LIST`, `WINE_CPU_TOPOLOGY`, and
+  `PROTON_CPU_TOPOLOGY`.
+
+### FEX x86/x86-64 emulation
+
+`fex-emu` and `fex-rootfs` provide `/usr/share/fex-emu/RootFS/ArchLinux.sqsh`
+and use `squashfuse` in userspace. Run standalone x86_64 binaries or an x86_64
+shell directly with:
+
+```bash
+FEX /bin/uname -a
+FEXBash
+```
+
+> **Note:** `proton-arm-guestos.service` (which mounts `ArchLinux.sqsh` at
+> `/usr/share/guestos/fex-mesa` via kernel `mount -t squashfs`) currently fails
+> on `linux-pipa` because `CONFIG_SQUASHFS_ZSTD` is not enabled in the kernel.
+> Standalone `FEX` and `FEXBash` use `squashfuse` and are unaffected.
+
+### Per-game launch options
+
+With `steam-game-launch` installed, set a game's Steam launch options to:
+
+```
+steam-arm-game-launch %command%
+```
+
+It reads `/etc/steam-arm/game-tweaks.json` and `/usr/share/proton-arm/fex-profiles.json`
+for per-game FEX profiles (`default`, `fast`, `compatible`), Turnip driver
+overrides, and environment variables.
+
+Older `box64` and `mangohud-git` packages are also still available in the
+repository.
 
 ## Further reading
 
