@@ -3,7 +3,7 @@
 
 pkgname=teto-boot
 pkgver=0.2.1
-pkgrel=1
+pkgrel=2
 pkgdesc="teto bootloader for Xiaomi Pad 6 (boot_b)"
 arch=('aarch64')
 url="https://github.com/domin746826/pipa_utils"
@@ -39,11 +39,14 @@ prepare() {
 }
 
 build() {
-	local cc=gcc
+	local cc=aarch64-linux-gnu-gcc objcopy=llvm-objcopy objdump=llvm-objdump
 	if [[ ${CARCH} != aarch64 ]]; then
 		cc=aarch64-linux-gnu-gcc
+		objcopy=aarch64-linux-gnu-objcopy
+		objdump=aarch64-linux-gnu-objdump
 	fi
-	make -C "$srcdir/pipa_utils/teto_bootloader" CC="$cc"
+	make -C "$srcdir/pipa_utils/teto_bootloader" \
+		CC="$cc" OBJCOPY="$objcopy" OBJDUMP="$objdump"
 }
 
 package() {
