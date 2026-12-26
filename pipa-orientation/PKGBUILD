@@ -1,7 +1,7 @@
 # Maintainer: Maaki
 pkgname=pipa-orientation
 pkgver=0.1.0
-pkgrel=5
+pkgrel=9
 pkgdesc="Display-orientation manager for pipa audio channels and camera transforms"
 url="https://github.com/maakiopus/PKGBUILDs-pipa"
 license=('MIT')
@@ -17,8 +17,19 @@ depends=(
 	'wayland'
 	'wireplumber'
 )
+optdepends=(
+	'gstreamer: PIPA_CAMERA_UPRIGHT camera bridge'
+	'gst-plugin-pipewire: PIPA_CAMERA_UPRIGHT camera bridge'
+	'gst-plugins-base: PIPA_CAMERA_UPRIGHT camera bridge'
+	'gst-plugins-good: PIPA_CAMERA_UPRIGHT camera bridge (videoflip, v4l2sink)'
+	'v4l2loopback-dkms: optional V4L2 fallback for Electron/Chromium apps'
+	'v4l-utils: inspect the V4L2 fallback devices'
+)
 makedepends=(
 	'clang'
+	'gcc'
+	'gst-plugins-base'
+	'gstreamer'
 	'pkgconf'
 	'rust'
 )
@@ -26,12 +37,14 @@ source=(
 	'Cargo.toml'
 	'Cargo.lock'
 	'main.rs'
+	'pipa-camera-upright.c'
 	'pipa-orientation.service'
 )
 sha512sums=(
 	'db3b55ece393fc7cb2d1cccf032fa9089daee31ddafc4f731e8658ff9d3f115f8ff3dfe2a8cc715cb43fb58604bf986718510569192d098be5c23b1415cf5a82'
 	'f460686c9b8100e45062425c87ad48acfc4d1349ed7e8ad91e5bcd4cba02d3be08845488b4eea6670dfed4bd6fea22862b32d1491e8b7422b5665805bf2e8b74'
-	'd2f2d5c4a09c1b094fd8f891f004446182f211243db8f4f953c8838143874136a2c5bdb91ffb18c0172d26ab0bb12c0722542cd66b86c3c4c25bcc21e9a3957f'
+	'745a1d529fb6fd1366555319bbaf586573fcc8842fdc338150544b9978e92fa94f49007b9fe1baa99582ccfc5eaae81cb2a0cd18a8cca8f2ed14673fb5476b4a'
+	'0953c85261bb175d3d1839d07ee168e12c1a3726b785e5c883c8f6cbddc8718669a0cec339475246b378eff097c3c97de578ee5a19bd78d5de67386230567ab4'
 	'73f83da727a0866d566c10c244ab40d5f9f86cdaccc7553e50c77cac1ee1e28fd45ac17ff0b24c1c8fe33194cb66dcecc0fe91c8dfb6c536fe29ab4de9b4388c'
 )
 
@@ -43,6 +56,8 @@ prepare() {
 build() {
 	cd "$srcdir"
 	cargo build --release --locked --frozen --offline
+	gcc -O2 -Wall -Wextra -o pipa-camera-upright pipa-camera-upright.c \
+		$(pkg-config --cflags --libs gstreamer-1.0 gstreamer-app-1.0 gstreamer-app-1.0)
 }
 
 check() {
@@ -53,6 +68,8 @@ check() {
 package() {
 	install -Dm755 "$srcdir/target/release/pipa-orientation" \
 		"$pkgdir/usr/bin/pipa-orientation"
+	install -Dm755 "$srcdir/pipa-camera-upright" \
+		"$pkgdir/usr/bin/pipa-camera-upright"
 	install -Dm644 "$srcdir/pipa-orientation.service" \
 		"$pkgdir/usr/lib/systemd/user/pipa-orientation.service"
 }
