@@ -82,6 +82,35 @@ jobs:
           path: seed
           fetch-depth: 1
 
+      # Git rejects files over 100 MB, so packages like fex-rootfs (~1.1 GB)
+      # and proton-* (~400 MB) never enter the git seed above. Fill the seed
+      # from the published server (additive only; build-packages.sh prunes
+      # whatever is stale), or a selective run would drop them from the repo.
+      - name: Seed large packages from package server
+        if: env.HAS_DEPLOY == 'true'
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${DEPLOY_HOST:-}" ]]; then
+            echo "::warning::DEPLOY_HOST is unset; large packages cannot be seeded"
+            exit 0
+          fi
+          ssh_dir="${HOME:-/root}/.ssh"
+          install -d -m700 "$ssh_dir"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$ssh_dir/id_deploy"
+          chmod 600 "$ssh_dir/id_deploy"
+          ssh-keyscan -H "$DEPLOY_HOST" > "$ssh_dir/known_hosts" 2>/dev/null
+          if [[ ! -s "$ssh_dir/known_hosts" ]]; then
+            echo "::error::ssh-keyscan failed for $DEPLOY_HOST"
+            exit 1
+          fi
+          mkdir -p "$REPO_DIR"
+          rsync -a -e "ssh -i $ssh_dir/id_deploy -o IdentitiesOnly=yes -o UserKnownHostsFile=$ssh_dir/known_hosts" \
+            "$DEPLOY_USER@$DEPLOY_HOST:repo/" "$REPO_DIR"/
+
       - name: Restore ccache
         uses: actions/cache@v4
         with:
@@ -129,7 +158,19 @@ jobs:
           set -euo pipefail
           mkdir -p "$REPO_DIR"
           find "$REPO_DIR" -maxdepth 1 -type f -name '*.pkg.tar.*' -delete
-          cp -a "$OUT_DIR"/*.pkg.tar.xz "$REPO_DIR"/
+          # Ship .sig files too: devices use SigLevel = Required, and a
+          # missing .sig fails the whole -Syu transaction with a 404.
+          find "$OUT_DIR" -maxdepth 1 -type f \
+            \( -name '*.pkg.tar.xz' -o -name '*.pkg.tar.xz.sig' \) \
+            -exec cp -a {} "$REPO_DIR"/ \;
+          if [[ "$HAS_TOKEN" == "true" ]]; then
+            missing=0
+            for f in "$REPO_DIR"/*.pkg.tar.xz; do
+              [[ -e "$f" ]] || continue
+              [[ -e "$f.sig" ]] || { echo "::error::unsigned package: $(basename "$f")"; missing=$((missing + 1)); }
+            done
+            [[ "$missing" -eq 0 ]] || { echo "::error::$missing unsigned package(s); refusing to publish"; exit 1; }
+          fi
           for ext in db db.sig db.tar.gz db.tar.gz.sig files files.sig files.tar.gz files.tar.gz.sig; do
             if [[ -e "$OUT_DIR/$REPO_NAME.$ext" ]]; then
               cp -a "$OUT_DIR/$REPO_NAME.$ext" "$REPO_DIR"/
@@ -142,7 +183,7 @@ jobs:
           # GitHub artifact paths reject ':' (package epochs like 1:5.86...).
           mkdir -p "$OUT_DIR/upload"
           find "$OUT_DIR" -maxdepth 1 -type f \
-            \( -name '*.pkg.tar.xz' -o -name "$REPO_NAME.db.tar.gz" \
+            \( -name '*.pkg.tar.xz' -o -name '*.pkg.tar.xz.sig' -o -name "$REPO_NAME.db.tar.gz" \
                -o -name "$REPO_NAME.db.tar.gz.sig" \
                -o -name "$REPO_NAME.files.tar.gz" \
                -o -name "$REPO_NAME.files.tar.gz.sig" \) -print0 |

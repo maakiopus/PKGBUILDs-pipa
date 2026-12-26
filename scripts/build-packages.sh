@@ -125,6 +125,26 @@ remove_artifacts_by_name() {
     done
 }
 
+# Drop artifacts whose pkgname no PKGBUILD here produces (plus their .sig).
+# Downloaded build inputs named *.pkg.tar.zst (fex sysroots) match package
+# globs and would otherwise enter the db referencing files we never ship.
+prune_unwanted() {
+    local dir="$1" artifact pkgname
+    [[ ${#WANTED[@]} -gt 0 ]] || return 0
+    for artifact in "$dir"/*.pkg.tar.*; do
+        [[ -e "$artifact" ]] || continue
+        case "$artifact" in
+            *.sig) continue ;;
+        esac
+        pkgname="$(tar -xOf "$artifact" .PKGINFO 2>/dev/null | \
+            sed -nE 's/^pkgname = //p' | head -1 || true)"
+        if [[ -n "$pkgname" && -z "${WANTED[$pkgname]:-}" ]]; then
+            rm -f "$artifact" "$artifact.sig"
+            log "Removed unlisted package $pkgname"
+        fi
+    done
+}
+
 [[ -d "$SRC_DIR" ]] || die "SRC_DIR does not exist: $SRC_DIR"
 [[ -f "$ORDER_FILE" ]] || die "order file not found: $ORDER_FILE"
 mkdir -p "$OUT_DIR" /usr/local/etc
@@ -297,17 +317,7 @@ if [[ "$have_base" -eq 1 ]]; then
 fi
 
 # Remove published artifacts that no PKGBUILD in this repo produces.
-if [[ ${#WANTED[@]} -gt 0 ]]; then
-    for artifact in "$OUT_DIR"/*.pkg.tar.*; do
-        [[ -e "$artifact" ]] || continue
-        pkgname="$(tar -xOf "$artifact" .PKGINFO 2>/dev/null | \
-            sed -nE 's/^pkgname = //p' | head -1 || true)"
-        if [[ -n "$pkgname" && -z "${WANTED[$pkgname]:-}" ]]; then
-            rm -f "$artifact"
-            log "Removed unlisted package $pkgname"
-        fi
-    done
-fi
+prune_unwanted "$OUT_DIR"
 
 # Rebuild the database from scratch. Every artifact is in $OUT_DIR (seed copy
 # plus freshly built packages), so the old database must go first:
@@ -518,7 +528,10 @@ for name in "${PACKAGES[@]}"; do
             old_name="${old_name//[\" ]/}"
             [[ -n "$old_name" ]] && remove_artifacts_by_name "$OUT_DIR" "$old_name"
         done
-        for artifact in "$pkgdir"/*.pkg.tar.*; do
+        # PKGEXT is forced to .pkg.tar.xz, so only collect that. Other
+        # *.pkg.tar.* files in $pkgdir are downloaded build inputs (the fex
+        # x86_64 sysroot tarballs), not products of this build.
+        for artifact in "$pkgdir"/*.pkg.tar.xz; do
             [[ -e "$artifact" ]] || continue
             mv -f "$artifact" "$OUT_DIR"/
             log "  -> $(basename "$artifact")"
@@ -533,6 +546,29 @@ for name in "${PACKAGES[@]}"; do
     fi
     rm -rf "$pkgdir"
 done
+
+# ---------------------------------------------------------------------------
+# Prune again after the build loop, then sign. Devices require package
+# signatures (SigLevel = Required), but makepkg runs with !sign, so every
+# staged package without a .sig gets one here.
+# ---------------------------------------------------------------------------
+prune_unwanted "$OUT_DIR"
+
+if [[ -n "${REPO_SIGN_KEY:-}" ]]; then
+    signed=0
+    for artifact in "$OUT_DIR"/*.pkg.tar.xz; do
+        [[ -e "$artifact" ]] || continue
+        if [[ ! -e "$artifact.sig" ]]; then
+            gpg --batch --yes --pinentry-mode error -u "$REPO_SIGN_KEY" \
+                --detach-sign --output "$artifact.sig" "$artifact" || \
+                die "failed to sign $artifact"
+            signed=$((signed + 1))
+        fi
+    done
+    log "Signed $signed package(s)"
+else
+    log "WARNING: REPO_SIGN_KEY unset; packages left unsigned"
+fi
 
 # ---------------------------------------------------------------------------
 # Refresh the pacman database from the staged artifacts.
