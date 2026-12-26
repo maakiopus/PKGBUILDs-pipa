@@ -39,16 +39,21 @@ log() { printf '==> %s\n' "$*"; }
 # A push can land while the previous run is still publishing. For pushes, diff
 # from the source commit recorded in the published package repo so no change is
 # skipped. Manual workflow_dispatch base_sha overrides must be honored as given.
-published_msg="$(git -C "$SEED_DIR" log -1 --format=%s 2>/dev/null || true)"
-if [[ "$EVENT_NAME" == 'push' && -n "$BASE_SHA" && "$published_msg" == *'@'* ]]; then
-    published_sha="${published_msg##*@}"
-    published_sha="${published_sha%% *}"
-    if [[ ${#published_sha} -ge 7 ]] &&
-       git -C "$SRC_DIR" cat-file -e "${published_sha}^{commit}" 2>/dev/null &&
-       git -C "$SRC_DIR" merge-base --is-ancestor "$published_sha" HEAD; then
-        log "Base from last published repo: ${published_sha:0:12} (push base was ${BASE_SHA:0:12})"
-        BASE_SHA="$published_sha"
+published_sha=""
+if [[ -f "$SEED_DIR/repo/published-sha" ]]; then
+    published_sha="$(tr -d '[:space:]' < "$SEED_DIR/repo/published-sha")"
+else
+    published_msg="$(git -C "$SEED_DIR" log -1 --format=%s 2>/dev/null || true)"
+    if [[ "$published_msg" == *'@'* ]]; then
+        published_sha="${published_msg##*@}"
+        published_sha="${published_sha%% *}"
     fi
+fi
+if [[ "$EVENT_NAME" == 'push' && -n "$BASE_SHA" && ${#published_sha} -ge 7 ]] &&
+   git -C "$SRC_DIR" cat-file -e "${published_sha}^{commit}" 2>/dev/null &&
+   git -C "$SRC_DIR" merge-base --is-ancestor "$published_sha" HEAD; then
+    log "Base from last published repo: ${published_sha:0:12} (push base was ${BASE_SHA:0:12})"
+    BASE_SHA="$published_sha"
 fi
 
 # makepkg resolves dependencies from the published repo checkout, so that

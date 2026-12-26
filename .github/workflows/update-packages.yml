@@ -77,11 +77,36 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$REPO_DIR"
-          if gh release view packages-backup >/dev/null 2>&1; then
-            if [[ "$(gh release view packages-backup --json assets --jq '.assets | length')" -gt 0 ]]; then
+          if count="$(gh release view packages-backup --json assets --jq '.assets | length' 2>&1)"; then
+            if [[ "$count" -gt 0 ]]; then
               gh release download packages-backup --dir "$REPO_DIR" --clobber
             fi
+          elif [[ "$count" == *"release not found"* ]] || [[ "$count" == *"Not Found"* ]]; then
+            echo "No existing packages-backup release; starting with empty seed"
+          else
+            echo "::error::Failed to query packages-backup release: $count"
+            exit 1
           fi
+          # GitHub Releases sanitizes ':' to '.' in uploaded asset names, which
+          # breaks epoch-versioned filenames (e.g. 1:1.6.12 -> 1.1.6.12). Restore
+          # ':' from .PKGINFO so build-packages.sh matches published versions.
+          for f in "$REPO_DIR"/*.pkg.tar.*; do
+            [[ -e "$f" ]] || continue
+            [[ "$f" == *.sig ]] && continue
+            pkginfo="$(tar -xOf "$f" .PKGINFO 2>/dev/null || true)"
+            pkgname="$(printf '%s\n' "$pkginfo" | sed -nE 's/^pkgname = //p' | head -1)"
+            pkgver="$(printf '%s\n' "$pkginfo" | sed -nE 's/^pkgver = //p' | head -1)"
+            [[ "$pkgver" == *:* ]] || continue
+            sanitized="${pkgver//:/\.}"
+            base="$(basename "$f")"
+            expected_prefix="${pkgname}-${sanitized}-"
+            canonical_prefix="${pkgname}-${pkgver}-"
+            if [[ "$base" == "$expected_prefix"* ]]; then
+              new_base="${canonical_prefix}${base#"$expected_prefix"}"
+              mv -f "$f" "$REPO_DIR/$new_base"
+              [[ -e "$f.sig" ]] && mv -f "$f.sig" "$REPO_DIR/$new_base.sig"
+            fi
+          done
 
       - name: Restore ccache
         uses: actions/cache@v4
@@ -148,6 +173,9 @@ jobs:
               cp -a "$OUT_DIR/$REPO_NAME.$ext" "$REPO_DIR"/
             fi
           done
+          if [[ ! -s "$OUT_DIR/.build-failures" ]]; then
+            printf '%s\n' "$GITHUB_SHA" > "$REPO_DIR/published-sha"
+          fi
 
       - name: Prepare upload-safe artifacts
         run: |
@@ -208,12 +236,18 @@ jobs:
           tag=packages-backup
           gh release view "$tag" >/dev/null 2>&1 || \
             gh release create "$tag" --title 'Package Releases' --notes ''
+          declare -A expected_assets=()
+          for f in "$REPO_DIR"/*; do
+            [[ -e "$f" || -L "$f" ]] || continue
+            b="$(basename "$f")"
+            expected_assets["${b//:/\.}"]=1
+          done
           while read -r asset; do
             [[ -n "$asset" ]] || continue
-            [[ -e "$REPO_DIR/$asset" ]] || gh release delete-asset "$tag" "$asset" --yes
+            [[ -n "${expected_assets[$asset]:-}" ]] || gh release delete-asset "$tag" "$asset" --yes
           done < <(gh release view "$tag" --json assets --jq '.assets[].name')
           find "$REPO_DIR" -maxdepth 1 \( -type f -o -type l \) -print0 | \
-            xargs -0 gh release upload "$tag" --clobber
+            xargs -0 -r gh release upload "$tag" --clobber
 
       - name: Warn when token is missing
         if: env.HAS_TOKEN != 'true'
