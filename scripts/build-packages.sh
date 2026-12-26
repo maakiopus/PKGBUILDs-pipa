@@ -39,16 +39,21 @@ log() { printf '==> %s\n' "$*"; }
 # A push can land while the previous run is still publishing. For pushes, diff
 # from the source commit recorded in the published package repo so no change is
 # skipped. Manual workflow_dispatch base_sha overrides must be honored as given.
-published_msg="$(git -C "$SEED_DIR" log -1 --format=%s 2>/dev/null || true)"
-if [[ "$EVENT_NAME" == 'push' && -n "$BASE_SHA" && "$published_msg" == *'@'* ]]; then
-    published_sha="${published_msg##*@}"
-    published_sha="${published_sha%% *}"
-    if [[ ${#published_sha} -ge 7 ]] &&
-       git -C "$SRC_DIR" cat-file -e "${published_sha}^{commit}" 2>/dev/null &&
-       git -C "$SRC_DIR" merge-base --is-ancestor "$published_sha" HEAD; then
-        log "Base from last published repo: ${published_sha:0:12} (push base was ${BASE_SHA:0:12})"
-        BASE_SHA="$published_sha"
+published_sha=""
+if [[ -f "$SEED_DIR/repo/published-sha" ]]; then
+    published_sha="$(tr -d '[:space:]' < "$SEED_DIR/repo/published-sha")"
+else
+    published_msg="$(git -C "$SEED_DIR" log -1 --format=%s 2>/dev/null || true)"
+    if [[ "$published_msg" == *'@'* ]]; then
+        published_sha="${published_msg##*@}"
+        published_sha="${published_sha%% *}"
     fi
+fi
+if [[ "$EVENT_NAME" == 'push' && -n "$BASE_SHA" && ${#published_sha} -ge 7 ]] &&
+   git -C "$SRC_DIR" cat-file -e "${published_sha}^{commit}" 2>/dev/null &&
+   git -C "$SRC_DIR" merge-base --is-ancestor "$published_sha" HEAD; then
+    log "Base from last published repo: ${published_sha:0:12} (push base was ${BASE_SHA:0:12})"
+    BASE_SHA="$published_sha"
 fi
 
 # makepkg resolves dependencies from the published repo checkout, so that
@@ -176,14 +181,28 @@ while IFS= read -r raw; do
 done < "$ORDER_FILE"
 log "Validated build order: ${PACKAGES[*]}"
 
+# Ensure the unprivileged builder user exists early so PKGBUILD evaluation
+# never runs as root.
+id -u "$BUILD_USER" >/dev/null 2>&1 || useradd -m -s /bin/bash "$BUILD_USER"
+
+read_pkg_versions() {
+    local pkgbuild="$1"
+    if [[ "$(id -u)" -eq 0 ]]; then
+        runuser -u "$BUILD_USER" -- python3 "$SRC_DIR/scripts/package-versions.py" "$pkgbuild"
+    else
+        python3 "$SRC_DIR/scripts/package-versions.py" "$pkgbuild"
+    fi
+}
+
 # Every package name the source tree intends to publish. Anything published
 # outside this set is stale and gets removed below.
 declare -A WANTED=()
 if [[ -f "$SRC_DIR/scripts/package-versions.py" ]]; then
     for name in "${PACKAGES[@]}"; do
+        versions="$(read_pkg_versions "$SRC_DIR/$name/PKGBUILD")"
         while IFS=' ' read -r pkg_name _; do
             [[ -n "$pkg_name" ]] && WANTED["$pkg_name"]=1
-        done < <(python3 "$SRC_DIR/scripts/package-versions.py" "$SRC_DIR/$name/PKGBUILD")
+        done <<< "$versions"
     done
 fi
 if [[ -f "$SRC_DIR/scripts/keep-packages.txt" ]]; then
@@ -217,6 +236,7 @@ else
     if [[ -f "$SRC_DIR/scripts/package-versions.py" ]]; then
         for name in "${PACKAGES[@]}"; do
             [[ -n "${REBUILD[$name]:-}" ]] && continue
+            versions="$(read_pkg_versions "$SRC_DIR/$name/PKGBUILD")"
             while IFS=' ' read -r pkg_name ver_rel; do
                 [[ -n "$pkg_name" ]] || continue
                 if ! compgen -G "$SEED_DIR/repo/$pkg_name-$ver_rel-*.pkg.tar.*" > /dev/null; then
@@ -224,7 +244,7 @@ else
                     REBUILD["$name"]=1
                     break
                 fi
-            done < <(python3 "$SRC_DIR/scripts/package-versions.py" "$SRC_DIR/$name/PKGBUILD")
+            done <<< "$versions"
         done
     fi
 
@@ -470,7 +490,6 @@ MAKEFLAGS="-j$(nproc)"
 SRCDEST="$BUILD_ROOT/sources"
 EOF
 
-id -u "$BUILD_USER" >/dev/null 2>&1 || useradd -m -s /bin/bash "$BUILD_USER"
 install -d -m 755 /etc/sudoers.d
 printf '%s ALL=(root) NOPASSWD: %s\n' "$BUILD_USER" "$PACMAN_WRAPPER" > /etc/sudoers.d/"$BUILD_USER"
 chmod 440 /etc/sudoers.d/"$BUILD_USER"
@@ -507,9 +526,8 @@ for name in "${PACKAGES[@]}"; do
     # Hide old versions from dependency resolution while building. Keep the
     # staged copy as a fallback: if the rebuild fails, the published artifact
     # must stay available instead of disappearing from the repo.
-    mapfile -t old_names < <(
-        python3 "$SRC_DIR/scripts/package-versions.py" "$srcdir/PKGBUILD" | awk '{print $1}'
-    )
+    versions="$(read_pkg_versions "$srcdir/PKGBUILD")"
+    mapfile -t old_names < <(printf '%s\n' "$versions" | awk '{print $1}')
     for old_name in "${old_names[@]}"; do
         [[ -n "$old_name" ]] && remove_artifacts_by_name "$SEED_DIR/repo" "$old_name"
     done
