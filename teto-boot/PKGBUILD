@@ -2,8 +2,8 @@
 # Contributor: Dominik Sitarski (domin746826) <dsitarski3@gmail.com>
 
 pkgname=teto-boot
-pkgver=0.2.1
-pkgrel=3
+pkgver=0.3.0
+pkgrel=1
 pkgdesc="teto bootloader for Xiaomi Pad 6 (boot_b)"
 arch=('aarch64')
 url="https://github.com/domin746826/pipa_utils"
@@ -13,7 +13,7 @@ optdepends=('linux-pipa: kernel, initramfs, DTB and cmdline under /boot')
 install=teto-boot.install
 backup=('boot/teto/teto.cfg')
 source=(
-	"pipa_utils::git+https://github.com/domin746826/pipa_utils.git#commit=4902e05d56915bd3bf233384d8ff401230f59fc3"
+	"pipa_utils::git+https://github.com/domin746826/pipa_utils.git#commit=d897c221e93a00b0bd1cfe117a029a53be0e0e21"
 	"teto.cfg"
 	"teto-flash-bootloader"
 	"teto-boot.install"
