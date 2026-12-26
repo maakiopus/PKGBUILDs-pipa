@@ -12,6 +12,7 @@ firmware-xiaomi-pipa
 linux-pipa                    # requires: firmware-xiaomi-pipa
 linux-pipa-dev                # requires: firmware-xiaomi-pipa
 mkbootimg-pipa
+teto-boot                     # requires: mkbootimg-pipa
 qbootctl
 swclock-offset
 hexagonrpcd                   # requires: linux-pipa

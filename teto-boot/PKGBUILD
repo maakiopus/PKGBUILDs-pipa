@@ -1,0 +1,60 @@
+# Maintainer: Hemanth <maaki@duck.com>
+# Contributor: Dominik Sitarski (domin746826) <dsitarski3@gmail.com>
+
+pkgname=teto-boot
+pkgver=0.2.1
+pkgrel=1
+pkgdesc="teto bootloader for Xiaomi Pad 6 (boot_b)"
+arch=('aarch64')
+url="https://github.com/domin746826/pipa_utils"
+license=('GPL-3.0-or-later')
+makedepends=('git' 'gcc' 'make' 'python' 'python-pillow' 'mkbootimg')
+optdepends=('linux-pipa: kernel, initramfs, DTB and cmdline under /boot')
+install=teto-boot.install
+backup=('boot/teto/teto.cfg')
+source=(
+	"pipa_utils::git+https://github.com/domin746826/pipa_utils.git#commit=4902e05d56915bd3bf233384d8ff401230f59fc3"
+	"teto.cfg"
+	"teto-flash-bootloader"
+	"teto-boot.install"
+)
+sha512sums=(
+	'SKIP'
+	'd45f318d782470e678ba041150cc4f6a5169a54884767f380bade22829c97b1cba7dc17c8ef5fa91a2b3021412cea155de1b1546ea1af5538ee0c693547554bf'
+	'428bef602e4e191a341dec67d14dd02ccc22252f3cbf7c11f3385c9c22ee22d857bf2d670f5fec993c496ecfc9cf073a7be2546c9d1f221d3413e4d873e1522a'
+	'5659f355223d252a46645ceadf5f8f0358f3ccb6e1e408854541d268af3b2514cd0e474eaff0bde2b23a8388a50b6a8cac65b6cd3d13ca7a910326b0e729e8e9'
+)
+
+prepare() {
+	cd "$srcdir/pipa_utils/teto_bootloader"
+
+	# Device and CI ship mkbootimg-pipa as mkbootimg_pipa, not mkbootimg.
+	if ! command -v mkbootimg >/dev/null && command -v mkbootimg_pipa >/dev/null; then
+		sed -i 's/\bmkbootimg\b/mkbootimg_pipa/' Makefile
+	fi
+	# Makefile inspects the image with unpack_bootimg; skip if the tool is absent.
+	if ! command -v unpack_bootimg >/dev/null; then
+		sed -i '/unpack_bootimg/d' Makefile
+	fi
+}
+
+build() {
+	local cc=gcc
+	if [[ ${CARCH} != aarch64 ]]; then
+		cc=aarch64-linux-gnu-gcc
+	fi
+	make -C "$srcdir/pipa_utils/teto_bootloader" CC="$cc"
+}
+
+package() {
+	install -Dm644 "$srcdir/pipa_utils/teto_bootloader/teto_bootloader.img" \
+		"$pkgdir/usr/lib/teto-boot/teto_bootloader.img"
+	install -Dm644 "$srcdir/teto.cfg" \
+		"$pkgdir/usr/share/teto-boot/teto.cfg"
+	install -Dm644 "$srcdir/teto.cfg" \
+		"$pkgdir/boot/teto/teto.cfg"
+	install -Dm755 "$srcdir/teto-flash-bootloader" \
+		"$pkgdir/usr/bin/teto-flash-bootloader"
+	install -Dm644 "$srcdir/pipa_utils/LICENSE" \
+		"$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

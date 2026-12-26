@@ -111,6 +111,10 @@ the kernel changes.
 - Force a slot: write `a` or `b` into `/boot/.autoflash`
 - Check the active slot: `sudo qbootctl -a`
 
+If the system booted through teto (`bootloader=teto` in `/proc/cmdline`),
+`flashkernel.sh` leaves `boot_a` and `boot_b` alone and keeps
+`/boot/teto/teto.cfg` in place. See [Dual boot](dualboot.md).
+
 The recommended dual-boot layout is Android on slot A and Linux on slot B. In
 that layout, forcing `a` writes the Linux boot image over Android's, so do it
 deliberately. Other layouts are possible; check which slot Android uses first.

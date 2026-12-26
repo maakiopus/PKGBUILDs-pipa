@@ -50,7 +50,9 @@ video=DSI-1:panel_orientation=right_side_up
 | `left_side_up` | Landscape, other direction |
 | `upside_down` | Upside down |
 
-After editing, run `sudo flashkernel.sh` and reboot.
+After editing, run `sudo flashkernel.sh` and reboot. With teto
+(`bootloader=teto`), that command does not flash a boot slot; teto reads
+`/boot/cmdline.txt` on the next boot.
 
 The text console is separate: `fbcon=rotate:N` (0 normal, 1 90°, 2 180°,
 3 270°).
