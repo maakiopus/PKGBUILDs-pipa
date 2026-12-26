@@ -48,9 +48,6 @@ jobs:
       OUT_DIR: ${{ github.workspace }}/out
       REPO_DIR: ${{ github.workspace }}/seed/repo
       REPO_NAME: pipa-alarm
-      # Publish target in pipa-alarm: same name as the source branch.
-      # Schedule/dispatch run on the default branch, so that stays main.
-      TARGET_BRANCH: ${{ github.ref_name }}
       EVENT_NAME: ${{ github.event_name }}
       BASE_SHA: ${{ inputs.base_sha || github.event.before }}
       CCACHE_DIR: ${{ github.workspace }}/.ccache
@@ -71,16 +68,20 @@ jobs:
           path: src
           fetch-depth: 0
 
-      # Always start from pipa-alarm main. Test branches only replace the
-      # package set; they never carry commits over from main or other tests.
-      - name: Checkout published package repo (main base)
-        uses: actions/checkout@v4
-        with:
-          repository: maakiopus/pipa-alarm
-          token: ${{ secrets.PIPA_ALARM_TOKEN || github.token }}
-          ref: main
-          path: seed
-          fetch-depth: 1
+      # The GitHub release ("Package Releases") is the source of truth for
+      # the previous package set. pipa-alarm is kept only for backward compat.
+      - name: Seed packages from GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.PIPA_ALARM_TOKEN || github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$REPO_DIR"
+          if gh release view packages-backup >/dev/null 2>&1; then
+            if [[ "$(gh release view packages-backup --json assets --jq '.assets | length')" -gt 0 ]]; then
+              gh release download packages-backup --dir "$REPO_DIR" --clobber
+            fi
+          fi
 
       - name: Restore ccache
         uses: actions/cache@v4
@@ -169,32 +170,6 @@ jobs:
           path: ${{ env.OUT_DIR }}/upload/*
           if-no-files-found: error
 
-      - name: Commit and push package repo
-        if: env.HAS_TOKEN == 'true'
-        # The git repo rejects files over 100 MB; the server and releases
-        # are the real publish targets, so a rejected push is not fatal.
-        continue-on-error: true
-        working-directory: ${{ env.SEED_DIR }}
-        run: |
-          set -euo pipefail
-          if [[ -s "$OUT_DIR/.build-failures" ]]; then
-            echo 'Not publishing because package builds failed'
-            exit 0
-          fi
-          echo "Publishing to pipa-alarm branch: $TARGET_BRANCH"
-          git config user.name 'pipa-ci[bot]'
-          git config user.email 'pipa-ci@users.noreply.github.com'
-          git add -A repo
-          git diff --cached --quiet && { echo 'No package changes'; exit 0; }
-          git commit -m "ci: update packages from ${GITHUB_REPOSITORY}@${GITHUB_SHA:0:12} (${TARGET_BRANCH}) [skip ci]"
-          if [[ "$TARGET_BRANCH" == 'main' ]]; then
-            git push origin HEAD:main
-          else
-            # Branch is rebuilt from main every run, so it diverges from the
-            # previous test publish by design. Replace it, never touch main.
-            git push --force origin "HEAD:refs/heads/$TARGET_BRANCH"
-          fi
-
       - name: Deploy to micra
         if: env.HAS_TOKEN == 'true' && env.HAS_DEPLOY == 'true'
         env:
@@ -219,23 +194,20 @@ jobs:
           rsync -a --delete -e "ssh -i $ssh_dir/id_deploy -o IdentitiesOnly=yes -o UserKnownHostsFile=$ssh_dir/known_hosts" \
             "$REPO_DIR/" "$DEPLOY_USER@$DEPLOY_HOST:repo/"
 
-      - name: Back up packages to GitHub releases
+      - name: Publish packages to GitHub Releases
         if: env.HAS_TOKEN == 'true'
-        continue-on-error: true
-        working-directory: ${{ env.SEED_DIR }}
         env:
           GH_TOKEN: ${{ secrets.PIPA_ALARM_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           if [[ -s "$OUT_DIR/.build-failures" ]]; then
-            echo 'Not backing up because package builds failed'
+            echo 'Not publishing because package builds failed'
             exit 0
           fi
           tag=packages-backup
           gh release view "$tag" >/dev/null 2>&1 || \
-            gh release create "$tag" --title 'Package repository backup' \
-              --notes 'Automated backup of the pipa-alarm package repository.'
+            gh release create "$tag" --title 'Package Releases' --notes ''
           while read -r asset; do
             [[ -n "$asset" ]] || continue
             [[ -e "$REPO_DIR/$asset" ]] || gh release delete-asset "$tag" "$asset" --yes
