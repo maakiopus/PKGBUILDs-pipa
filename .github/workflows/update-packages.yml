@@ -133,6 +133,15 @@ jobs:
           for sig in "$OUT_DIR"/*.pkg.tar.xz.sig; do
             [[ -e "$sig" ]] && cp -a "$sig" "$REPO_DIR"/
           done
+          # Devices use SigLevel = Required; never publish an unsigned package.
+          if [[ "$HAS_TOKEN" == "true" ]]; then
+            missing=0
+            for f in "$REPO_DIR"/*.pkg.tar.xz; do
+              [[ -e "$f" ]] || continue
+              [[ -e "$f.sig" ]] || { echo "::error::unsigned package: $(basename "$f")"; missing=$((missing + 1)); }
+            done
+            [[ "$missing" -eq 0 ]] || { echo "::error::$missing unsigned package(s); refusing to publish"; exit 1; }
+          fi
           for ext in db db.sig db.tar.gz db.tar.gz.sig files files.sig files.tar.gz files.tar.gz.sig; do
             if [[ -e "$OUT_DIR/$REPO_NAME.$ext" ]]; then
               cp -a "$OUT_DIR/$REPO_NAME.$ext" "$REPO_DIR"/
@@ -145,7 +154,7 @@ jobs:
           # GitHub artifact paths reject ':' (package epochs like 1:5.86...).
           mkdir -p "$OUT_DIR/upload"
           find "$OUT_DIR" -maxdepth 1 -type f \
-            \( -name '*.pkg.tar.xz' -o -name "$REPO_NAME.db.tar.gz" \
+            \( -name '*.pkg.tar.xz' -o -name '*.pkg.tar.xz.sig' -o -name "$REPO_NAME.db.tar.gz" \
                -o -name "$REPO_NAME.db.tar.gz.sig" \
                -o -name "$REPO_NAME.files.tar.gz" \
                -o -name "$REPO_NAME.files.tar.gz.sig" \) -print0 |
