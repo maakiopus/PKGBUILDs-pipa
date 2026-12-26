@@ -74,7 +74,15 @@ rebuild_db() {
     clear_db "$dir"
     (
         cd "$dir"
-        compgen -G './*.pkg.tar.*' > /dev/null || return 0
+        local -a packages=()
+        local artifact
+        for artifact in ./*.pkg.tar.*; do
+            [[ -e "$artifact" ]] || continue
+            # repo-add errors on .sig files and leaves the DB unmodified.
+            [[ "$artifact" != *.sig ]] || continue
+            packages+=("$artifact")
+        done
+        (( ${#packages[@]} )) || return 0
         log "repo-add: $dir"
         local repo_add_args
         if [[ -n "${REPO_SIGN_KEY:-}" ]]; then
@@ -82,7 +90,7 @@ rebuild_db() {
         else
             repo_add_args=("$REPO_NAME.db.tar.gz")
         fi
-        repo-add "${repo_add_args[@]}" ./*.pkg.tar.* || die "repo-add failed in $dir"
+        repo-add "${repo_add_args[@]}" "${packages[@]}" || die "repo-add failed in $dir"
         ln -sfn "$REPO_NAME.db.tar.gz" "$REPO_NAME.db" || die "db symlink failed in $dir"
         if [[ -f "$REPO_NAME.db.tar.gz.sig" ]]; then
             ln -sfn "$REPO_NAME.db.tar.gz.sig" "$REPO_NAME.db.sig" || \
@@ -120,7 +128,7 @@ remove_artifacts_by_name() {
         pkgname="$(tar -xOf "$artifact" .PKGINFO 2>/dev/null | \
             sed -nE 's/^pkgname = //p' | head -1 || true)"
         if [[ "$pkgname" == "$wanted" ]]; then
-            rm -f "$artifact"
+            rm -f "$artifact" "$artifact.sig"
         fi
     done
 }
@@ -272,8 +280,8 @@ if [[ -f "$SRC_DIR/scripts/removed-packages.py" ]]; then
         for artifact in "$OUT_DIR"/*.pkg.tar.*; do
             [[ -e "$artifact" ]] || continue
             pkgname="$(tar -xOf "$artifact" .PKGINFO 2>/dev/null | \
-                sed -nE 's/^pkgname = //p' | head -1)"
-            [[ "$pkgname" == "$old_name" ]] && rm -f "$artifact"
+                sed -nE 's/^pkgname = //p' | head -1 || true)"
+            [[ "$pkgname" == "$old_name" ]] && rm -f "$artifact" "$artifact.sig"
         done
     done < <(python3 "$SRC_DIR/scripts/removed-packages.py" "$SRC_DIR")
 fi
@@ -303,7 +311,7 @@ if [[ ${#WANTED[@]} -gt 0 ]]; then
         pkgname="$(tar -xOf "$artifact" .PKGINFO 2>/dev/null | \
             sed -nE 's/^pkgname = //p' | head -1 || true)"
         if [[ -n "$pkgname" && -z "${WANTED[$pkgname]:-}" ]]; then
-            rm -f "$artifact"
+            rm -f "$artifact" "$artifact.sig"
             log "Removed unlisted package $pkgname"
         fi
     done
@@ -456,6 +464,10 @@ PKGEXT=".pkg.tar.xz"
 BUILDENV=(!distcc color ccache check !sign)
 CCACHE_DIR="$CCACHE_DIR"
 MAKEFLAGS="-j$(nproc)"
+# SRCDEST defaults to the build dir, so noextract sources (the fexsysroot
+# *.pkg.tar.zst) land beside the built packages and get published as if they
+# were repo artifacts. Keep downloads in their own directory.
+SRCDEST="$BUILD_ROOT/sources"
 EOF
 
 id -u "$BUILD_USER" >/dev/null 2>&1 || useradd -m -s /bin/bash "$BUILD_USER"
@@ -464,7 +476,7 @@ printf '%s ALL=(root) NOPASSWD: %s\n' "$BUILD_USER" "$PACMAN_WRAPPER" > /etc/sud
 chmod 440 /etc/sudoers.d/"$BUILD_USER"
 
 rm -rf "$BUILD_ROOT"
-mkdir -p "$BUILD_ROOT"
+mkdir -p "$BUILD_ROOT" "$BUILD_ROOT/sources"
 mkdir -p "$CCACHE_DIR"
 chown -R "$BUILD_USER":"$BUILD_USER" "$BUILD_ROOT" "$OUT_DIR" "$CCACHE_DIR"
 
@@ -533,6 +545,19 @@ for name in "${PACKAGES[@]}"; do
     fi
     rm -rf "$pkgdir"
 done
+
+# ---------------------------------------------------------------------------
+# Sign every published artifact. makepkg builds with !sign, but clients use
+# SigLevel = Required, so each package needs a .sig next to it.
+# ---------------------------------------------------------------------------
+if [[ -n "${REPO_SIGN_KEY:-}" ]]; then
+    for artifact in "$OUT_DIR"/*.pkg.tar.xz; do
+        [[ -e "$artifact" ]] || continue
+        [[ -f "$artifact.sig" ]] && continue
+        gpg --batch --yes --detach-sign -u "$REPO_SIGN_KEY" "$artifact" ||
+            die "failed to sign $(basename "$artifact")"
+    done
+fi
 
 # ---------------------------------------------------------------------------
 # Refresh the pacman database from the staged artifacts.
