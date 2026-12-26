@@ -2,17 +2,16 @@
 
 pkgname=steam
 pkgver=0.1.0
-pkgrel=3
+pkgrel=4
 pkgdesc="Valve's native ARM64 Steam client installer and desktop launcher"
 arch=('aarch64')
 url="https://github.com/maakiopus/pipa-alarm"
 license=('GPL-2.0-or-later')
-depends=('bash' 'python' 'curl' 'tar')
+depends=('bash' 'python' 'curl' 'tar' 'lsof')
 optdepends=('gtk2: file dialogs and the legacy GTK UI'
             'gdk-pixbuf2: image loading'
             'openal: game audio'
             'libcups: printing'
-            'lsof: diagnostics'
             'noto-fonts: UI fonts'
             'noto-fonts-cjk: CJK fonts'
             'noto-fonts-emoji: emoji fonts'
