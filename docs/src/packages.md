@@ -32,9 +32,8 @@ sudo pacman -Syu
 `-Syu`, not `-Sy`. Syncing only the database and then installing a package is a
 partial upgrade, which is a common way to break an Arch system.
 
-The `SigLevel` is `Optional`, matching the repository's current signing setup.
-Treat the repository as any other third-party source: it can change the
-system.
+The repository is signed (`SigLevel = Required DatabaseRequired`). Treat it as
+any other third-party source: it can change the system.
 
 > **Warning:** Some packages are highly device-specific, especially the
 > kernels (`linux-pipa`, `linux-pipa-dev`) and the firmware packages.

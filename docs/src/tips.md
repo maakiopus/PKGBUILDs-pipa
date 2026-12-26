@@ -141,14 +141,13 @@ Firefox and Chromium-based browsers. It does not work for Flatpak browsers.
 
 ## Gaming and x86 software
 
-Native ARM64 Steam, ARM64 Proton builds, FEX emulation, and Turnip are packaged
-directly in `pipa-alarm`:
+Native ARM64 Steam, Proton, FEX, and Turnip are packaged in `pipa-alarm`:
 
 ```bash
 sudo pacman -S steam proton-ge proton-cachyos proton-arm fex-emu fex-rootfs
 ```
 
-Optional packages for per-game tweaks, compositing, overlays, and newer Turnip:
+Optional:
 
 ```bash
 sudo pacman -S steam-game-launch gamescope mangohud turnip-pipa
@@ -156,54 +155,40 @@ sudo pacman -S steam-game-launch gamescope mangohud turnip-pipa
 
 ### Steam and Proton
 
-- **First launch**: Running `steam` invokes `steam-arm-install` if the client is
-  not yet in `~/.local/share/Steam/steamrtarm64`. It downloads Valve's ARM64
-  runtime and client and bootstraps under Xvfb, which can take several minutes.
-- **Display**: Steam requires an X11/XWayland `DISPLAY`. `steam` auto-detects
-  the active `/tmp/.X11-unix/X*` socket when launched from an app grid without
-  `DISPLAY` set.
-- **Proton selection**: `proton-ge` (`Proton-GE ... (ARM64)`) and
-  `proton-cachyos` (`Proton-CachyOS ... (ARM64)`) install to
-  `/usr/share/steam/compatibilitytools.d/`. The `proton-arm-prep.service` user
-  unit automatically symlinks them into
-  `~/.local/share/Steam/compatibilitytools.d/` (or run `proton-arm-prep` once).
-  Enable one in Steam under **Properties → Compatibility → Force the use of a
-  specific Steam Play compatibility tool**.
-- **CPU pinning**: `steam` sources `/usr/lib/steam-arm/steam-env` automatically,
-  pinning games to the SM8250 big cores (`4,5,6,7`, mask `0xf0`) via
-  `STEAM_LAUNCH_WRAPPER_AFFINITY_LIST`, `WINE_CPU_TOPOLOGY`, and
-  `PROTON_CPU_TOPOLOGY`.
+- **First run**: `steam` runs `steam-arm-install` to fetch Valve's ARM64
+  runtime/client into `~/.local/share/Steam/steamrtarm64` and bootstrap under
+  Xvfb (takes a few minutes).
+- **Display**: `steam` requires X11/XWayland and auto-detects `/tmp/.X11-unix/X*`
+  when `DISPLAY` is unset.
+- **Proton**: `proton-arm-prep.service` symlinks `proton-ge` and
+  `proton-cachyos` into `~/.local/share/Steam/compatibilitytools.d/` (or run
+  `proton-arm-prep` once). Enable per game under **Properties → Compatibility**.
+- **CPU pinning**: `steam` sources `/usr/lib/steam-arm/steam-env` to pin games
+  to SM8250 big cores (`4,5,6,7`, mask `0xf0`).
 
-### FEX x86/x86-64 emulation
+### FEX emulation
 
-`fex-emu` and `fex-rootfs` provide `/usr/share/fex-emu/RootFS/ArchLinux.sqsh`
-and use `squashfuse` in userspace. Run standalone x86_64 binaries or an x86_64
-shell directly with:
+Run standalone x86_64 binaries or an x86_64 shell via `squashfuse`:
 
 ```bash
 FEX /bin/uname -a
 FEXBash
 ```
 
-> **Note:** `proton-arm-guestos.service` (which mounts `ArchLinux.sqsh` at
-> `/usr/share/guestos/fex-mesa` via kernel `mount -t squashfs`) currently fails
-> on `linux-pipa` because `CONFIG_SQUASHFS_ZSTD` is not enabled in the kernel.
-> Standalone `FEX` and `FEXBash` use `squashfuse` and are unaffected.
+> **Note:** `proton-arm-guestos.service` (kernel `mount -t squashfs` for
+> `/usr/share/guestos/fex-mesa`) currently fails on `linux-pipa` because
+> `CONFIG_SQUASHFS_ZSTD` is disabled. Standalone `FEX` and `FEXBash` work.
 
 ### Per-game launch options
 
-With `steam-game-launch` installed, set a game's Steam launch options to:
+With `steam-game-launch`, set a game's launch options to:
 
 ```
 steam-arm-game-launch %command%
 ```
 
-It reads `/etc/steam-arm/game-tweaks.json` and `/usr/share/proton-arm/fex-profiles.json`
-for per-game FEX profiles (`default`, `fast`, `compatible`), Turnip driver
-overrides, and environment variables.
-
-Older `box64` and `mangohud-git` packages are also still available in the
-repository.
+Reads `/etc/steam-arm/game-tweaks.json` and `/usr/share/proton-arm/fex-profiles.json`
+for FEX profiles (`default`, `fast`, `compatible`), Turnip overrides, and env vars.
 
 ## Further reading
 

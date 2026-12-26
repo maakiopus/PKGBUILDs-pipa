@@ -5,7 +5,7 @@
 > **Note:** The image boots with a default root account: user `root`, password
 > `root`. Change it right after the first login.
 
-## Log in
+## 1. Log in
 
 Connect a USB keyboard (or the Xiaomi keyboard) and boot. A getty is started on
 `tty1`. Log in as `root` with the password `root`, then change it:
@@ -16,7 +16,7 @@ passwd
 
 The `alarm` account is locked.
 
-## Grow the root filesystem
+## 2. Grow the root filesystem
 
 The image is smaller than the partition. Resize it once:
 
@@ -25,7 +25,7 @@ resize2fs /dev/disk/by-label/arch_rootfs
 df -h /
 ```
 
-## Network
+## 3. Network
 
 NetworkManager is preinstalled. Use `nmtui` for network configuration:
 
@@ -50,7 +50,7 @@ ping -c1 1.1.1.1
 
 Stop `dhcpcd` before starting NetworkManager: `systemctl disable --now dhcpcd`.
 
-## Time
+## 4. Set the time
 
 pipa's RTC is not writable, so the image uses `swclock-offset`. After the first
 network connection, wait approximately 15 seconds for NTP to set the clock.
@@ -66,7 +66,7 @@ sudo timedatectl set-ntp true
 `timedatectl` shows the current time, time zone and NTP state. pacman rejects an
 obviously incorrect date.
 
-## Keyring and update
+## 5. Initialize the keyring and update
 
 ```bash
 pacman-key --init
@@ -77,7 +77,50 @@ pacman -Syu
 The base image already includes the pipa-alarm repository in
 `/etc/pacman.conf`.
 
-## Create a user
+## 6. Add the teto boot menu (recommended, dual-boot only)
+
+If you installed Linux alongside Android (slot B), install teto now. It adds a
+boot menu for choosing Android or Linux. Skip this step for single-boot installs.
+
+1. Install teto and the kernel hooks:
+
+   ```bash
+   sudo pacman -S teto-boot pipa-kernel-hooks
+   ```
+
+2. Check that the Linux files teto will load are present:
+
+   ```bash
+   ls -l /boot/Image /boot/initramfs.img \
+     /boot/dtbs/qcom/sm8250-xiaomi-pipa.dtb /boot/cmdline.txt
+   ```
+
+3. Back up the current `boot.img`, then flash teto to `boot_b` (the command asks
+   for confirmation):
+
+   ```bash
+   sudo teto-flash-bootloader
+   ```
+
+4. On the tablet, reboot to fastboot: power off, then hold **Volume Down + Power**.
+   Then, from the connected computer, set slot B active and reboot:
+
+   ```bash
+   fastboot set_active b
+   fastboot reboot
+   ```
+
+   The teto menu appears. Select Android or Arch Linux. If it does not appear,
+   select slot A from fastboot and check the backup before trying again.
+
+   > **Note:** Use fastboot to activate slot B. Older `qbootctl` versions have
+   > corrupted the GPT; do not use it for this step.
+
+After the first Linux boot through teto, `/proc/cmdline` contains
+`bootloader=teto`. Do not run `flashkernel.sh` after flashing teto but before
+that first reboot through its menu.
+
+## 7. Create a user
 
 ```bash
 useradd -m -G wheel,video,render,input,audio -s /bin/bash yourname
@@ -86,7 +129,7 @@ pacman -S sudo
 visudo   # uncomment: %wheel ALL=(ALL:ALL) ALL
 ```
 
-## Desktop environment
+## 8. Install a desktop environment
 
 The image is a console system. Install a desktop environment if desired, for
 example:
@@ -100,21 +143,13 @@ pacman -S gnome gnome-extra gdm
 On a tablet, display rotation, the on-screen keyboard and touch-friendly
 scaling are relevant. See [Tips and tricks](tips.md).
 
-## Kernel updates
+## 9. Kernel updates
 
-`pipa-kernel-hooks` rebuilds `boot.img` and writes it to the active slot when
-the kernel changes.
+`pipa-kernel-hooks` (installed with `device-xiaomi-pipa`) handles boot image
+updates automatically when the kernel changes.
 
-- Default: the hook reports the change and takes no action. Flash manually
-  with `sudo /usr/bin/flashkernel.sh`.
-- Automatic: `sudo touch /boot/.autoflash`
-- Force a slot: write `a` or `b` into `/boot/.autoflash`
-- Check the active slot: `sudo qbootctl -a`
-
-If the system booted through teto (`bootloader=teto` in `/proc/cmdline`),
-`flashkernel.sh` leaves `boot_a` and `boot_b` alone and keeps
-`/boot/teto/teto.cfg` in place. See [Dual boot](dualboot.md).
-
-The recommended dual-boot layout is Android on slot A and Linux on slot B. In
-that layout, forcing `a` writes the Linux boot image over Android's, so do it
-deliberately. Other layouts are possible; check which slot Android uses first.
+- With teto (`bootloader=teto` in `/proc/cmdline`): hooks update `/boot/Image`,
+  initramfs, and DTB in place and leave both boot slots alone.
+- Without teto: hooks flash the active slot. Default is manual
+  (`sudo /usr/bin/flashkernel.sh`); enable automatic flashing with
+  `sudo touch /boot/.autoflash` (or write `a`/`b` to force a slot).
