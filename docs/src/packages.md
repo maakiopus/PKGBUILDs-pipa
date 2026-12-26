@@ -32,9 +32,8 @@ sudo pacman -Syu
 `-Syu`, not `-Sy`. Syncing only the database and then installing a package is a
 partial upgrade, which is a common way to break an Arch system.
 
-The `SigLevel` is `Optional`, matching the repository's current signing setup.
-Treat the repository as any other third-party source: it can change the
-system.
+The repository is signed (`SigLevel = Required DatabaseRequired`). Treat it as
+any other third-party source: it can change the system.
 
 > **Warning:** Some packages are highly device-specific, especially the
 > kernels (`linux-pipa`, `linux-pipa-dev`) and the firmware packages.
@@ -63,7 +62,13 @@ system.
 - `pipa-orientation`
 - `qcom-va-driver`: hardware video decoding
 - `bankstown`
-- `widevine`, `box64`, `mangohud-git`, `llvm-mingw`
+- `widevine`, `box64`, `mangohud`, `mangohud-git`, `llvm-mingw`
+- `mesa-pipa`, `turnip-pipa`, `gamescope`: GPU drivers and SteamOS session compositor
+- `fex-emu`, `fex-rootfs`: FEX x86/x86-64 emulator and x86_64 Arch rootfs
+- `steam`, `steam-game-launch`: native ARM64 Steam client installer/launcher and
+  per-game launch wrapper
+- `proton-ge`, `proton-cachyos`, `proton-arm`: ARM64 Proton compatibility tools
+  and ARM Proton plumbing
 
 For missing or outdated packages, open an issue on
 [PKGBUILDs-pipa](https://github.com/maakiopus/PKGBUILDs-pipa) or send a pull request to

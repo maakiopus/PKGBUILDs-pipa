@@ -141,21 +141,54 @@ Firefox and Chromium-based browsers. It does not work for Flatpak browsers.
 
 ## Gaming and x86 software
 
-`box64` and `mangohud-git` are available in this repository, but they are old.
-For newer builds, see [Pocknix](https://github.com/shuuri-labs/pocknix-os),
-which provides packages tuned to the SoC and Linux.
+Native ARM64 Steam, Proton, FEX, and Turnip are packaged in `pipa-alarm`:
 
-To use its repositories, add this to `/etc/pacman.conf`:
-
-```ini
-[pocknix]
-SigLevel = Required DatabaseOptional
-Server = https://pocknix.shuuri.net/repo/v2/sm8250
-
-[pocknix-shared]
-SigLevel = Required DatabaseOptional
-Server = https://pocknix.shuuri.net/repo/v2/shared
+```bash
+sudo pacman -S steam proton-ge proton-cachyos proton-arm fex-emu fex-rootfs
 ```
+
+Optional:
+
+```bash
+sudo pacman -S steam-game-launch gamescope mangohud turnip-pipa
+```
+
+### Steam and Proton
+
+- **First run**: `steam` runs `steam-arm-install` to fetch Valve's ARM64
+  runtime/client into `~/.local/share/Steam/steamrtarm64` and bootstrap under
+  Xvfb (takes a few minutes).
+- **Display**: `steam` requires X11/XWayland and auto-detects `/tmp/.X11-unix/X*`
+  when `DISPLAY` is unset.
+- **Proton**: `proton-arm-prep.service` symlinks `proton-ge` and
+  `proton-cachyos` into `~/.local/share/Steam/compatibilitytools.d/` (or run
+  `proton-arm-prep` once). Enable per game under **Properties → Compatibility**.
+- **CPU pinning**: `steam` sources `/usr/lib/steam-arm/steam-env` to pin games
+  to SM8250 big cores (`4,5,6,7`, mask `0xf0`).
+
+### FEX emulation
+
+Run standalone x86_64 binaries or an x86_64 shell via `squashfuse`:
+
+```bash
+FEX /bin/uname -a
+FEXBash
+```
+
+> **Note:** `proton-arm-guestos.service` (kernel `mount -t squashfs` for
+> `/usr/share/guestos/fex-mesa`) currently fails on `linux-pipa` because
+> `CONFIG_SQUASHFS_ZSTD` is disabled. Standalone `FEX` and `FEXBash` work.
+
+### Per-game launch options
+
+With `steam-game-launch`, set a game's launch options to:
+
+```
+steam-arm-game-launch %command%
+```
+
+Reads `/etc/steam-arm/game-tweaks.json` and `/usr/share/proton-arm/fex-profiles.json`
+for FEX profiles (`default`, `fast`, `compatible`), Turnip overrides, and env vars.
 
 ## Further reading
 

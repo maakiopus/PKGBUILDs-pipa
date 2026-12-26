@@ -6,13 +6,14 @@ This guide uses the recommended layout: Android on slot A and Linux on slot B.
 Either system can be selected at boot. If your slots are swapped, adjust the
 slot letters in the commands below.
 
-There are other ways to dual boot. This guide uses the A/B slot method because
-it needs no extra bootloader and is easy to undo. Other approaches:
+This guide first installs Linux on slot B, so you can switch between Android
+and Linux with `fastboot set_active`. The optional teto boot menu is recommended
+if you want to choose an OS at every boot without switching slots.
 
 - U-Boot as a secondary bootloader, providing UEFI and a boot menu (used by
   Nura/postmarketOS)
-- teto (`teto-boot`): bootloader on `boot_b` with a menu for Android and Linux.
-  See [teto bootloader](#teto-bootloader) below.
+- teto (`teto-boot`): recommended boot menu for Android and Linux. See
+  [Add the teto boot menu](#4-add-the-teto-boot-menu-recommended).
 - other bootloaders discussed in the pipa groups
 
 > **Warning:** Repartitioning erases all data on the device. Back up first. If a
@@ -94,8 +95,10 @@ The prompt changes to `(parted)`.
 print
 ```
 
-Locate the partition named `userdata`. On a stock pipa it is usually the last
-partition, often number 34, and it ends near the total disk size.
+Locate the partition named `userdata`. On a stock pipa it is usually partition
+34, starting at `11.1GB` and ending near the disk size (`253GB` in the example).
+Record its number, start, and end. Stop if these original values differ; do not
+apply the example commands to a different layout.
 
 Example:
 
@@ -110,7 +113,9 @@ repartitioned before. Stop and verify the layout before changing anything.
 
 ### Delete and recreate the partitions
 
-The following example assumes `userdata` is partition 34.
+Only continue if the original `userdata` partition is number 34 and its
+boundaries match the reference layout above. The new split point below is a
+separate choice.
 
 ```text
 rm 34
@@ -120,19 +125,18 @@ Answer `yes` to the in-use warning, then `ignore` when parted reports that the
 kernel could not be informed of the change. Verify that the correct partition
 is being deleted first.
 
-Choose a split point. It is used twice: as the end of Android's `userdata` and
-as the start of the Linux partition.
-
-- `173GB` leaves Linux approximately 80GB
-- `153GB` leaves Linux approximately 100GB
+Choose a split point. It becomes both the end of Android's `userdata` and the
+start of Linux. The example uses `153GB` (about 100GB for Linux). To leave Linux
+about 80GB instead, replace both `153GB` values below with `173GB`.
 
 ```text
 mkpart userdata ext4 11.1GB 153GB
 mkpart linux ext4 153GB 253GB
 ```
 
-Run the commands one at a time and check the values before pressing Enter.
-Overlapping partitions can erase Android or make the device unbootable.
+Run these commands one at a time after confirming the original partition number
+and boundaries match. Check the new values before pressing Enter; overlapping
+partitions can erase Android or make the device unbootable.
 
 Result:
 
@@ -202,31 +206,36 @@ substitute it.
 `set_active b` is required. Flashing `boot_b` does not change which slot the
 bootloader starts.
 
-After the reboot the device boots Linux. Continue with
-[First boot](first-boot.md).
+After the reboot, the device starts Linux directly. Complete
+[First boot](first-boot.md) before adding the recommended teto boot menu.
 
-## 4. Restore Android
+## 4. Add the teto boot menu (recommended)
+
+For dual-boot setups, install teto after completing
+[First boot](first-boot.md#6-add-the-teto-boot-menu-recommended-dual-boot-only).
+It adds a menu for choosing Android or Linux at boot.
+
+## 5. Reverting to Stock
+
+> **Warning:** This restores the stock partition layout and erases all data,
+> including Linux. Continue only if you intend to remove the Linux split.
 
 To return to the stock layout:
 
 1. Download and extract the fastboot ROM. Get it from
    [xmfirmwareupdater](https://xmfirmwareupdater.com/archive/miui/pipa) or
    [miuirom.org](https://miuirom.org/tablets/xiaomi-pad-6).
-2. Open its `images/` directory. It contains `gpt_both0.bin`, the partition
-   table for the main LUN (`sda`).
-3. Restore the GPT:
+2. From the extracted ROM root, run:
 
 ```bash
+cd images
 fastboot flash partition:0 gpt_both0.bin
-```
-
-4. Wipe userdata so that Android does not bootloop on encryption:
-
-```bash
+cd ..
 fastboot -w
+./flash_all.sh
 ```
 
-5. Run `flash_all.sh` (`flash_all.bat` on Windows) from the ROM directory.
+On Windows, run `flash_all.bat` from the ROM root instead.
 
 This also restores the stock partition table, which is required before
 re-locking the bootloader.
@@ -252,38 +261,3 @@ fastboot flash partition:4 gpt_both4.bin
 ```
 
 For deeper recovery, see [EDL recovery](edl.md).
-
-## teto bootloader
-
-`teto-boot` installs the teto menu on `boot_b`. Android stays on slot A.
-Linux kernels stay in `/boot` on the `arch_rootfs` volume. teto reads
-`/boot/teto/teto.cfg`, then `/boot/Image`, `/boot/initramfs.img` and the
-pipa DTB.
-
-1. Install the package and confirm `/boot/teto/teto.cfg` exists:
-
-```bash
-sudo pacman -S teto-boot pipa-kernel-hooks
-```
-
-2. Keep a copy of the current Linux `boot.img` if slot B still holds it.
-3. From the tablet, flash teto to `boot_b`:
-
-```bash
-sudo teto-flash-bootloader
-```
-
-   Or from fastboot: `fastboot flash boot_b /usr/lib/teto-boot/teto_bootloader.img`
-
-4. Set the active slot to `_b` and reboot. The menu selects Android or Arch
-   Linux. A Linux boot adds `bootloader=teto` to the kernel command line.
-
-After that, kernel updates refresh `/boot/Image` and related files.
-`flashkernel.sh` does not rebuild `boot.img` and does not write `boot_a` or
-`boot_b`, so teto on `boot_b` stays in place. Edit `/boot/cmdline.txt` as
-usual; teto reads that file on the next boot.
-
-Until the first reboot through teto, `/proc/cmdline` does not contain
-`bootloader=teto`. In that window `flashkernel.sh` still uses the slot-flash
-path, so do not run it against `boot_b` after flashing teto and before
-rebooting.
