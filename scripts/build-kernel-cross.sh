@@ -106,6 +106,13 @@ for idx in "${!sources[@]}"; do
         name="${entry##*/}"
         url="$entry"
     fi
+    if [[ "$url" == git+* ]]; then
+        [[ -z "$patch_archive_file" && -z "$patch_git_url" ]] || die "multiple patch archives not supported"
+        patch_git_url="${url%%#*}"
+        patch_git_ref="${url#*#}"
+        patch_git_dir="$SRC_DEST/$name"
+        continue
+    fi
     case "$name" in
         *.patch)
             patches+=("$name")
@@ -116,12 +123,6 @@ for idx in "${!sources[@]}"; do
             patch_archive_file="$SRC_DEST/$name"
             patch_archive_url="$url"
             patch_archive_sum="${sums[$idx]}"
-            ;;
-        git+*)
-            [[ -z "$patch_archive_file" && -z "$patch_git_url" ]] || die "multiple patch archives not supported"
-            patch_git_url="${url%%#*}"
-            patch_git_ref="${url#*#}"
-            patch_git_dir="$SRC_DEST/$name"
             ;;
     esac
 done
