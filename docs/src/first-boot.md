@@ -203,6 +203,8 @@ to `/boot/.autoflash`.
 - With teto installed, `flashkernel.sh` keeps `/boot/teto/teto.cfg` in sync with
   the installed kernels. It preserves `timeout`, `pass_fbcon_rotate`, and
   custom entries, and only rewrites its own managed entries when they change.
+  The default config boots the selected entry after `timeout 3` seconds;
+  set `timeout 0` to wait for a key press instead.
 - With `bootloader=teto` in `/proc/cmdline`, hooks never write `boot_a` or
   `boot_b`; teto reads the files from `/boot/<kernel>/` on the next boot.
 - Without teto, hooks build and optionally flash `boot.img` as described above.
