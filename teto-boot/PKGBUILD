@@ -3,7 +3,7 @@
 
 pkgname=teto-boot
 pkgver=0.3.0
-pkgrel=1
+pkgrel=2
 pkgdesc="teto bootloader for Xiaomi Pad 6 (boot_b)"
 arch=('aarch64')
 url="https://github.com/domin746826/pipa_utils"
@@ -20,7 +20,7 @@ source=(
 )
 sha512sums=(
 	'SKIP'
-	'd45f318d782470e678ba041150cc4f6a5169a54884767f380bade22829c97b1cba7dc17c8ef5fa91a2b3021412cea155de1b1546ea1af5538ee0c693547554bf'
+	'c2d101dd919ee03bb7bf7d4e9e8eee31d0545d2caf70d834d609858dfc0b963009b8b23206b448d14b7aced24b479f698280da9913231f8b08e6ce5c7cde7f9e'
 	'428bef602e4e191a341dec67d14dd02ccc22252f3cbf7c11f3385c9c22ee22d857bf2d670f5fec993c496ecfc9cf073a7be2546c9d1f221d3413e4d873e1522a'
 	'5659f355223d252a46645ceadf5f8f0358f3ccb6e1e408854541d268af3b2514cd0e474eaff0bde2b23a8388a50b6a8cac65b6cd3d13ca7a910326b0e729e8e9'
 )
