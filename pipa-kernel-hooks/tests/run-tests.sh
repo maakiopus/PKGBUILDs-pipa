@@ -421,5 +421,38 @@ assert_eq 'stale bare line removed' $'kernel=linux-pipa-dev\nslot=a' "$(<"$PIPA_
 run_hook >/dev/null
 assert_eq 'stale bare line: next run uses new primary' "$(kernel_hash linux-pipa-dev)" "$(cat "$BOOT/boot.img")"
 
+# 17. Managed entries keep user-edited title/description while paths are refreshed.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+cat > "$PIPA_TETO_CFG" <<'EOF'
+default arch
+timeout 7
+
+# pipa-kernel-hooks:linux-pipa
+entry arch
+  title My Custom Arch
+  description Custom description
+  kernel LABEL=arch_rootfs:/boot/Image
+  initrd LABEL=arch_rootfs:/boot/initramfs.img
+  dtb    LABEL=arch_rootfs:/boot/dtbs/qcom/sm8250-xiaomi-pipa.dtb
+  cmdline LABEL=arch_rootfs:/boot/cmdline.txt
+
+entry android
+  title Android
+EOF
+run_hook >/dev/null
+assert_contains 'managed title preserved' "$PIPA_TETO_CFG" '  title My Custom Arch'
+assert_contains 'managed description preserved' "$PIPA_TETO_CFG" '  description Custom description'
+assert_contains 'managed paths refreshed' "$PIPA_TETO_CFG" 'LABEL=arch_rootfs:/boot/linux-pipa/Image'
+assert_contains 'managed timeout preserved' "$PIPA_TETO_CFG" 'timeout 7'
+assert_eq 'managed entry count' '2' "$(grep -c '^entry ' "$PIPA_TETO_CFG")"
+before_cfg="$(sha256sum "$PIPA_TETO_CFG")"
+run_hook >/dev/null
+assert_eq 'managed second run unchanged' "$before_cfg" "$(sha256sum "$PIPA_TETO_CFG")"
+
+# 18. Install hook triggers on kernel and teto-boot changes.
+assert_contains 'hook triggers on teto-boot' "$REPO_ROOT/pipa-kernel-hooks/91-install-kernel.hook" 'Target = teto-boot'
+assert_contains 'hook triggers on teto.cfg install' "$REPO_ROOT/pipa-kernel-hooks/91-install-kernel.hook" 'Target = boot/teto/teto.cfg'
+
 printf 'Passed: %d, Failed: %d\n' "$PASS" "$FAIL"
 (( FAIL == 0 ))

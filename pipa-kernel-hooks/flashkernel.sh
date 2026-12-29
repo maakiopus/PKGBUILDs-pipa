@@ -29,6 +29,8 @@ SUDO=()
 
 ALL_KERNELS=()
 OLD_MANAGED_IDS=()
+declare -A OLD_TITLE=()
+declare -A OLD_DESC=()
 SELECTED_KERNEL=""
 FILE_ROOT=""
 SET_PRIMARY=0
@@ -279,7 +281,8 @@ render_kernel_entry() {
     local kernel="$1" base="/boot/$kernel"
     printf '%s\n' "$MANAGED_PREFIX$kernel"
     printf 'entry %s\n' "$(entry_id_for "$kernel")"
-    printf '  title %s\n' "$(title_for "$kernel")"
+    printf '  title %s\n' "${OLD_TITLE[$kernel]:-$(title_for "$kernel")}"
+    [[ -z "${OLD_DESC[$kernel]:-}" ]] || printf '  description %s\n' "${OLD_DESC[$kernel]}"
     printf '  kernel %s:%s/Image\n' "$TETO_PART" "$base"
     printf '  initrd %s:%s/initramfs.img\n' "$TETO_PART" "$base"
     printf '  dtb    %s:%s/%s\n' "$TETO_PART" "$base" "$DTB_REL"
@@ -334,6 +337,13 @@ sync_teto_cfg() {
         local block=("${lines[@]:start:end - start + 1}")
         if kernel="$(block_managed_kernel "$marker" "$entry_id" "${block[@]}")"; then
             OLD_MANAGED_IDS+=("$entry_id")
+            local bline
+            for bline in "${block[@]}"; do
+                [[ "$bline" =~ ^[[:space:]]*title[[:space:]]+(.+)$ ]] && \
+                    OLD_TITLE["$kernel"]="${BASH_REMATCH[1]}"
+                [[ "$bline" =~ ^[[:space:]]*description[[:space:]]+(.+)$ ]] && \
+                    OLD_DESC["$kernel"]="${BASH_REMATCH[1]}"
+            done
         else
             while (( ${#block[@]} )); do
                 local last="${block[${#block[@]} - 1]}"
