@@ -1,7 +1,7 @@
 # Maintainer: LinusDierheimer <Linus@Dierheimer.de>
 
 pkgname=pipa-kernel-hooks
-pkgver=1.4
+pkgver=1.5
 pkgrel=1
 pkgdesc="Pacman hooks to build and deploy kernel on Xiaomi Pad 6 [Pipa]"
 arch=("any")
@@ -36,7 +36,7 @@ source=(
 )
 sha512sums=(
 "37e7118297235d3d229096225741d6ca7a5763b4294d6c9a94f0b295e26cb69b6af931ac746d76a60490e813309ae0a477c17924393ac1a1218fa2647eee063e"
-"6912ce9f71899afdb37197cffddd928122ce9d96986f07fcfaab59751fc8acec03e3f4b7bcba34ce2a73a684cc59d00f38d03251be9851b79616495b2ec55657"
+"227bb80a4da0211a7b31ab87b7d7ac8fb23f235c29dce1c21e5ceec93d1f7e5790f7abbb846fe2e39791787e433ec9cb3a36ad90e2bec6a49fbcce31f01caa15"
 "d67ec3e2e833bd1520de97a91dee511183454b2842f56c4741bcdbc1f3d7a8db3128a6e929370bdb4503ca6c978de48ea4c6a81ef53abebfb3dc7a4ee1ce0918"
 "1c93045880a8e92d42b5176aacfc0e98a024844647ad94d8ed29af53c39728161c99e8ee556a1a03072630ec98a1b90e72edf575e6ab9e3b666a06d1e12f87cd"
 )

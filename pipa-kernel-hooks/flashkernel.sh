@@ -22,6 +22,7 @@ AUTOFLASH_FILE="${PIPA_AUTOFLASH_FILE:-$BOOT_ROOT/.autoflash}"
 CMDLINE_FILE="${PIPA_CMDLINE_FILE:-/proc/cmdline}"
 DTB_REL="dtbs/qcom/sm8250-xiaomi-pipa.dtb"
 TETO_PART="LABEL=arch_rootfs"
+TETO_PART_OVERRIDE=""
 MANAGED_PREFIX="# pipa-kernel-hooks:"
 
 SUDO=()
@@ -33,6 +34,7 @@ declare -A OLD_TITLE=()
 declare -A OLD_DESC=()
 SELECTED_KERNEL=""
 FILE_ROOT=""
+FLAT_LAYOUT=0
 SET_PRIMARY=0
 AUTOFLASH_KERNEL=""
 AUTOFLASH_SLOT=""
@@ -277,8 +279,18 @@ block_managed_kernel() {
     return 1
 }
 
+kernel_base() {
+    local kernel="$1"
+    if (( FLAT_LAYOUT )); then
+        printf '/boot'
+    else
+        printf '/boot/%s' "$kernel"
+    fi
+}
+
 render_kernel_entry() {
-    local kernel="$1" base="/boot/$kernel"
+    local kernel="$1" base
+    base="$(kernel_base "$kernel")"
     printf '%s\n' "$MANAGED_PREFIX$kernel"
     printf 'entry %s\n' "$(entry_id_for "$kernel")"
     printf '  title %s\n' "${OLD_TITLE[$kernel]:-$(title_for "$kernel")}"
@@ -289,15 +301,35 @@ render_kernel_entry() {
     printf '  cmdline %s:%s/cmdline.txt\n' "$TETO_PART" "$base"
 }
 
+create_default_teto_cfg() {
+    local primary="$1" tmp
+    mkdir -p "$(dirname "$TETO_CFG")"
+    tmp="$(mktemp "${TETO_CFG}.XXXXXX")" || die "cannot create temp file for $TETO_CFG"
+    {
+        printf 'default %s\n' "$(entry_id_for "$primary")"
+        printf 'timeout 3\n\n'
+        printf 'entry android\n  title Android\n\n'
+        render_kernel_entry "$primary"
+    } > "$tmp"
+    chmod 0644 "$tmp"
+    mv -f "$tmp" "$TETO_CFG"
+    log "Created $TETO_CFG"
+}
+
 sync_teto_cfg() {
     local primary="$1" lines=() head=() kept=() out=()
     local i j n first_entry=-1 start end marker entry_id kernel line default_val="" new_default
 
     if [[ ! -f "$TETO_CFG" ]]; then
-        [[ -f "$TETO_TEMPLATE" ]] || return 0
-        mkdir -p "$(dirname "$TETO_CFG")"
-        cp "$TETO_TEMPLATE" "$TETO_CFG"
-        log "Created $TETO_CFG from $TETO_TEMPLATE"
+        if [[ -f "$TETO_TEMPLATE" ]]; then
+            mkdir -p "$(dirname "$TETO_CFG")"
+            cp "$TETO_TEMPLATE" "$TETO_CFG"
+            log "Created $TETO_CFG from $TETO_TEMPLATE"
+        elif (( TETO_ACTIVE )); then
+            create_default_teto_cfg "$primary"
+        else
+            return 0
+        fi
     fi
 
     while IFS= read -r line || [[ -n "$line" ]]; do
@@ -337,12 +369,15 @@ sync_teto_cfg() {
         local block=("${lines[@]:start:end - start + 1}")
         if kernel="$(block_managed_kernel "$marker" "$entry_id" "${block[@]}")"; then
             OLD_MANAGED_IDS+=("$entry_id")
-            local bline
+            local bline part
             for bline in "${block[@]}"; do
                 [[ "$bline" =~ ^[[:space:]]*title[[:space:]]+(.+)$ ]] && \
                     OLD_TITLE["$kernel"]="${BASH_REMATCH[1]}"
                 [[ "$bline" =~ ^[[:space:]]*description[[:space:]]+(.+)$ ]] && \
                     OLD_DESC["$kernel"]="${BASH_REMATCH[1]}"
+                if [[ -z "$TETO_PART_OVERRIDE" && "$bline" =~ ^[[:space:]]*kernel[[:space:]]+([^:]+): ]]; then
+                    TETO_PART_OVERRIDE="${BASH_REMATCH[1]}"
+                fi
             done
         else
             while (( ${#block[@]} )); do
@@ -373,15 +408,15 @@ sync_teto_cfg() {
         unset "head[$(( ${#head[@]} - 1 ))]"
         head=("${head[@]}")
     done
+    [[ -z "$TETO_PART_OVERRIDE" ]] || TETO_PART="$TETO_PART_OVERRIDE"
+
     # teto supports at most 8 entries (BOOT_CFG_MAX in boot_cfg.h).
     local kept_entries=0
     for line in "${kept[@]}"; do
         [[ "$line" =~ ^[[:space:]]*entry[[:space:]]+ ]] && kept_entries=$((kept_entries + 1))
     done
     if (( kept_entries + ${#ALL_KERNELS[@]} > 8 )); then
-        printf 'Warning: %d entries exceed teto limit of 8; leaving %s unchanged\n' \
-            "$((kept_entries + ${#ALL_KERNELS[@]}))" "$TETO_CFG" >&2
-        return 0
+        die "$((kept_entries + ${#ALL_KERNELS[@]})) entries exceed teto limit of 8; refusing to rewrite $TETO_CFG"
     fi
 
     (( ${#head[@]} )) || head=("")
@@ -441,8 +476,10 @@ select_file_root() {
     # kernels or fall back to flat /boot for a missing per-kernel file.
     if [[ -d "$BOOT_ROOT/$SELECTED_KERNEL" ]]; then
         FILE_ROOT="$BOOT_ROOT/$SELECTED_KERNEL"
+        FLAT_LAYOUT=0
     else
         FILE_ROOT="$BOOT_ROOT"
+        FLAT_LAYOUT=1
     fi
 }
 
@@ -513,6 +550,16 @@ flash_boot_img() {
         log "Add 'slot=a' or 'slot=b' to $AUTOFLASH_FILE to enable automatic flashing."
     else
         slot="$(active_slot)" || die "failed to detect active slot or invalid slot in $AUTOFLASH_FILE"
+    fi
+
+    # Never silently overwrite the teto bootloader on boot_b from a non-teto boot.
+    if [[ "$slot" == "b" && "$TETO_ACTIVE" -eq 0 ]] && \
+       [[ -f "$TETO_CFG" || -f /usr/lib/teto-boot/teto_bootloader.img || -f /usr/bin/teto-flash-bootloader ]]; then
+        if ! can_prompt; then
+            die "teto is installed on boot_b; refusing to auto-flash boot_b without bootloader=teto"
+        fi
+        reply="$(read_answer "WARNING: teto is installed on boot_b. Overwrite boot_b with boot.img? [y/N]: " "N")"
+        [[ "$reply" =~ ^[Yy]$ ]] || die "aborted to protect teto on boot_b"
     fi
 
     device="$("${SUDO[@]}" blkid | grep "\"boot_${slot}\"" | awk '{print $1}' | tr -d ':')"

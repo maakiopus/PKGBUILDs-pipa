@@ -211,6 +211,9 @@ to `/boot/.autoflash`.
 - Without teto, hooks build and optionally flash `boot.img` as described above.
   Teto is optional: installing `pipa-kernel-hooks` alone uses the default
   `flashkernel.sh` path.
+- If teto is installed but the current boot did not start through it, auto
+  flashing refuses to overwrite `boot_b` so the bootloader is not destroyed.
+  Boot through teto, or confirm interactively to overwrite `boot_b`.
 
 > **Warning:** Changing `cmdline.txt` under `/boot/<kernel>/` changes the
 > command line only for that kernel. Edit the folder of the kernel you boot.

@@ -454,5 +454,96 @@ assert_eq 'managed second run unchanged' "$before_cfg" "$(sha256sum "$PIPA_TETO_
 assert_contains 'hook triggers on teto-boot' "$REPO_ROOT/pipa-kernel-hooks/91-install-kernel.hook" 'Target = teto-boot'
 assert_contains 'hook triggers on teto.cfg install' "$REPO_ROOT/pipa-kernel-hooks/91-install-kernel.hook" 'Target = boot/teto/teto.cfg'
 
+# 19. Flat /boot layout keeps flat teto.cfg paths (no nonexistent kernel folder).
+reset_state
+mkdir -p "$BOOT/dtbs/qcom" "$BOOT/teto"
+printf 'legacy\n' > "$BOOT/Image.gz"
+printf 'legacy\n' > "$BOOT/dtbs/qcom/sm8250-xiaomi-pipa.dtb"
+printf 'legacy\n' > "$BOOT/initramfs.img"
+printf 'root=PARTLABEL=userdata rw legacy\n' > "$BOOT/cmdline.txt"
+printf '7.4.0-9-pipa\n' > "$BOOT/.kernel-release"
+cat > "$PIPA_TETO_CFG" <<'EOF'
+default arch
+timeout 0
+
+# pipa-kernel-hooks:linux-pipa
+entry arch
+  title Arch Linux
+  kernel LABEL=arch_rootfs:/boot/Image
+  initrd LABEL=arch_rootfs:/boot/initramfs.img
+  dtb    LABEL=arch_rootfs:/boot/dtbs/qcom/sm8250-xiaomi-pipa.dtb
+  cmdline LABEL=arch_rootfs:/boot/cmdline.txt
+
+entry android
+  title Android
+EOF
+run_hook >/dev/null
+assert_contains 'flat layout: flat kernel path kept' "$PIPA_TETO_CFG" 'LABEL=arch_rootfs:/boot/Image'
+assert_not_contains 'flat layout: no folder path' "$PIPA_TETO_CFG" '/boot/linux-pipa/Image'
+
+# 20. Custom partition spec in managed entry is preserved.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+cat > "$PIPA_TETO_CFG" <<'EOF'
+default arch
+timeout 0
+
+# pipa-kernel-hooks:linux-pipa
+entry arch
+  title Arch Linux
+  kernel PARTLABEL=cust:/boot/Image
+  initrd PARTLABEL=cust:/boot/initramfs.img
+  dtb    PARTLABEL=cust:/boot/dtbs/qcom/sm8250-xiaomi-pipa.dtb
+  cmdline PARTLABEL=cust:/boot/cmdline.txt
+
+entry android
+  title Android
+EOF
+run_hook >/dev/null
+assert_contains 'partition spec: preserved' "$PIPA_TETO_CFG" 'PARTLABEL=cust:/boot/linux-pipa/Image'
+assert_contains 'partition spec: initrd' "$PIPA_TETO_CFG" 'PARTLABEL=cust:/boot/linux-pipa/initramfs.img'
+
+# 21. Refuse auto-flashing boot_b when teto is installed (non-teto boot).
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+printf 'slot=b\n' > "$PIPA_AUTOFLASH_FILE"
+if run_hook >"$TMP/protect.out" 2>&1; then
+    FAIL=$((FAIL + 1))
+    printf 'FAIL boot_b protection: expected refusal\n' >&2
+else
+    assert_contains 'boot_b protection: error' "$TMP/protect.out" 'refusing to auto-flash boot_b'
+    assert_no_file 'boot_b protection: no dd' "$LOG/dd"
+fi
+
+# 22. Missing template under active teto still creates a valid default cfg.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+echo 'bootloader=teto' > "$PIPA_CMDLINE_FILE"
+export PIPA_TETO_TEMPLATE="$TMP/nonexistent-template.cfg"
+run_hook >/dev/null
+assert_file 'fallback teto.cfg created' "$PIPA_TETO_CFG"
+assert_contains 'fallback teto.cfg: default' "$PIPA_TETO_CFG" 'default arch'
+assert_contains 'fallback teto.cfg: kernel' "$PIPA_TETO_CFG" 'LABEL=arch_rootfs:/boot/linux-pipa/Image'
+assert_contains 'fallback teto.cfg: android' "$PIPA_TETO_CFG" 'entry android'
+export PIPA_TETO_TEMPLATE="$TEMPLATE"
+
+# 23. 8-entry overflow fails loudly instead of silently keeping stale paths.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+{
+    printf 'default arch\ntimeout 0\n\n'
+    for i in $(seq 1 8); do
+        printf 'entry custom%d\n  title Custom %d\n  kernel LABEL=arch_rootfs:/teto/c%d/Image\n  initrd LABEL=arch_rootfs:/teto/c%d/initrd\n  dtb LABEL=arch_rootfs:/teto/c%d/dtb\n\n' \
+            "$i" "$i" "$i" "$i" "$i"
+    done
+} > "$PIPA_TETO_CFG"
+if run_hook >"$TMP/overflow.out" 2>&1; then
+    FAIL=$((FAIL + 1))
+    printf 'FAIL 8-entry overflow: expected failure\n' >&2
+else
+    assert_contains '8-entry overflow: error' "$TMP/overflow.out" 'exceed teto limit of 8'
+fi
+
 printf 'Passed: %d, Failed: %d\n' "$PASS" "$FAIL"
 (( FAIL == 0 ))
