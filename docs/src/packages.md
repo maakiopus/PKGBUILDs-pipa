@@ -44,14 +44,19 @@ any other third-party source: it can change the system.
 
 ## Contents
 
-- `linux-pipa`, `linux-pipa-dev`, `linux-pipa-headers`: kernels and headers
+- `linux-pipa`, `linux-pipa-dev`, `linux-pipa-headers`: kernels and headers.
+  Boot files live in `/boot/linux-pipa/` and `/boot/linux-pipa-dev/`; only the
+  pipa DTB is built and packaged.
 - `linux-firmware-pipa-*`: pipa firmware for adreno, adsp, cdsp, awinic,
   nuvolta, novatek, hexagonfs, slpi and venus
 - `device-xiaomi-pipa`: device configuration (ALSA UCM, wireplumber, udev
   rules, sensor services)
-- `pipa-kernel-hooks`: pacman hook and `flashkernel.sh`. With
-  `bootloader=teto` it does not write the boot slot.
-- `teto-boot`: optional teto bootloader image for `boot_b`
+- `pipa-kernel-hooks`: pacman hook and `flashkernel.sh`. Handles per-kernel
+  folders under `/boot`, multi-kernel selection, `.autoflash`, and idempotent
+  updates to `/boot/teto/teto.cfg`. With `bootloader=teto` it does not write
+  the boot slot.
+- `teto-boot`: optional teto bootloader image for `boot_b` and default
+  `teto.cfg`
 - `mkbootimg-pipa`, `qbootctl`: boot image and slot utilities
 - `bootmac`: Wi-Fi and Bluetooth MAC address handling
 - `swclock-offset`: software clock, since pipa's RTC is not writable
