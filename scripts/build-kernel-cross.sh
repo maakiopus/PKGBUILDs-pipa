@@ -219,8 +219,8 @@ if (( SKIP_BUILD == 0 )); then
     log "prepare ($pkgver-$pkgrel, $JOBS jobs)"
     make -j"$JOBS" "${make_args[@]}" prepare
 
-    log "cross-compile Image / dtbs / modules"
-    make -j"$JOBS" "${make_args[@]}" Image Image.gz dtbs modules
+    log "cross-compile Image / pipa DTB / modules"
+    make -j"$JOBS" "${make_args[@]}" DTC_FLAGS="-@" Image Image.gz qcom/sm8250-xiaomi-pipa.dtb modules
 
     make -s ARCH=arm64 CROSS_COMPILE="$CROSS" CC="ccache ${CROSS}gcc" kernelrelease > version
     log "kernel release: $(<version)"
