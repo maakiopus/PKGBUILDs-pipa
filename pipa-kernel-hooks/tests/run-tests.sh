@@ -221,7 +221,7 @@ cp "$TEMPLATE" "$PIPA_TETO_CFG"
 printf 'kernel=linux-pipa-dev\nslot=a\n' > "$PIPA_AUTOFLASH_FILE"
 run_hook >/dev/null
 assert_eq 'primary: boot.img from dev' "$(kernel_hash linux-pipa-dev)" "$(cat "$BOOT/boot.img")"
-assert_contains 'primary: teto default updated' "$PIPA_TETO_CFG" 'default arch-dev'
+assert_contains 'primary: existing teto default preserved' "$PIPA_TETO_CFG" 'default arch'
 assert_contains 'primary: dd target' "$LOG/dd" 'of=/dev/mockboot_a'
 
 # 7. Two kernels: interactive selection updates primary in .autoflash and flashes chosen kernel.
@@ -544,6 +544,31 @@ if run_hook >"$TMP/overflow.out" 2>&1; then
 else
     assert_contains '8-entry overflow: error' "$TMP/overflow.out" 'exceed teto limit of 8'
 fi
+
+# 24. Valid managed default (non-primary) is preserved; stale default falls back.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+make_kernel linux-pipa-dev 7.4.0-10-pipa pipa-dev
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+printf 'default arch-dev\n' > "$PIPA_TETO_CFG"
+printf 'kernel=linux-pipa\nslot=a\n' > "$PIPA_AUTOFLASH_FILE"
+run_hook >/dev/null
+assert_contains 'managed default preserved' "$PIPA_TETO_CFG" 'default arch-dev'
+rm -rf "$BOOT/linux-pipa-dev"
+run_hook >/dev/null
+assert_contains 'removed kernel default fallback' "$PIPA_TETO_CFG" 'default arch'
+
+# 25. Custom kernel folder with default arch-test is preserved across hook runs.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+make_kernel linux-pipa-test 7.4.0-10-pipa-test pipa-test
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+printf 'default arch-test\n' > "$PIPA_TETO_CFG"
+printf 'kernel=linux-pipa\nslot=a\n' > "$PIPA_AUTOFLASH_FILE"
+run_hook >/dev/null
+assert_contains 'custom default preserved' "$PIPA_TETO_CFG" 'default arch-test'
+assert_contains 'custom entry added' "$PIPA_TETO_CFG" 'entry arch-test'
+assert_contains 'custom entry path' "$PIPA_TETO_CFG" 'LABEL=arch_rootfs:/boot/linux-pipa-test/Image'
 
 printf 'Passed: %d, Failed: %d\n' "$PASS" "$FAIL"
 (( FAIL == 0 ))

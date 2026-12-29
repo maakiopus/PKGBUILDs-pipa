@@ -168,10 +168,11 @@ With one kernel installed, updates apply to it with no prompt.
 
 With more than one kernel installed (for example `linux-pipa` and
 `linux-pipa-dev`), `flashkernel.sh` asks which kernel to flash and whether to
-set it as primary when run from a terminal. Primary means:
-
-- Default Linux entry in `/boot/teto/teto.cfg` when teto is installed.
-- `kernel=<name>` recorded in `/boot/.autoflash`.
+set it as primary when run from a terminal. Setting primary records
+`kernel=<name>` in `/boot/.autoflash` and updates the `default` entry in
+`/boot/teto/teto.cfg`. Editing `.autoflash` directly sets the hook's primary
+kernel; an existing `default` in `teto.cfg` is preserved so manual menu choices
+are not overwritten.
 
 Without a terminal, the hook keeps the current primary from `.autoflash`, then
 falls back to the running kernel and finally the first installed kernel. It

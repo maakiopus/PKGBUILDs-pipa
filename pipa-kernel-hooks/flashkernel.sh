@@ -32,6 +32,7 @@ ALL_KERNELS=()
 OLD_MANAGED_IDS=()
 declare -A OLD_TITLE=()
 declare -A OLD_DESC=()
+declare -A OLD_MANAGED_MAP=()
 SELECTED_KERNEL=""
 FILE_ROOT=""
 FLAT_LAYOUT=0
@@ -369,6 +370,7 @@ sync_teto_cfg() {
         local block=("${lines[@]:start:end - start + 1}")
         if kernel="$(block_managed_kernel "$marker" "$entry_id" "${block[@]}")"; then
             OLD_MANAGED_IDS+=("$entry_id")
+            OLD_MANAGED_MAP["$entry_id"]="$kernel"
             local bline part
             for bline in "${block[@]}"; do
                 [[ "$bline" =~ ^[[:space:]]*title[[:space:]]+(.+)$ ]] && \
@@ -392,12 +394,18 @@ sync_teto_cfg() {
     done
 
     new_default="$(entry_id_for "$primary")"
+    local default_kernel=""
     if [[ -z "$default_val" ]]; then
         :
     elif (( SET_PRIMARY )); then
         new_default="$(entry_id_for "$primary")"
-    elif in_array "$default_val" "${OLD_MANAGED_IDS[@]}"; then
-        new_default="$(entry_id_for "$primary")"
+    elif [[ -n "${OLD_MANAGED_MAP[$default_val]:-}" ]]; then
+        default_kernel="${OLD_MANAGED_MAP[$default_val]}"
+        if in_array "$default_kernel" "${ALL_KERNELS[@]}"; then
+            new_default="$default_val"
+        else
+            new_default="$(entry_id_for "$primary")"
+        fi
     else
         new_default="$default_val"
     fi
