@@ -6,13 +6,17 @@ Operation = Remove
 Target = usr/lib/initcpio/*
 Target = usr/lib/firmware/*
 Target = usr/lib/modules/*/extramodules/
+Target = boot/cmdline.txt
+Target = boot/*/Image
+Target = boot/*/Image.gz
+Target = boot/*/cmdline.txt
+Target = boot/*/dtbs/qcom/sm8250-xiaomi-pipa.dtb
 
 [Trigger]
 Type = Path
 Operation = Install
 Operation = Upgrade
 Target = usr/lib/modules/*/vmlinuz
-Target = boot/cmdline.txt
 
 [Trigger]
 Type = Package
@@ -24,7 +28,6 @@ Target = linux-pipa
 Target = linux-pipa-dev
 
 [Action]
-Description = Generating and Flashing boot.img...
+Description = Updating boot image and teto boot config...
 When = PostTransaction
 Exec = /usr/bin/flashkernel.sh
-NeedsTargets
