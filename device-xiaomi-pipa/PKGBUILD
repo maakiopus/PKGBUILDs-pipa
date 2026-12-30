@@ -1,7 +1,7 @@
 pkgname=device-xiaomi-pipa
 pkgdesc="Package containing configurations for Xiaomi Pad 6"
 pkgver=3
-pkgrel=34
+pkgrel=35
 url="https://github.com/maakiopus/PKGBUILDs-pipa"
 license=('MIT')
 arch=('aarch64')
@@ -60,8 +60,6 @@ source=(
 	'pipa-wifi-powersave.sh'
 	'99-pipa-mac.conf'
 	'99-pipa-wifi-powersave.conf'
-	'pipa-wifi-watchdog'
-	'pipa-wifi-watchdog.service'
 	'device-xiaomi-pipa.install'
 	'60-pipa-typec-wakeup.rules'
 )
@@ -87,8 +85,6 @@ sha512sums=('35972c384e3328ef55e196f394885cc88e9799def80e8bf00efac9eed2dac66ba3d
             '34fb8a08ad08656898cf67293f8a329803af2350a5e32d019878cef77569ae2b8342bfda475a9404daeaa1fa87784d8ba71ff282cd5dea422288541e58bd0041'
             '2fee9ecd3a686e19db96f74b6e6216266ea102512c36ceb23924d7400025c2befa30be453ef2bc281eaf769c0108f82da7a8f96faf4c21b7b68b7693659ae181'
             '8692b03ef5951179e8e2d622285925d8db9ec1999fe71c5611a37ba67f7c44b209c44ae4f467dfb3bb96f4b3257a243dc3060bf73e218d372fd06ca31e9e8de0'
-            '1f6b2154e5c8d786047afc87ac6679e6e6a219f1ec6b92dcf848fd1517c075c4a197fe8ffc15b6307b3844844ddf7fae7b76f1fff19e2e5283b80f550a4efbcd'
-            '7a852fca8b862f91485cfcc03f6b2051cba94ade4886f7b87d61499fc00e7df388bf919e3d10ebce99c1ec57756220ad413a6ac923c7faa6354d4470db9aa910'
             'd905197cf0f0408eb2489d049b8915813e3f4b86182bf2e46d00bbb4441fe09c33d66abd1b7d7726efe19f3138dfcc5f95416ae180ad9853608eef13dabc6a27'
             '6493287d64a824cf7193825bc3d6e626f973eb17bf61faddfec01901166594108efe41c7c0b785e785194b279a7bc9513b138a7c35559ca1ec31a0fc8b3a8cd5'
 )
@@ -166,20 +162,12 @@ package() {
 			"$pkgdir"/etc/systemd/system/$target.target.wants/swclock-offset-shutdown.service
 	done
 
-	# Wi-Fi: use a stable per-connection MAC, never enable ath11k power save
-	# (it breaks the WPA 4-way handshake on pipa), and recover from a
-	# NetworkManager activation that gave up while disconnected.
+	# Wi-Fi: use a stable per-connection MAC and never enable ath11k power
+	# save (it breaks the WPA 4-way handshake on pipa).
 	install -Dm644 "$srcdir/99-pipa-mac.conf" \
 		"$pkgdir/etc/NetworkManager/conf.d/99-pipa-mac.conf"
 	install -Dm644 "$srcdir/99-pipa-wifi-powersave.conf" \
 		"$pkgdir/etc/NetworkManager/conf.d/99-pipa-wifi-powersave.conf"
-	install -Dm755 "$srcdir/pipa-wifi-watchdog" \
-		"$pkgdir/usr/bin/pipa-wifi-watchdog"
-	install -Dm644 "$srcdir/pipa-wifi-watchdog.service" \
-		"$pkgdir/usr/lib/systemd/system/pipa-wifi-watchdog.service"
-	install -d "$pkgdir"/etc/systemd/system/multi-user.target.wants
-	ln -sf /usr/lib/systemd/system/pipa-wifi-watchdog.service \
-		"$pkgdir"/etc/systemd/system/multi-user.target.wants/pipa-wifi-watchdog.service
 
 	# Power profiles: TuneD applies them and tuned-ppd exposes the PPD API
 	local profile
