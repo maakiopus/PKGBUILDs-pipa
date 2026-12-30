@@ -194,6 +194,9 @@ slot=a
 | Empty file | Auto-flash the active slot (legacy behaviour) |
 | `a` / `b` on a line | Auto-flash that slot (legacy behaviour) |
 
+Legacy `.autoflash` files with a single `a`/`b` or a bare kernel name are
+migrated automatically to `kernel=<name>` / `slot=<a|b>` on the next hook run.
+
 A file containing only `kernel=<name>` sets the primary without enabling auto
 flashing. When auto flashing is off, updates still generate `/boot/boot.img`;
 run `sudo /usr/bin/flashkernel.sh` to flash it, or add `slot=a` (or `slot=b`)
@@ -204,7 +207,10 @@ to `/boot/.autoflash`.
 - With teto installed, `flashkernel.sh` keeps `/boot/teto/teto.cfg` in sync with
   the installed kernels. It preserves `timeout`, `pass_fbcon_rotate`,
   custom entries, and the title/description of managed entries, and only
-  rewrites its own managed entries when they change.
+  rewrites its own managed entries when they change. If a user entry already
+  uses a managed id, it is left untouched instead of duplicated or replaced;
+  managed entries are sanity-checked for exactly one entry per kernel and
+  valid paths before the config is written.
   The default config boots the selected entry after `timeout 3` seconds;
   set `timeout 0` to wait for a key press instead.
 - With `bootloader=teto` in `/proc/cmdline`, hooks never write `boot_a` or
