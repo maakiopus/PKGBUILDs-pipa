@@ -227,8 +227,18 @@ if (( SKIP_BUILD == 0 )); then
             rm -rf "$PATCH_DIR"
             mkdir -p "$PATCH_DIR"
             tar -xf "$patch_archive_file" -C "$PATCH_DIR"
-            log "applying patch series from $PATCH_DIR"
-            sh "$PATCH_DIR/apply.sh" "$BUILD_DIR"
+            local patch_apply="$PATCH_DIR/apply.sh"
+            if [[ ! -f "$patch_apply" ]]; then
+                local wrapper
+                for wrapper in "$PATCH_DIR"/*/; do
+                    [[ -f "$wrapper/apply.sh" ]] || continue
+                    patch_apply="$wrapper/apply.sh"
+                    break
+                done
+            fi
+            [[ -f "$patch_apply" ]] || die "patch archive has no apply.sh: $patch_archive_file"
+            log "applying patch series from $(dirname "$patch_apply")"
+            sh "$patch_apply" "$BUILD_DIR"
         fi
         for p in "${patches[@]}"; do
             log "applying $p"

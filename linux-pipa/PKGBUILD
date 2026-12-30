@@ -5,7 +5,7 @@ _srcname="linux-7.4"
 _kernelname=${pkgbase#linux}
 _desc="Kernel for Xiaomi Pad 6 (pipa) built from the linux-pipa-patches series on 7.4"
 pkgver=7.4.0
-pkgrel=10
+pkgrel=11
 arch=('aarch64')
 url="https://github.com/torvalds/linux"
 license=('GPL2')
@@ -37,7 +37,9 @@ prepare() {
   echo "-$pkgrel" > localversion.10-pkgrel
   echo "${pkgbase#linux}" > localversion.20-pkgname
 
-  sh "${srcdir}/apply.sh" "$PWD"
+  local patchdir="$srcdir/$_patchrepo-$_patchrel"
+  [[ -f "$patchdir/apply.sh" ]] || patchdir="$srcdir"
+  sh "$patchdir/apply.sh" "$PWD"
 
   cat "${srcdir}/$_config" > ./.config
   make olddefconfig
