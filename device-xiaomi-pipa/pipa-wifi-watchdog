@@ -1,0 +1,37 @@
+#!/bin/sh
+# Recover Wi-Fi when NetworkManager gives up on an autoconnect profile.
+# Do not touch activations that are still in progress: interrupting a scan or
+# 4-way handshake makes association worse. Only retry from a settled failure
+# state, after two consecutive checks (60 s).
+set -u
+
+iface=${WIFI_IFACE:-wlp1s0}
+fail=0
+
+while [ ! -e "/sys/class/net/$iface" ]; do
+	sleep 5
+done
+
+while :; do
+	sleep 30
+	state=$(LC_ALL=C nmcli -t -f DEVICE,STATE device 2>/dev/null |
+		awk -F: -v iface="$iface" '$1 == iface { print $2; exit }')
+	case "$state" in
+		disconnected|unavailable|"connecting (need authentication)"|"need authentication")
+			fail=$((fail + 1))
+			;;
+		*)
+			fail=0
+			continue
+			;;
+	esac
+
+	if [ "$fail" -lt 2 ]; then
+		continue
+	fi
+
+	echo "pipa-wifi-watchdog: state '$state' persisted; reconnecting $iface"
+	iw dev "$iface" set power_save off 2>/dev/null || true
+	nmcli device connect "$iface" >/dev/null 2>&1 || true
+	fail=0
+done
