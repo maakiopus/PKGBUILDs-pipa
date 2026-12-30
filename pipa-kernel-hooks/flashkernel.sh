@@ -33,6 +33,8 @@ OLD_MANAGED_IDS=()
 declare -A OLD_TITLE=()
 declare -A OLD_DESC=()
 declare -A OLD_MANAGED_MAP=()
+declare -A CUSTOM_ENTRY_IDS=()
+declare -A MANAGED_KERNEL_SEEN=()
 SELECTED_KERNEL=""
 FILE_ROOT=""
 FLAT_LAYOUT=0
@@ -40,6 +42,7 @@ SET_PRIMARY=0
 AUTOFLASH_KERNEL=""
 AUTOFLASH_SLOT=""
 AUTOFLASH_ENABLED=0
+AUTOFLASH_LEGACY=0
 TETO_ACTIVE=0
 CLEANUP_FILES=()
 
@@ -123,10 +126,7 @@ kernel_valid() {
 legacy_kernel_id() {
     [[ -s "$BOOT_ROOT/Image.gz" ]] || return 1
     [[ -s "$BOOT_ROOT/$DTB_REL" ]] || return 1
-    local id=""
-    [[ -r "$BOOT_ROOT/.kernel-release" ]] && id="$(tr -d '\n' < "$BOOT_ROOT/.kernel-release")"
-    [[ -n "$id" ]] || id="linux-pipa"
-    printf '%s\n' "$id"
+    printf 'linux-pipa\n'
 }
 
 discover_kernels() {
@@ -164,9 +164,11 @@ parse_autoflash() {
                 ;;
             a|b|_a|_b)
                 AUTOFLASH_SLOT="${line#_}"
+                AUTOFLASH_LEGACY=1
                 ;;
             *)
                 AUTOFLASH_KERNEL="${line//[[:space:]]/}"
+                AUTOFLASH_LEGACY=1
                 ;;
         esac
     done < "$AUTOFLASH_FILE"
@@ -260,6 +262,37 @@ write_autoflash_primary() {
     log "Primary kernel recorded in $AUTOFLASH_FILE: $kernel"
 }
 
+migrate_autoflash() {
+    (( AUTOFLASH_LEGACY )) || return 0
+    [[ -f "$AUTOFLASH_FILE" ]] || return 0
+    local kernel="$1" tmp line lines=() has_kernel=0 has_slot=0
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        case "$line" in
+            kernel=*)
+                has_kernel=1
+                lines+=("$line")
+                ;;
+            slot=*)
+                has_slot=1
+                lines+=("$line")
+                ;;
+            ''|'#'*)
+                lines+=("$line")
+                ;;
+            # Drop legacy bare slot/kernel lines.
+        esac
+    done < "$AUTOFLASH_FILE"
+    (( has_kernel )) || lines+=("kernel=$kernel")
+    if (( ! has_slot )) && [[ -n "$AUTOFLASH_SLOT" ]]; then
+        lines+=("slot=$AUTOFLASH_SLOT")
+    fi
+    tmp="$(mktemp "${AUTOFLASH_FILE}.XXXXXX")" || die "cannot create temp file for $AUTOFLASH_FILE"
+    printf '%s\n' "${lines[@]}" > "$tmp"
+    chmod --reference="$AUTOFLASH_FILE" "$tmp" 2>/dev/null || chmod 0644 "$tmp"
+    mv -f "$tmp" "$AUTOFLASH_FILE"
+    log "Migrated $AUTOFLASH_FILE to key=value format"
+}
+
 # Return the managed kernel id for an entry block, if any.
 # Input: preceding marker line, entry id, and the lines of the entry block.
 block_managed_kernel() {
@@ -317,9 +350,45 @@ create_default_teto_cfg() {
     log "Created $TETO_CFG"
 }
 
+sanity_check_teto_cfg() {
+    local lines=("$@") kernel kid line current key spec path want count
+    for kernel in "${ALL_KERNELS[@]}"; do
+        kid="$(entry_id_for "$kernel")"
+        count=0
+        for line in "${lines[@]}"; do
+            [[ "$line" =~ ^[[:space:]]*entry[[:space:]]+([^[:space:]]+)$ ]] || continue
+            [[ "${BASH_REMATCH[1]}" == "$kid" ]] && count=$((count + 1))
+        done
+        (( count == 1 )) || die "teto.cfg sanity check: expected 1 entry '$kid' for '$kernel', found $count"
+        [[ -n "${CUSTOM_ENTRY_IDS[$kid]:-}" ]] && continue
+        current=""
+        for line in "${lines[@]}"; do
+            if [[ "$line" =~ ^[[:space:]]*entry[[:space:]]+([^[:space:]]+)$ ]]; then
+                current="${BASH_REMATCH[1]}"
+                continue
+            fi
+            [[ "$current" == "$kid" ]] || continue
+            [[ "$line" =~ ^[[:space:]]*(kernel|initrd|dtb|cmdline)[[:space:]]+([^[:space:]]+)$ ]] || continue
+            key="${BASH_REMATCH[1]}"
+            spec="${BASH_REMATCH[2]}"
+            path="${spec#*:}"
+            case "$key" in
+                kernel)  want="$(kernel_base "$kernel")/Image" ;;
+                initrd)  want="$(kernel_base "$kernel")/initramfs.img" ;;
+                dtb)     want="$(kernel_base "$kernel")/$DTB_REL" ;;
+                cmdline) want="$(kernel_base "$kernel")/cmdline.txt" ;;
+            esac
+            [[ "$path" == "$want" ]] || die "teto.cfg sanity check: '$kid' $key path '$path' != '$want'"
+            [[ -s "$BOOT_ROOT/${path#/boot/}" ]] || die "teto.cfg sanity check: missing file for '$kid' $key: $path"
+        done
+    done
+}
+
 sync_teto_cfg() {
     local primary="$1" lines=() head=() kept=() out=()
     local i j n first_entry=-1 start end marker entry_id kernel line default_val="" new_default
+    CUSTOM_ENTRY_IDS=()
+    MANAGED_KERNEL_SEEN=()
 
     if [[ ! -f "$TETO_CFG" ]]; then
         if [[ -f "$TETO_TEMPLATE" ]]; then
@@ -369,19 +438,23 @@ sync_teto_cfg() {
         entry_id="${lines[$start]##*[[:space:]]}"
         local block=("${lines[@]:start:end - start + 1}")
         if kernel="$(block_managed_kernel "$marker" "$entry_id" "${block[@]}")"; then
-            OLD_MANAGED_IDS+=("$entry_id")
-            OLD_MANAGED_MAP["$entry_id"]="$kernel"
-            local bline part
-            for bline in "${block[@]}"; do
-                [[ "$bline" =~ ^[[:space:]]*title[[:space:]]+(.+)$ ]] && \
-                    OLD_TITLE["$kernel"]="${BASH_REMATCH[1]}"
-                [[ "$bline" =~ ^[[:space:]]*description[[:space:]]+(.+)$ ]] && \
-                    OLD_DESC["$kernel"]="${BASH_REMATCH[1]}"
-                if [[ -z "$TETO_PART_OVERRIDE" && "$bline" =~ ^[[:space:]]*kernel[[:space:]]+([^:]+): ]]; then
-                    TETO_PART_OVERRIDE="${BASH_REMATCH[1]}"
-                fi
-            done
+            if [[ -z "${MANAGED_KERNEL_SEEN[$kernel]:-}" ]]; then
+                MANAGED_KERNEL_SEEN["$kernel"]=1
+                OLD_MANAGED_IDS+=("$entry_id")
+                OLD_MANAGED_MAP["$entry_id"]="$kernel"
+                local bline
+                for bline in "${block[@]}"; do
+                    [[ "$bline" =~ ^[[:space:]]*title[[:space:]]+(.+)$ ]] && \
+                        OLD_TITLE["$kernel"]="${BASH_REMATCH[1]}"
+                    [[ "$bline" =~ ^[[:space:]]*description[[:space:]]+(.+)$ ]] && \
+                        OLD_DESC["$kernel"]="${BASH_REMATCH[1]}"
+                    if [[ -z "$TETO_PART_OVERRIDE" && "$bline" =~ ^[[:space:]]*kernel[[:space:]]+([^:]+): ]]; then
+                        TETO_PART_OVERRIDE="${BASH_REMATCH[1]}"
+                    fi
+                done
+            fi
         else
+            CUSTOM_ENTRY_IDS["$entry_id"]=1
             while (( ${#block[@]} )); do
                 local last="${block[${#block[@]} - 1]}"
                 [[ -z "${last//[[:space:]]/}" || "$last" == "$MANAGED_PREFIX"* ]] || break
@@ -434,6 +507,12 @@ sync_teto_cfg() {
         out+=("$line")
     done
     for kernel in "${ALL_KERNELS[@]}"; do
+        local kid
+        kid="$(entry_id_for "$kernel")"
+        if [[ -n "${CUSTOM_ENTRY_IDS[$kid]:-}" ]]; then
+            printf 'Warning: keeping custom entry %s for %s\n' "$kid" "$kernel" >&2
+            continue
+        fi
         out+=("")
         while IFS= read -r line; do
             out+=("$line")
@@ -442,6 +521,8 @@ sync_teto_cfg() {
     for line in "${kept[@]}"; do
         out+=("$line")
     done
+
+    sanity_check_teto_cfg "${out[@]}"
 
     local rendered=""
     for line in "${out[@]}"; do
@@ -599,6 +680,7 @@ main() {
         write_autoflash_primary "$SELECTED_KERNEL"
         AUTOFLASH_KERNEL="$SELECTED_KERNEL"
     fi
+    migrate_autoflash "$(primary_kernel)"
 
     if [[ -f "$TETO_CFG" || "$TETO_ACTIVE" -eq 1 ]]; then
         sync_teto_cfg "$(primary_kernel)"

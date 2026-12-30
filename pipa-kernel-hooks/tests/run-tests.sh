@@ -307,6 +307,7 @@ assert_contains 'removal: default fallback' "$PIPA_TETO_CFG" 'default arch'
 reset_state
 mkdir -p "$BOOT/dtbs/qcom"
 printf 'legacy\n' > "$BOOT/Image.gz"
+printf 'legacy\n' > "$BOOT/Image"
 printf 'legacy\n' > "$BOOT/dtbs/qcom/sm8250-xiaomi-pipa.dtb"
 printf 'legacy\n' > "$BOOT/initramfs.img"
 printf 'root=PARTLABEL=userdata rw legacy\n' > "$BOOT/cmdline.txt"
@@ -458,6 +459,7 @@ assert_contains 'hook triggers on teto.cfg install' "$REPO_ROOT/pipa-kernel-hook
 reset_state
 mkdir -p "$BOOT/dtbs/qcom" "$BOOT/teto"
 printf 'legacy\n' > "$BOOT/Image.gz"
+printf 'legacy\n' > "$BOOT/Image"
 printf 'legacy\n' > "$BOOT/dtbs/qcom/sm8250-xiaomi-pipa.dtb"
 printf 'legacy\n' > "$BOOT/initramfs.img"
 printf 'root=PARTLABEL=userdata rw legacy\n' > "$BOOT/cmdline.txt"
@@ -569,6 +571,92 @@ run_hook >/dev/null
 assert_contains 'custom default preserved' "$PIPA_TETO_CFG" 'default arch-test'
 assert_contains 'custom entry added' "$PIPA_TETO_CFG" 'entry arch-test'
 assert_contains 'custom entry path' "$PIPA_TETO_CFG" 'LABEL=arch_rootfs:/boot/linux-pipa-test/Image'
+
+# 26. Legacy single-character slot .autoflash auto-migrates to key=value.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+printf 'b\n' > "$PIPA_AUTOFLASH_FILE"
+run_hook >/dev/null
+assert_eq 'legacy migrate: format' $'kernel=linux-pipa\nslot=b' "$(<"$PIPA_AUTOFLASH_FILE")"
+assert_contains 'legacy migrate: dd target' "$LOG/dd" 'of=/dev/mockboot_b'
+before_autoflash="$(sha256sum "$PIPA_AUTOFLASH_FILE")"
+run_hook >/dev/null
+assert_eq 'legacy migrate: idempotent' "$before_autoflash" "$(sha256sum "$PIPA_AUTOFLASH_FILE")"
+
+# 27. Legacy bare kernel-name entry migrates without enabling auto-flash.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+make_kernel linux-pipa-dev 7.4.0-10-pipa pipa-dev
+printf 'linux-pipa-dev\n' > "$PIPA_AUTOFLASH_FILE"
+run_hook >/dev/null
+assert_eq 'legacy kernel migrate: format' 'kernel=linux-pipa-dev' "$(<"$PIPA_AUTOFLASH_FILE")"
+assert_no_file 'legacy kernel migrate: no dd' "$LOG/dd"
+
+# 28. Custom user entry with a managed id is preserved, no duplicate or override.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+cat > "$PIPA_TETO_CFG" <<'EOF'
+default arch
+timeout 9
+
+entry arch
+  title My Custom Arch
+  kernel LABEL=arch_rootfs:/boot/custom/Image
+  initrd LABEL=arch_rootfs:/boot/custom/initramfs.img
+  dtb    LABEL=arch_rootfs:/boot/custom/dtb.dtb
+  cmdline LABEL=arch_rootfs:/boot/custom/cmdline.txt
+
+entry android
+  title Android
+EOF
+run_hook >"$TMP/custom.out" 2>&1
+assert_eq 'custom id: single arch entry' '1' "$(grep -c '^entry arch$' "$PIPA_TETO_CFG")"
+assert_contains 'custom id: custom path kept' "$PIPA_TETO_CFG" 'LABEL=arch_rootfs:/boot/custom/Image'
+assert_contains 'custom id: custom title kept' "$PIPA_TETO_CFG" '  title My Custom Arch'
+assert_contains 'custom id: timeout kept' "$PIPA_TETO_CFG" 'timeout 9'
+assert_eq 'custom id: no managed marker' '0' "$(grep -c '^# pipa-kernel-hooks:' "$PIPA_TETO_CFG")"
+
+# 29. Duplicate managed entries for one kernel collapse to one.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+cat > "$PIPA_TETO_CFG" <<'EOF'
+default arch
+timeout 0
+
+# pipa-kernel-hooks:linux-pipa
+entry arch
+  title Arch Linux
+  kernel LABEL=arch_rootfs:/boot/Image
+  initrd LABEL=arch_rootfs:/boot/initramfs.img
+  dtb    LABEL=arch_rootfs:/boot/dtbs/qcom/sm8250-xiaomi-pipa.dtb
+  cmdline LABEL=arch_rootfs:/boot/cmdline.txt
+
+# pipa-kernel-hooks:linux-pipa
+entry arch
+  title Arch Linux Duplicate
+  kernel LABEL=arch_rootfs:/boot/Image
+  initrd LABEL=arch_rootfs:/boot/initramfs.img
+  dtb    LABEL=arch_rootfs:/boot/dtbs/qcom/sm8250-xiaomi-pipa.dtb
+  cmdline LABEL=arch_rootfs:/boot/cmdline.txt
+
+entry android
+  title Android
+EOF
+run_hook >/dev/null
+assert_eq 'dup managed: single arch entry' '1' "$(grep -c '^entry arch$' "$PIPA_TETO_CFG")"
+assert_eq 'dup managed: single marker' '1' "$(grep -c '^# pipa-kernel-hooks:linux-pipa$' "$PIPA_TETO_CFG")"
+
+# 30. Sanity check rejects a kernel entry whose Image file is missing.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+rm "$BOOT/linux-pipa/Image"
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+if run_hook >"$TMP/sanity.out" 2>&1; then
+    FAIL=$((FAIL + 1))
+    printf 'FAIL sanity check: expected failure\n' >&2
+else
+    assert_contains 'sanity check: missing Image error' "$TMP/sanity.out" "missing file for 'arch' kernel: /boot/linux-pipa/Image"
+fi
 
 printf 'Passed: %d, Failed: %d\n' "$PASS" "$FAIL"
 (( FAIL == 0 ))
