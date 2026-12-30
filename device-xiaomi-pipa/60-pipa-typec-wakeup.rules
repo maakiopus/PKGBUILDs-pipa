@@ -1,0 +1,4 @@
+# Enable Type-C attach/detach wakeup on pipa's PM8150B port.
+# The qcom-pmic-typec driver marks the device wakeup-capable but leaves
+# wakeup disabled by default and expects userspace to enable it.
+ACTION=="add|change", SUBSYSTEM=="platform", DRIVER=="qcom,pmic-typec", ATTR{power/wakeup}="enabled"

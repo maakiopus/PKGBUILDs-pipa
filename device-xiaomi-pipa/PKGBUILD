@@ -1,7 +1,7 @@
 pkgname=device-xiaomi-pipa
 pkgdesc="Package containing configurations for Xiaomi Pad 6"
 pkgver=3
-pkgrel=31
+pkgrel=32
 url="https://github.com/maakiopus/PKGBUILDs-pipa"
 license=('MIT')
 arch=('aarch64')
@@ -53,6 +53,7 @@ source=(
 	'pipa-wifi-balanced.sh'
 	'pipa-wifi-powersave.sh'
 	'device-xiaomi-pipa.install'
+	'60-pipa-typec-wakeup.rules'
 )
 sha512sums=('35972c384e3328ef55e196f394885cc88e9799def80e8bf00efac9eed2dac66ba3d9b8d0217b8223c4faa550e26f9eafa635d1ca86ab19f5102870ac7de8ef85'
             '489ef489c11c632491943c348ef10c7d1a8679969ba08869e6aee295a716bce00ec34b9fe3b745ea1dbf03b79caca10265ec15d99048b88d660f01b99647773e'
@@ -74,7 +75,9 @@ sha512sums=('35972c384e3328ef55e196f394885cc88e9799def80e8bf00efac9eed2dac66ba3d
             '47f52fc28366b334f9081ed030801937c6fce956d709fef6d9bf5c1a5e4b63a6eadf26690fa55c29547b953af77f921c217d77384cf7fed80ef812fedf710080'
             '4c136fee48d0e482322540475e8bcbcf05e668595b59080aa292915aa24659e4c9b8ec9a74c28a2d81b71fab5e25498c3f1ad1c9b81bc278fcb99e1570a40ea1'
             'cdaac854ed1971e41cf7cd20f3a5bec7acef899688077310e31f37e83bd3a2618f72bae9ae3a97d2d1246ab85262c04d5d4eed7021cff8c9716f0926b328b775'
-            'd905197cf0f0408eb2489d049b8915813e3f4b86182bf2e46d00bbb4441fe09c33d66abd1b7d7726efe19f3138dfcc5f95416ae180ad9853608eef13dabc6a27')
+            'd905197cf0f0408eb2489d049b8915813e3f4b86182bf2e46d00bbb4441fe09c33d66abd1b7d7726efe19f3138dfcc5f95416ae180ad9853608eef13dabc6a27'
+            '6493287d64a824cf7193825bc3d6e626f973eb17bf61faddfec01901166594108efe41c7c0b785e785194b279a7bc9513b138a7c35559ca1ec31a0fc8b3a8cd5'
+)
 
 package() {
 	# Default SDDM to the Wayland greeter so panel orientation and HiDPI work
@@ -82,6 +85,7 @@ package() {
 
 	# Install udev rules
 	install -Dm644 "${srcdir}/81-libssc-xiaomi-pipa.rules" "${pkgdir}/usr/lib/udev/rules.d/81-libssc-xiaomi-pipa.rules"
+	install -Dm644 "${srcdir}/60-pipa-typec-wakeup.rules" "${pkgdir}/usr/lib/udev/rules.d/60-pipa-typec-wakeup.rules"
 
 	# Add hexagonrpcd related configs
 	install -Dm644 "$srcdir"/hexagonrpcd.confd "$pkgdir"/etc/conf.d/hexagonrpcd-sdsp
