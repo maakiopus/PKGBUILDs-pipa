@@ -1,0 +1,107 @@
+# Maintainer: 7sarus <63068332+7sarus@users.noreply.github.com>
+# Pinned snapshot of GGEZUS/niri-tablet; bump _tag, _nt_commit, pkgver, and sha512sums together.
+pkgname=niri-tablet
+pkgver=26.12.25.g3da3ccee
+pkgrel=1
+pkgdesc='Scrollable-tiling Wayland compositor with touchscreen gestures and pipa DSI-1 auto-rotation'
+arch=('aarch64')
+url='https://github.com/GGEZUS/niri-tablet'
+license=('GPL-3.0-only')
+install=niri-tablet.install
+depends=('cairo' 'glib2' 'glibc' 'libdisplay-info' 'libgcc' 'libinput' 'libpipewire'
+         'libxkbcommon' 'mesa' 'pango' 'pixman' 'seatd' 'systemd-libs'
+         'xdg-desktop-portal-impl')
+makedepends=('rust' 'clang' 'git')
+optdepends=('iio-sensor-proxy: accelerometer auto-rotation (niri-rotate.service)')
+provides=('niri')
+conflicts=('niri')
+_tag=v26.12
+_nt_commit=e7eb31999d0cc89a45acb990594df611acffd080
+source=(
+    "git+https://github.com/niri-wm/niri.git#tag=${_tag}"
+    "niri-tablet-${_nt_commit}.tar.gz::${url}/archive/${_nt_commit}.tar.gz"
+)
+sha512sums=(
+    'SKIP'
+    '85aacf95231b39474089570908bc39fc66cc9743a810e03a63c628dc533ea166bcb9d79290479ea2109435bb26a17b4390bdfa31a4083b1da86fd28e09b94c78'
+)
+
+prepare() {
+    cd niri
+    git reset --hard
+    git clean -fd
+    local p
+    for p in "$srcdir/niri-tablet-${_nt_commit}/pkg/"*.patch; do
+        msg2 "Applying $(basename "$p")"
+        patch -Np1 < "$p"
+    done
+}
+
+build() {
+    cd niri
+    # Unsetting makepkg flags avoids breaking libspa's static C shim under rustc's lld.
+    unset CFLAGS CXXFLAGS LDFLAGS RUSTFLAGS
+    cargo fetch --locked
+    cargo build --frozen --release
+}
+
+package() {
+    cd niri
+
+    install -Dm755 target/release/niri -t "$pkgdir/usr/bin/"
+    install -Dm755 resources/niri-session -t "$pkgdir/usr/bin/"
+    install -Dm644 resources/niri.service resources/niri-shutdown.target \
+        -t "$pkgdir/usr/lib/systemd/user/"
+    install -Dm644 resources/niri.desktop -t "$pkgdir/usr/share/wayland-sessions/"
+    install -Dm644 resources/rs.bxt.niri.desktop -t "$pkgdir/usr/share/applications/"
+    install -Dm644 resources/niri.png -t "$pkgdir/usr/share/icons/hicolor/256x256/apps/"
+    install -Dm644 resources/niri.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps/"
+    install -Dm644 resources/niri-portals.conf \
+        -t "$pkgdir/usr/share/xdg-desktop-portal/"
+    install -Dm644 resources/default-config.kdl README.md \
+        -t "$pkgdir/usr/share/doc/$pkgname/"
+
+    install -d "$pkgdir/usr/share/bash-completion/completions" \
+        "$pkgdir/usr/share/zsh/site-functions" \
+        "$pkgdir/usr/share/fish/vendor_completions.d"
+    target/release/niri completions bash > "$pkgdir/usr/share/bash-completion/completions/niri"
+    target/release/niri completions zsh  > "$pkgdir/usr/share/zsh/site-functions/_niri"
+    target/release/niri completions fish > "$pkgdir/usr/share/fish/vendor_completions.d/niri.fish"
+
+    # Shift orientations +90 deg for pipa's DSI-1 panel (DRM orientation: Right Side Up / 270 deg)
+    # and guard niri-osk.sh so rotations stay quiet when no OSK helper is installed.
+    local rotate="$pkgdir/usr/bin/niri-rotate.sh"
+    install -Dm755 "$srcdir/niri-tablet-${_nt_commit}/scripts/niri-rotate.sh" "$rotate"
+    sed -i \
+        -e 's|bottom-up) niri msg output "$OUTPUT" transform 180 ;;|bottom-up) niri msg output "$OUTPUT" transform 270 ;;|' \
+        -e 's|right-up)  niri msg output "$OUTPUT" transform 270 ;;|right-up)  niri msg output "$OUTPUT" transform normal ;;|' \
+        -e 's|left-up)   niri msg output "$OUTPUT" transform 90 ;;|left-up)   niri msg output "$OUTPUT" transform 180 ;;|' \
+        -e 's|\*)         niri msg output "$OUTPUT" transform normal ;;|*)         niri msg output "$OUTPUT" transform 90 ;;|' \
+        -e 's|^\([[:space:]]*\)"$HOME/.local/bin/niri-osk.sh" resize|\1[ -x "$HOME/.local/bin/niri-osk.sh" ] \&\& "$HOME/.local/bin/niri-osk.sh" resize|' \
+        "$rotate"
+    local expected
+    for expected in \
+        'bottom-up) niri msg output "$OUTPUT" transform 270 ;;' \
+        'right-up)  niri msg output "$OUTPUT" transform normal ;;' \
+        'left-up)   niri msg output "$OUTPUT" transform 180 ;;' \
+        '*)         niri msg output "$OUTPUT" transform 90 ;;' \
+        '[ -x "$HOME/.local/bin/niri-osk.sh" ] && "$HOME/.local/bin/niri-osk.sh" resize'; do
+        grep -Fq -- "$expected" "$rotate" || { echo "niri-rotate.sh patch mismatch: $expected" >&2; return 1; }
+    done
+
+    cat > "$pkgdir/usr/lib/systemd/user/niri-rotate.service" <<'EOF'
+[Unit]
+Description=Auto-rotate niri outputs from the accelerometer
+PartOf=niri.service
+After=niri.service
+
+[Service]
+Environment=NIRI_ROTATE_OUTPUT=DSI-1
+ExecStart=/usr/bin/niri-rotate.sh
+Restart=on-failure
+
+[Install]
+WantedBy=niri.service
+EOF
+    chmod 644 "$pkgdir/usr/lib/systemd/user/niri-rotate.service"
+}
