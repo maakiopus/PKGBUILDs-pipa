@@ -5,7 +5,7 @@ _srcname="linux-7.4"
 _kernelname=${pkgbase#linux}
 _desc="Kernel for Xiaomi Pad 6 (pipa) built from the linux-pipa-patches series on 7.4"
 pkgver=7.4.0
-pkgrel=12
+pkgrel=13
 arch=('aarch64')
 url="https://github.com/torvalds/linux"
 license=('GPL2')
@@ -26,7 +26,7 @@ source=("https://mirrors.edge.kernel.org/pub/linux/kernel/v7.x/linux-7.4.tar.xz"
 sha512sums=('e6fd1cdff0375b1f35ebf37804619176f9160dddaf0f971f43ce549532bdb8eceb0f6df58cd9f6ae63f63d887b53c550220d21af5fdc33416a26becf87c9cfb1'
          '3f2934db4f2cfb227be4f8e5cfef2a6ecac427b133cb21ea27c84221b851993ab026b2fb1fc371c774757d63799e57288fd4acf9a394215c2e5ed7b92fb95c64'
          '40ee9868c17fa9d47871b0520d600834ab161a24f5dbeb3dc9d167803649c248288442e5dda60dfd7b33726f426312c08dfa030bf8d0ec77ceed11f13b223d62'
-         '62811296352063f40b220b10ab35906db8b8e82a8ce79181dd1f72f35ded51feaeeb40eff9835c22d2bb91f5d1550d4b41f07cae72ff7c3493ec166d75ba7854'
+         '01a2f434859fd0de7aed91ff2ed965a2a12853eb9ba549cd7392a517c444bd5e1e74ad6836f279ba6f24b0c202571fdb430cd0fc832578c52d094f7e63e08f44'
          'SKIP')
 
 prepare() {
