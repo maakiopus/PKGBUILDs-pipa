@@ -5,7 +5,7 @@ _srcname="linux-7.4"
 _kernelname=${pkgbase#linux}
 _desc="Kernel for Xiaomi Pad 6 (pipa) built from the linux-pipa-patches series on 7.4"
 pkgver=7.4.0
-pkgrel=9
+pkgrel=10
 arch=('aarch64')
 url="https://github.com/torvalds/linux"
 license=('GPL2')
@@ -26,7 +26,7 @@ source=("https://mirrors.edge.kernel.org/pub/linux/kernel/v7.x/linux-7.4.tar.xz"
 
 sha512sums=('e6fd1cdff0375b1f35ebf37804619176f9160dddaf0f971f43ce549532bdb8eceb0f6df58cd9f6ae63f63d887b53c550220d21af5fdc33416a26becf87c9cfb1'
          '3f2934db4f2cfb227be4f8e5cfef2a6ecac427b133cb21ea27c84221b851993ab026b2fb1fc371c774757d63799e57288fd4acf9a394215c2e5ed7b92fb95c64'
-         '78e5f43b582438e1e1c30948a099f751f91c756d0b35414f734587680e09f7c1b6ff5c137b2027526818f6a26278981d77d2ed45f9a4f198a14d5e68f6beab2d'
+         '40ee9868c17fa9d47871b0520d600834ab161a24f5dbeb3dc9d167803649c248288442e5dda60dfd7b33726f426312c08dfa030bf8d0ec77ceed11f13b223d62'
          '62811296352063f40b220b10ab35906db8b8e82a8ce79181dd1f72f35ded51feaeeb40eff9835c22d2bb91f5d1550d4b41f07cae72ff7c3493ec166d75ba7854'
          'ca6d22886aaf67e93bbcd822c4d57a2b21037279df8921b346e48052226b582b2f9df0edb20de8884319c491fb0f87b70b168a80104cf3e8a70a43957ba68ca5')
 
@@ -53,8 +53,8 @@ build() {
   # build!
   unset LDFLAGS
   make -j$(nproc) ${MAKEFLAGS} Image Image.gz modules
-  # Generate device tree blobs with symbols to support applying device tree overlays in U-Boot
-  make ${MAKEFLAGS} DTC_FLAGS="-@" dtbs
+  # Build only the pipa DTB (with symbols for overlays), not all 400+ vendor DTBs
+  make ${MAKEFLAGS} DTC_FLAGS="-@" qcom/sm8250-xiaomi-pipa.dtb
 }
 
 _package() {
@@ -75,22 +75,24 @@ _package() {
     'mkinitcpio>=0.7')
   optdepends=('wireless-regdb: to set the correct wireless channels of your country')
   provides=("linux=${pkgver}")
-  backup=("boot/cmdline.txt")
-  conflicts=('linux')
+  backup=("boot/${pkgbase}/cmdline.txt")
+  conflicts=('linux-aarch64')
 
   cd $_srcname
   local kernver="$(<version)"
   local modulesdir="$pkgdir/usr/lib/modules/$kernver"
 
-  echo "Installing boot image and dtbs..."
-  install -Dm644 arch/arm64/boot/Image{,.gz} -t "${pkgdir}/boot"
-  make INSTALL_DTBS_PATH="${pkgdir}/boot/dtbs" dtbs_install
+  echo "Installing boot image and pipa DTB into /boot/${pkgbase}..."
+  install -Dm644 arch/arm64/boot/Image{,.gz} -t "${pkgdir}/boot/${pkgbase}"
+  install -Dm644 arch/arm64/boot/dts/qcom/sm8250-xiaomi-pipa.dtb \
+    -t "${pkgdir}/boot/${pkgbase}/dtbs/qcom"
+  printf '%s\n' "$kernver" > "${pkgdir}/boot/${pkgbase}/.kernel-release"
 
   echo "Installing modules..."
   make INSTALL_MOD_PATH="$pkgdir/usr" INSTALL_MOD_STRIP=1 DEPMOD=/doesnt/exist modules_install
 
   echo "Installing default commandline options to cmdline.txt"
-  install -Dm644 "$srcdir/cmdline.txt" -t "$pkgdir/boot"
+  install -Dm644 "$srcdir/cmdline.txt" -t "${pkgdir}/boot/${pkgbase}"
   
   # remove build link
   rm "$modulesdir"/build
@@ -114,7 +116,7 @@ _package() {
 _package-headers() {
   pkgdesc="Header files and scripts for building modules for linux kernel - ${_desc}"
   provides=("linux-headers=${pkgver}")
-  conflicts=('linux-headers')
+  conflicts=('linux-aarch64-headers')
 
   cd $_srcname
   local builddir="$pkgdir/usr/lib/modules/$(<version)/build"

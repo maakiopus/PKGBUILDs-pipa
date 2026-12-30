@@ -20,7 +20,8 @@ WORK_DIR="${WORK_DIR:-/work/image-work}"
 require_bin mkbootimg_pipa cat tr
 mkdir -p "$OUT_DIR" "$WORK_DIR"
 
-BOOT="$ROOTFS_DIR/boot"
+KERNEL_ID="${KERNEL_ID:-linux-pipa}"
+BOOT="$ROOTFS_DIR/boot/$KERNEL_ID"
 IMAGE="$BOOT/Image.gz"
 DTB="$BOOT/dtbs/qcom/sm8250-xiaomi-pipa.dtb"
 RAMDISK="$BOOT/initramfs.img"

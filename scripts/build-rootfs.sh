@@ -61,17 +61,20 @@ require_bin lsinitcpio
 mkdir -p /usr/lib/firmware
 cp -a "$ROOTFS_DIR/usr/lib/firmware/." /usr/lib/firmware/
 
+KERNEL_ID="${KERNEL_ID:-linux-pipa}"
+BOOT_DIR="$ROOTFS_DIR/boot/$KERNEL_ID"
+
 depmod -b "$ROOTFS_DIR" "$KVER"
 mkinitcpio -r "$ROOTFS_DIR" -k "$KVER" -c "$MERGED_CONF" -D "$HOOKS_ROOT" \
-    -g "$ROOTFS_DIR/boot/initramfs.img"
-lsinitcpio -l "$ROOTFS_DIR/boot/initramfs.img" | \
+    -g "$BOOT_DIR/initramfs.img"
+lsinitcpio -l "$BOOT_DIR/initramfs.img" | \
     grep -Fq 'usr/lib/firmware/qcom/sm8250/xiaomi/pipa/a650_zap.mbn' || \
     die "pipa firmware missing from generated initramfs"
 
-[[ -s "$ROOTFS_DIR/boot/Image.gz" ]] || die "boot/Image.gz missing"
-[[ -s "$ROOTFS_DIR/boot/initramfs.img" ]] || die "boot/initramfs.img missing"
-[[ -s "$ROOTFS_DIR/boot/dtbs/qcom/sm8250-xiaomi-pipa.dtb" ]] || die "pipa DTB missing"
-[[ -s "$ROOTFS_DIR/boot/cmdline.txt" ]] || die "boot/cmdline.txt missing"
+[[ -s "$BOOT_DIR/Image.gz" ]] || die "$KERNEL_ID/Image.gz missing"
+[[ -s "$BOOT_DIR/initramfs.img" ]] || die "$KERNEL_ID/initramfs.img missing"
+[[ -s "$BOOT_DIR/dtbs/qcom/sm8250-xiaomi-pipa.dtb" ]] || die "pipa DTB missing"
+[[ -s "$BOOT_DIR/cmdline.txt" ]] || die "$KERNEL_ID/cmdline.txt missing"
 
 make_rootfs_image "$ROOTFS_DIR" "$OUT_DIR/rootfs.img" "$ROOTFS_SIZE"
 log "Rootfs image ready: $OUT_DIR/rootfs.img"

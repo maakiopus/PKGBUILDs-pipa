@@ -92,6 +92,10 @@ patches=()
 patch_archive_file=""
 patch_archive_url=""
 patch_archive_sum=""
+patch_git_url=""
+patch_git_dir=""
+patch_git_ref=""
+patch_source_dir=""
 for idx in "${!sources[@]}"; do
     (( idx == 0 )) && continue
     entry="${sources[$idx]}"
@@ -102,13 +106,20 @@ for idx in "${!sources[@]}"; do
         name="${entry##*/}"
         url="$entry"
     fi
+    if [[ "$url" == git+* ]]; then
+        [[ -z "$patch_archive_file" && -z "$patch_git_url" ]] || die "multiple patch archives not supported"
+        patch_git_url="${url%%#*}"
+        patch_git_ref="${url#*#}"
+        patch_git_dir="$SRC_DEST/$name"
+        continue
+    fi
     case "$name" in
         *.patch)
             patches+=("$name")
             ;;
         *.tar.gz|*.tar.xz|*.tar.zst|*.tgz)
             [[ "$url" == *"://"* ]] || continue
-            [[ -z "$patch_archive_file" ]] || die "multiple patch archives not supported"
+            [[ -z "$patch_archive_file" && -z "$patch_git_url" ]] || die "multiple patch archives not supported"
             patch_archive_file="$SRC_DEST/$name"
             patch_archive_url="$url"
             patch_archive_sum="${sums[$idx]}"
@@ -167,11 +178,26 @@ if (( SKIP_BUILD == 0 )); then
         fi
     fi
 
+    if [[ -n "$patch_git_url" ]]; then
+        local_ref="${patch_git_ref#branch=}"
+        local_ref="${local_ref#commit=}"
+        [[ -n "$local_ref" ]] || die "git patch source has no branch/commit: $patch_git_url"
+        if [[ ! -d "$patch_git_dir/.git" ]]; then
+            log "cloning patch source ${patch_git_url#git+}"
+            git clone --quiet "${patch_git_url#git+}" "$patch_git_dir"
+        fi
+        git -C "$patch_git_dir" fetch --quiet origin "$local_ref"
+        git -C "$patch_git_dir" checkout --quiet FETCH_HEAD
+        patch_source_dir="$patch_git_dir"
+    fi
+
     # Stamp the build tree with tarball + patch archive + patch hashes. Any
     # mismatch (new version, changed patch set, half-applied patches) forces
     # re-extract instead of silently building a stale or unpatched tree.
     stamp="$srcname $(sha512sum "$tarball" | cut -d' ' -f1)"
-    if [[ -n "$patch_archive_file" ]]; then
+    if [[ -n "$patch_source_dir" ]]; then
+        stamp+=" patches:$(git -C "$patch_source_dir" rev-parse HEAD)"
+    elif [[ -n "$patch_archive_file" ]]; then
         stamp+=" patches:$(sha512sum "$patch_archive_file" | cut -d' ' -f1)"
     fi
     for p in "${patches[@]}"; do
@@ -193,7 +219,10 @@ if (( SKIP_BUILD == 0 )); then
     # Patches apply once, on the freshly extracted tree; the stamp is written
     # only after every patch succeeds.
     if (( fresh )); then
-        if [[ -n "$patch_archive_file" ]]; then
+        if [[ -n "$patch_source_dir" ]]; then
+            log "applying patch series from $patch_source_dir"
+            sh "$patch_source_dir/apply.sh" "$BUILD_DIR"
+        elif [[ -n "$patch_archive_file" ]]; then
             log "extracting patch archive $(basename "$patch_archive_file")"
             rm -rf "$PATCH_DIR"
             mkdir -p "$PATCH_DIR"
@@ -219,8 +248,8 @@ if (( SKIP_BUILD == 0 )); then
     log "prepare ($pkgver-$pkgrel, $JOBS jobs)"
     make -j"$JOBS" "${make_args[@]}" prepare
 
-    log "cross-compile Image / dtbs / modules"
-    make -j"$JOBS" "${make_args[@]}" Image Image.gz dtbs modules
+    log "cross-compile Image / pipa DTB / modules"
+    make -j"$JOBS" "${make_args[@]}" DTC_FLAGS="-@" Image Image.gz qcom/sm8250-xiaomi-pipa.dtb modules
 
     make -s ARCH=arm64 CROSS_COMPILE="$CROSS" CC="ccache ${CROSS}gcc" kernelrelease > version
     log "kernel release: $(<version)"
