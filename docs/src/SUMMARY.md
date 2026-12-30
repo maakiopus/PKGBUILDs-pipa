@@ -5,6 +5,7 @@
 - [Installation guide](install.md)
 - [Dual boot](dualboot.md)
 - [First boot](first-boot.md)
+- [Kernel and boot configuration](boot.md)
 - [Package repository](packages.md)
 - [Hardware support](hardware.md)
 - [Troubleshooting](troubleshooting.md)

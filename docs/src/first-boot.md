@@ -146,85 +146,15 @@ scaling are relevant. See [Tips and tricks](tips.md).
 
 ## 9. Kernel updates
 
-`pipa-kernel-hooks` (installed with `device-xiaomi-pipa`) handles boot image
-updates when the kernel, initramfs, firmware, or cmdline changes.
+`pipa-kernel-hooks` updates `boot.img` and the optional teto menu when the
+kernel, initramfs, or cmdline changes.
 
-Every kernel installs into its own folder:
+Each kernel has its own folder:
 
 ```
 /boot/linux-pipa/
-  Image
-  Image.gz
-  initramfs.img
-  cmdline.txt
-  dtbs/qcom/sm8250-xiaomi-pipa.dtb
+/boot/linux-pipa-dev/
 ```
 
-Only the pipa DTB is built and packaged; other vendor DTBs are skipped.
-
-### Which kernel boots
-
-With one kernel installed, updates apply to it with no prompt.
-
-With more than one kernel installed (for example `linux-pipa` and
-`linux-pipa-dev`), `flashkernel.sh` asks which kernel to flash and whether to
-set it as primary when run from a terminal. Setting primary records
-`kernel=<name>` in `/boot/.autoflash` and updates the `default` entry in
-`/boot/teto/teto.cfg`. Editing `.autoflash` directly sets the hook's primary
-kernel; an existing `default` in `teto.cfg` is preserved so manual menu choices
-are not overwritten.
-
-Without a terminal, the hook keeps the current primary from `.autoflash`, then
-falls back to the running kernel and finally the first installed kernel. It
-never guesses a new primary.
-
-### `/boot/.autoflash`
-
-The file is optional. Its format is one setting per line:
-
-```
-kernel=linux-pipa
-slot=a
-```
-
-| Setting | Behaviour |
-|---|---|
-| `kernel=<name>` | Primary kernel and default teto entry |
-| `slot=a` / `slot=b` | Auto-flash that boot slot on updates |
-| Empty file | Auto-flash the active slot (legacy behaviour) |
-| `a` / `b` on a line | Auto-flash that slot (legacy behaviour) |
-
-Legacy `.autoflash` files with a single `a`/`b` or a bare kernel name are
-migrated automatically to `kernel=<name>` / `slot=<a|b>` on the next hook run.
-
-A file containing only `kernel=<name>` sets the primary without enabling auto
-flashing. When auto flashing is off, updates still generate `/boot/boot.img`;
-run `sudo /usr/bin/flashkernel.sh` to flash it, or add `slot=a` (or `slot=b`)
-to `/boot/.autoflash`.
-
-### With and without teto
-
-- With teto installed, `flashkernel.sh` keeps `/boot/teto/teto.cfg` in sync with
-  the installed kernels. It preserves `timeout`, `pass_fbcon_rotate`,
-  custom entries, and the title/description of managed entries, and only
-  rewrites its own managed entries when they change. If a user entry already
-  uses a managed id, it is left untouched instead of duplicated or replaced;
-  managed entries are sanity-checked for exactly one entry per kernel and
-  valid paths before the config is written.
-  The default config boots the selected entry after `timeout 3` seconds;
-  set `timeout 0` to wait for a key press instead.
-- With `bootloader=teto` in `/proc/cmdline`, hooks never write `boot_a` or
-  `boot_b`; teto reads the files from `/boot/<kernel>/` on the next boot.
-- Without teto, hooks build and optionally flash `boot.img` as described above.
-  Teto is optional: installing `pipa-kernel-hooks` alone uses the default
-  `flashkernel.sh` path.
-- If teto is installed but the current boot did not start through it, auto
-  flashing refuses to overwrite `boot_b` so the bootloader is not destroyed.
-  Boot through teto, or confirm interactively to overwrite `boot_b`.
-
-> **Warning:** Changing `cmdline.txt` under `/boot/<kernel>/` changes the
-> command line only for that kernel. Edit the folder of the kernel you boot.
-
-On upgrade from the old flat layout, `flashkernel.sh` moves a modified
-`/boot/cmdline.txt` (or `/boot/cmdline.txt.pacsave`) into the installed kernel
-folders once, so display rotation and other cmdline edits survive.
+See [Kernel and boot configuration](boot.md) for kernel selection,
+`.autoflash`, and the teto menu.
