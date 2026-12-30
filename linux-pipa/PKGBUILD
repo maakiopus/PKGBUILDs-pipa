@@ -5,7 +5,7 @@ _srcname="linux-7.4"
 _kernelname=${pkgbase#linux}
 _desc="Kernel for Xiaomi Pad 6 (pipa) built from the linux-pipa-patches series on 7.4"
 pkgver=7.4.0
-pkgrel=11
+pkgrel=12
 arch=('aarch64')
 url="https://github.com/torvalds/linux"
 license=('GPL2')
@@ -13,11 +13,11 @@ makedepends=('xmlto' 'docbook-xsl' 'kmod' 'inetutils' 'bc' 'git' 'uboot-tools' '
              'rust' 'rust-src' 'rust-bindgen')
 options=('!strip')
 _config="config-qcom-sm8250-pipa.aarch64"
-# Upstream Linux 7.4 plus the 231-patch series from maakiopus/linux-pipa-patches
+# Upstream Linux 7.4 plus the 233-patch series from maakiopus/linux-pipa-patches
 # (rmuxnet pipa stack, PKGBUILDs-pipa local patches and SM8250/DP/Iris/USB-C
 # patches ported from divyam234/dotfiles hosts/lemonades).
 _patchrepo="linux-pipa-patches"
-_patchrel="v7.4-pipa9"
+_patchrel="v7.4-pipa10"
 source=("https://mirrors.edge.kernel.org/pub/linux/kernel/v7.x/linux-7.4.tar.xz"
         'config-qcom-sm8250-pipa.aarch64'
         'linux-pipa.preset'
@@ -28,7 +28,7 @@ sha512sums=('e6fd1cdff0375b1f35ebf37804619176f9160dddaf0f971f43ce549532bdb8eceb0
          '3f2934db4f2cfb227be4f8e5cfef2a6ecac427b133cb21ea27c84221b851993ab026b2fb1fc371c774757d63799e57288fd4acf9a394215c2e5ed7b92fb95c64'
          '40ee9868c17fa9d47871b0520d600834ab161a24f5dbeb3dc9d167803649c248288442e5dda60dfd7b33726f426312c08dfa030bf8d0ec77ceed11f13b223d62'
          '62811296352063f40b220b10ab35906db8b8e82a8ce79181dd1f72f35ded51feaeeb40eff9835c22d2bb91f5d1550d4b41f07cae72ff7c3493ec166d75ba7854'
-         'ca6d22886aaf67e93bbcd822c4d57a2b21037279df8921b346e48052226b582b2f9df0edb20de8884319c491fb0f87b70b168a80104cf3e8a70a43957ba68ca5')
+         '410dd16cc05821c1e35b890a699b9231eb5dc7203a40960404b21aeabd43877a69113c01e888ee9e225273403556a242a43274770ac07fcd5c7961b4ee89ca0e')
 
 prepare() {
   cd $_srcname
