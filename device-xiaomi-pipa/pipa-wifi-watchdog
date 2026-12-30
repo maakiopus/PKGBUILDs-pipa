@@ -17,7 +17,7 @@ while :; do
 	state=$(LC_ALL=C nmcli -t -f DEVICE,STATE device 2>/dev/null |
 		awk -F: -v iface="$iface" '$1 == iface { print $2; exit }')
 	case "$state" in
-		disconnected|unavailable)
+		disconnected|unavailable|"connecting (need authentication)"|"need authentication")
 			fail=$((fail + 1))
 			;;
 		*)
@@ -30,6 +30,7 @@ while :; do
 		continue
 	fi
 
+	echo "pipa-wifi-watchdog: state '$state' persisted; reconnecting $iface"
 	iw dev "$iface" set power_save off 2>/dev/null || true
 	nmcli device connect "$iface" >/dev/null 2>&1 || true
 	fail=0
