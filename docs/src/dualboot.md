@@ -215,11 +215,9 @@ For dual-boot setups, install teto after completing
 [First boot](first-boot.md#6-add-the-teto-boot-menu-recommended-dual-boot-only).
 It adds a menu for choosing Android or Linux at boot.
 
-`pipa-kernel-hooks` keeps `/boot/teto/teto.cfg` in sync with the kernels in
-`/boot/<kernel>/`. It adds or removes managed Linux entries on kernel updates
-and preserves custom entries and settings. See
-[First boot, section 9](first-boot.md#9-kernel-updates) for kernel folders and
-primary kernel selection.
+`pipa-kernel-hooks` keeps `/boot/teto/teto.cfg` in sync with the installed
+kernels and preserves custom entries. See
+[Kernel and boot configuration](boot.md).
 
 ## 5. Reverting to Stock
 
