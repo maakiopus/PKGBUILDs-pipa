@@ -23,6 +23,9 @@ v0.8.4, one shared untuned build.
 - **0006** mangoapp paces its redraws to gamescope's frame messages instead of free-running.
   Drop: at a release carrying upstream 2c1dc528.
 - **0008** An unreadable fdinfo skips that process instead of aborting mangoapp.
+- **0009** mangoapp sets its overlay/focus atoms before mapping and resizes its window
+  to gamescope's reported output size every frame. Backport of upstream `432c828`
+  (PR #2238, post-v0.8.4); drop at a release containing it.
 
 ## Not taken
 
