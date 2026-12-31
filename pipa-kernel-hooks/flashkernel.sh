@@ -10,8 +10,9 @@
 #   slot=a|b           -> auto-flash that slot
 #   Legacy "a"/"b" and bare kernel names are still accepted.
 #
+# Teto config is owned by the separate teto-config-update script.
 # Test overrides: PIPA_BOOT_ROOT, PIPA_TETO_CFG, PIPA_TETO_TEMPLATE,
-#                 PIPA_AUTOFLASH_FILE
+#                 PIPA_AUTOFLASH_FILE, PIPA_TETO_CONFIG_UPDATE
 
 set -uo pipefail
 
@@ -21,21 +22,14 @@ TETO_TEMPLATE="${PIPA_TETO_TEMPLATE:-/usr/share/teto-boot/teto.cfg}"
 AUTOFLASH_FILE="${PIPA_AUTOFLASH_FILE:-$BOOT_ROOT/.autoflash}"
 CMDLINE_FILE="${PIPA_CMDLINE_FILE:-/proc/cmdline}"
 DTB_REL="dtbs/qcom/sm8250-xiaomi-pipa.dtb"
-TETO_PART="LABEL=arch_rootfs"
-TETO_PART_OVERRIDE=""
-MANAGED_PREFIX="# pipa-kernel-hooks:"
 
 SUDO=()
 (( EUID == 0 )) || SUDO=(sudo)
 
 ALL_KERNELS=()
-OLD_MANAGED_IDS=()
-declare -A OLD_TITLE=()
-declare -A OLD_DESC=()
-declare -A OLD_MANAGED_MAP=()
-declare -A CUSTOM_ENTRY_IDS=()
-declare -A MANAGED_KERNEL_SEEN=()
 SELECTED_KERNEL=""
+CLI_KERNEL=""
+CLI_KERNEL_SEEN=0
 FILE_ROOT=""
 FLAT_LAYOUT=0
 SET_PRIMARY=0
@@ -56,6 +50,48 @@ cleanup() {
     done
 }
 trap cleanup EXIT
+
+usage() {
+    cat <<'EOF'
+Usage: flashkernel.sh [--kernel KERNEL]
+
+Build the pipa boot image from an installed kernel and flash it when
+/boot/.autoflash enables a slot, or update /boot/teto/teto.cfg when teto is
+installed.
+
+  -k, --kernel KERNEL  Use KERNEL (or its teto entry id) without prompting.
+                       This also sets it as the primary/default kernel.
+  -h, --help           Show this help.
+EOF
+}
+
+while (( $# )); do
+    case "$1" in
+        -k|--kernel)
+            shift
+            (( $# )) || die "--kernel requires a kernel name"
+            (( CLI_KERNEL_SEEN == 0 )) || die "--kernel specified more than once"
+            [[ -n "$1" ]] || die "--kernel requires a non-empty kernel name"
+            CLI_KERNEL="$1"
+            CLI_KERNEL_SEEN=1
+            shift
+            ;;
+        --kernel=*)
+            (( CLI_KERNEL_SEEN == 0 )) || die "--kernel specified more than once"
+            CLI_KERNEL="${1#*=}"
+            [[ -n "$CLI_KERNEL" ]] || die "--kernel requires a non-empty kernel name"
+            CLI_KERNEL_SEEN=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            die "unknown argument '$1' (try --help)"
+            ;;
+    esac
+done
 
 can_prompt() {
     [[ -t 0 ]] && return 0
@@ -96,26 +132,6 @@ index_of() {
     return 1
 }
 
-entry_id_for() {
-    local kernel="$1"
-    case "$kernel" in
-        linux-pipa)   printf 'arch' ;;
-        linux-pipa-*) printf 'arch-%s' "${kernel#linux-pipa-}" ;;
-        linux-*)      printf 'arch-%s' "${kernel#linux-}" ;;
-        *)            printf 'arch-%s' "${kernel//[^a-zA-Z0-9_-]/}" ;;
-    esac
-}
-
-title_for() {
-    local kernel="$1"
-    case "$kernel" in
-        linux-pipa)   printf 'Arch Linux' ;;
-        linux-pipa-*) printf 'Arch Linux (%s)' "${kernel#linux-pipa-}" ;;
-        linux-*)      printf 'Arch Linux (%s)' "${kernel#linux-}" ;;
-        *)            printf 'Arch Linux (%s)' "$kernel" ;;
-    esac
-}
-
 kernel_valid() {
     local dir="$BOOT_ROOT/$1"
     [[ -s "$dir/Image.gz" ]] || return 1
@@ -141,6 +157,15 @@ discover_kernels() {
     done
     (( ${#out[@]} )) || return 0
     printf '%s\n' "${out[@]}" | sort
+}
+
+kernel_release() {
+    local kernel="$1"
+    if [[ -r "$BOOT_ROOT/$kernel/.kernel-release" ]]; then
+        tr -d '\r\n' < "$BOOT_ROOT/$kernel/.kernel-release"
+    else
+        printf 'unknown\n'
+    fi
 }
 
 parse_autoflash() {
@@ -200,8 +225,30 @@ primary_kernel() {
     printf '%s\n' "${ALL_KERNELS[0]}"
 }
 
+resolve_kernel() {
+    local want="$1" kernel
+    for kernel in "${ALL_KERNELS[@]}"; do
+        [[ "$kernel" == "$want" ]] && { printf '%s\n' "$kernel"; return 0; }
+    done
+    case "$want" in
+        arch) want="linux-pipa" ;;
+        arch-*) want="linux-pipa-${want#arch-}" ;;
+    esac
+    for kernel in "${ALL_KERNELS[@]}"; do
+        [[ "$kernel" == "$want" ]] && { printf '%s\n' "$kernel"; return 0; }
+    done
+    return 1
+}
+
+kernel_markers() {
+    local kernel="$1" primary="$2" marker=""
+    [[ "$kernel" == "$primary" ]] && marker+=" [current primary]"
+    [[ "$kernel" == "$(running_kernel_id 2>/dev/null || true)" ]] && marker+=" [running]"
+    printf '%s' "$marker"
+}
+
 choose_kernel() {
-    local primary="$1" choice default_idx reply
+    local primary="$1" i kernel reply chosen default_idx
     if (( ${#ALL_KERNELS[@]} == 1 )); then
         SELECTED_KERNEL="${ALL_KERNELS[0]}"
         SET_PRIMARY=0
@@ -210,22 +257,47 @@ choose_kernel() {
     SELECTED_KERNEL="$primary"
     SET_PRIMARY=0
     if ! can_prompt; then
-        log "Multiple kernels found; using primary '$primary' (non-interactive)."
+        log "Multiple kernels are installed:"
+        for i in "${!ALL_KERNELS[@]}"; do
+            kernel="${ALL_KERNELS[$i]}"
+            log "  - $kernel ($(kernel_release "$kernel"))$(kernel_markers "$kernel" "$primary")"
+        done
+        log "No terminal is available (for example, a pacman hook without a TTY); keeping current primary '$primary'."
+        log "To choose another kernel, run one of:"
+        log "  sudo flashkernel.sh --kernel <name>"
+        log "  sudo teto-config-update --default <name>"
         return 0
     fi
-    log "Multiple kernels installed:"
-    for choice in "${!ALL_KERNELS[@]}"; do
-        log "  $((choice + 1))) ${ALL_KERNELS[$choice]}"
+    log "Multiple kernels are installed:"
+    for i in "${!ALL_KERNELS[@]}"; do
+        kernel="${ALL_KERNELS[$i]}"
+        log "  $((i + 1))) $kernel ($(kernel_release "$kernel"))$(kernel_markers "$kernel" "$primary")"
     done
-    default_idx="$(index_of "$primary" "${ALL_KERNELS[@]}" || printf '1')"
-    reply="$(read_answer "Kernel to flash [$default_idx] (${primary}): " "$default_idx")"
-    if [[ "$reply" =~ ^[0-9]+$ ]] && (( reply >= 1 && reply <= ${#ALL_KERNELS[@]} )); then
-        SELECTED_KERNEL="${ALL_KERNELS[$((reply - 1))]}"
-    elif in_array "$reply" "${ALL_KERNELS[@]}"; then
-        SELECTED_KERNEL="$reply"
+    if (( TETO_ACTIVE )); then
+        log "Why: teto-boot needs one kernel as its default boot entry."
+        log "teto-boot is active, so boot.img is not flashed; boot_a/boot_b stay untouched."
+    else
+        log "Why: flashkernel builds boot.img from one kernel and records it as the default."
     fi
-    reply="$(read_answer "Set $SELECTED_KERNEL as primary? [Y/n]: " "Y")"
-    [[ "$reply" =~ ^[Yy]$ ]] && SET_PRIMARY=1
+    if (( TETO_ACTIVE )) || teto_present; then
+        log "Other kernels stay available in the teto boot menu."
+    fi
+    default_idx="$(index_of "$primary" "${ALL_KERNELS[@]}" || printf '1')"
+    while true; do
+        reply="$(read_answer "Enter kernel number or name [$default_idx] ($primary), or press Enter to keep it: " "$default_idx")"
+        if [[ "$reply" =~ ^[0-9]+$ ]] && (( reply >= 1 && reply <= ${#ALL_KERNELS[@]} )); then
+            chosen="${ALL_KERNELS[$((reply - 1))]}"
+            break
+        fi
+        if chosen="$(resolve_kernel "$reply")"; then
+            break
+        fi
+        log "Invalid choice '$reply': enter a number from 1 to ${#ALL_KERNELS[@]} or an installed kernel name."
+    done
+    SELECTED_KERNEL="$chosen"
+    if [[ "$chosen" != "$primary" ]]; then
+        SET_PRIMARY=1
+    fi
     return 0
 }
 
@@ -249,6 +321,7 @@ write_autoflash_primary() {
         done < "$AUTOFLASH_FILE"
     fi
     tmp="$(mktemp "${AUTOFLASH_FILE}.XXXXXX")" || die "cannot create temp file for $AUTOFLASH_FILE"
+    CLEANUP_FILES+=("$tmp")
     printf 'kernel=%s\n' "$kernel" > "$tmp"
     (( ${#lines[@]} )) && printf '%s\n' "${lines[@]}" >> "$tmp"
     # A legacy empty .autoflash enabled auto-flashing on the active slot.
@@ -287,261 +360,11 @@ migrate_autoflash() {
         lines+=("slot=$AUTOFLASH_SLOT")
     fi
     tmp="$(mktemp "${AUTOFLASH_FILE}.XXXXXX")" || die "cannot create temp file for $AUTOFLASH_FILE"
+    CLEANUP_FILES+=("$tmp")
     printf '%s\n' "${lines[@]}" > "$tmp"
     chmod --reference="$AUTOFLASH_FILE" "$tmp" 2>/dev/null || chmod 0644 "$tmp"
     mv -f "$tmp" "$AUTOFLASH_FILE"
     log "Migrated $AUTOFLASH_FILE to key=value format"
-}
-
-# Return the managed kernel id for an entry block, if any.
-# Input: preceding marker line, entry id, and the lines of the entry block.
-block_managed_kernel() {
-    local prev="$1" entry_id="$2" spec="" candidate
-    shift 2
-    if [[ "$prev" == "$MANAGED_PREFIX"* ]]; then
-        printf '%s\n' "${prev#"$MANAGED_PREFIX"}"
-        return 0
-    fi
-    for candidate in "${ALL_KERNELS[@]}"; do
-        [[ "$entry_id" == "$(entry_id_for "$candidate")" ]] || continue
-        spec="$(printf '%s\n' "$@" | sed -n 's/^[[:space:]]*kernel[[:space:]]\+//p' | head -n1)"
-        if [[ "$spec" == *":/boot/$candidate/"* || "$spec" == *":/boot/Image"* ]]; then
-            printf '%s\n' "$candidate"
-            return 0
-        fi
-    done
-    return 1
-}
-
-kernel_base() {
-    local kernel="$1"
-    if (( FLAT_LAYOUT )); then
-        printf '/boot'
-    else
-        printf '/boot/%s' "$kernel"
-    fi
-}
-
-render_kernel_entry() {
-    local kernel="$1" base
-    base="$(kernel_base "$kernel")"
-    printf '%s\n' "$MANAGED_PREFIX$kernel"
-    printf 'entry %s\n' "$(entry_id_for "$kernel")"
-    printf '  title %s\n' "${OLD_TITLE[$kernel]:-$(title_for "$kernel")}"
-    [[ -z "${OLD_DESC[$kernel]:-}" ]] || printf '  description %s\n' "${OLD_DESC[$kernel]}"
-    printf '  kernel %s:%s/Image\n' "$TETO_PART" "$base"
-    printf '  initrd %s:%s/initramfs.img\n' "$TETO_PART" "$base"
-    printf '  dtb    %s:%s/%s\n' "$TETO_PART" "$base" "$DTB_REL"
-    printf '  cmdline %s:%s/cmdline.txt\n' "$TETO_PART" "$base"
-}
-
-create_default_teto_cfg() {
-    local primary="$1" tmp
-    mkdir -p "$(dirname "$TETO_CFG")"
-    tmp="$(mktemp "${TETO_CFG}.XXXXXX")" || die "cannot create temp file for $TETO_CFG"
-    {
-        printf 'default %s\n' "$(entry_id_for "$primary")"
-        printf 'timeout 3\n\n'
-        printf 'entry android\n  title Android\n\n'
-        render_kernel_entry "$primary"
-    } > "$tmp"
-    chmod 0644 "$tmp"
-    mv -f "$tmp" "$TETO_CFG"
-    log "Created $TETO_CFG"
-}
-
-sanity_check_teto_cfg() {
-    local lines=("$@") kernel kid line current key spec path want count
-    for kernel in "${ALL_KERNELS[@]}"; do
-        kid="$(entry_id_for "$kernel")"
-        count=0
-        for line in "${lines[@]}"; do
-            [[ "$line" =~ ^[[:space:]]*entry[[:space:]]+([^[:space:]]+)$ ]] || continue
-            [[ "${BASH_REMATCH[1]}" == "$kid" ]] && count=$((count + 1))
-        done
-        (( count == 1 )) || die "teto.cfg sanity check: expected 1 entry '$kid' for '$kernel', found $count"
-        [[ -n "${CUSTOM_ENTRY_IDS[$kid]:-}" ]] && continue
-        current=""
-        for line in "${lines[@]}"; do
-            if [[ "$line" =~ ^[[:space:]]*entry[[:space:]]+([^[:space:]]+)$ ]]; then
-                current="${BASH_REMATCH[1]}"
-                continue
-            fi
-            [[ "$current" == "$kid" ]] || continue
-            [[ "$line" =~ ^[[:space:]]*(kernel|initrd|dtb|cmdline)[[:space:]]+([^[:space:]]+)$ ]] || continue
-            key="${BASH_REMATCH[1]}"
-            spec="${BASH_REMATCH[2]}"
-            path="${spec#*:}"
-            case "$key" in
-                kernel)  want="$(kernel_base "$kernel")/Image" ;;
-                initrd)  want="$(kernel_base "$kernel")/initramfs.img" ;;
-                dtb)     want="$(kernel_base "$kernel")/$DTB_REL" ;;
-                cmdline) want="$(kernel_base "$kernel")/cmdline.txt" ;;
-            esac
-            [[ "$path" == "$want" ]] || die "teto.cfg sanity check: '$kid' $key path '$path' != '$want'"
-            [[ -s "$BOOT_ROOT/${path#/boot/}" ]] || die "teto.cfg sanity check: missing file for '$kid' $key: $path"
-        done
-    done
-}
-
-sync_teto_cfg() {
-    local primary="$1" lines=() head=() kept=() out=()
-    local i j n first_entry=-1 start end marker entry_id kernel line default_val="" new_default
-    CUSTOM_ENTRY_IDS=()
-    MANAGED_KERNEL_SEEN=()
-
-    if [[ ! -f "$TETO_CFG" ]]; then
-        if [[ -f "$TETO_TEMPLATE" ]]; then
-            mkdir -p "$(dirname "$TETO_CFG")"
-            cp "$TETO_TEMPLATE" "$TETO_CFG"
-            log "Created $TETO_CFG from $TETO_TEMPLATE"
-        elif (( TETO_ACTIVE )); then
-            create_default_teto_cfg "$primary"
-        else
-            return 0
-        fi
-    fi
-
-    while IFS= read -r line || [[ -n "$line" ]]; do
-        lines+=("${line%$'\r'}")
-    done < "$TETO_CFG"
-    n=${#lines[@]}
-
-    for (( i = 0; i < n; i++ )); do
-        [[ "${lines[$i]}" =~ ^[[:space:]]*entry[[:space:]]+ ]] && { first_entry=$i; break; }
-    done
-    (( first_entry >= 0 )) || first_entry=$n
-
-    for (( i = 0; i < first_entry; i++ )); do
-        line="${lines[$i]}"
-        if [[ "$line" =~ ^[[:space:]]*default[[:space:]]+ ]]; then
-            default_val="${line##*[[:space:]]}"
-            continue
-        fi
-        head+=("$line")
-    done
-
-    i=$first_entry
-    while (( i < n )); do
-        [[ "${lines[$i]}" =~ ^[[:space:]]*entry[[:space:]]+ ]] || { i=$((i + 1)); continue; }
-        start=$i
-        end=$n
-        for (( j = start + 1; j < n; j++ )); do
-            [[ "${lines[$j]}" =~ ^[[:space:]]*entry[[:space:]]+ ]] && { end=$((j - 1)); break; }
-        done
-        marker=""
-        for (( j = start - 1; j >= 0; j-- )); do
-            [[ -n "${lines[$j]//[[:space:]]/}" ]] || continue
-            [[ "${lines[$j]}" == "$MANAGED_PREFIX"* ]] && marker="${lines[$j]}"
-            break
-        done
-        entry_id="${lines[$start]##*[[:space:]]}"
-        local block=("${lines[@]:start:end - start + 1}")
-        if kernel="$(block_managed_kernel "$marker" "$entry_id" "${block[@]}")"; then
-            if [[ -z "${MANAGED_KERNEL_SEEN[$kernel]:-}" ]]; then
-                MANAGED_KERNEL_SEEN["$kernel"]=1
-                OLD_MANAGED_IDS+=("$entry_id")
-                OLD_MANAGED_MAP["$entry_id"]="$kernel"
-                local bline
-                for bline in "${block[@]}"; do
-                    [[ "$bline" =~ ^[[:space:]]*title[[:space:]]+(.+)$ ]] && \
-                        OLD_TITLE["$kernel"]="${BASH_REMATCH[1]}"
-                    [[ "$bline" =~ ^[[:space:]]*description[[:space:]]+(.+)$ ]] && \
-                        OLD_DESC["$kernel"]="${BASH_REMATCH[1]}"
-                    if [[ -z "$TETO_PART_OVERRIDE" && "$bline" =~ ^[[:space:]]*kernel[[:space:]]+([^:]+): ]]; then
-                        TETO_PART_OVERRIDE="${BASH_REMATCH[1]}"
-                    fi
-                done
-            fi
-        else
-            CUSTOM_ENTRY_IDS["$entry_id"]=1
-            while (( ${#block[@]} )); do
-                local last="${block[${#block[@]} - 1]}"
-                [[ -z "${last//[[:space:]]/}" || "$last" == "$MANAGED_PREFIX"* ]] || break
-                unset "block[$(( ${#block[@]} - 1 ))]"
-                block=("${block[@]}")
-            done
-            (( ${#block[@]} )) && kept+=("" "${block[@]}")
-        fi
-        i=$((end + 1))
-    done
-
-    new_default="$(entry_id_for "$primary")"
-    local default_kernel=""
-    if [[ -z "$default_val" ]]; then
-        :
-    elif (( SET_PRIMARY )); then
-        new_default="$(entry_id_for "$primary")"
-    elif [[ -n "${OLD_MANAGED_MAP[$default_val]:-}" ]]; then
-        default_kernel="${OLD_MANAGED_MAP[$default_val]}"
-        if in_array "$default_kernel" "${ALL_KERNELS[@]}"; then
-            new_default="$default_val"
-        else
-            new_default="$(entry_id_for "$primary")"
-        fi
-    else
-        new_default="$default_val"
-    fi
-
-    while (( ${#head[@]} )); do
-        local head_last="${head[${#head[@]} - 1]}"
-        [[ -z "${head_last//[[:space:]]/}" || "$head_last" == "$MANAGED_PREFIX"* ]] || break
-        unset "head[$(( ${#head[@]} - 1 ))]"
-        head=("${head[@]}")
-    done
-    [[ -z "$TETO_PART_OVERRIDE" ]] || TETO_PART="$TETO_PART_OVERRIDE"
-
-    # teto supports at most 8 entries (BOOT_CFG_MAX in boot_cfg.h).
-    local kept_entries=0
-    for line in "${kept[@]}"; do
-        [[ "$line" =~ ^[[:space:]]*entry[[:space:]]+ ]] && kept_entries=$((kept_entries + 1))
-    done
-    if (( kept_entries + ${#ALL_KERNELS[@]} > 8 )); then
-        die "$((kept_entries + ${#ALL_KERNELS[@]})) entries exceed teto limit of 8; refusing to rewrite $TETO_CFG"
-    fi
-
-    (( ${#head[@]} )) || head=("")
-    out+=("default $new_default")
-    for line in "${head[@]}"; do
-        [[ "$line" =~ ^[[:space:]]*default[[:space:]]+ ]] && continue
-        out+=("$line")
-    done
-    for kernel in "${ALL_KERNELS[@]}"; do
-        local kid
-        kid="$(entry_id_for "$kernel")"
-        if [[ -n "${CUSTOM_ENTRY_IDS[$kid]:-}" ]]; then
-            printf 'Warning: keeping custom entry %s for %s\n' "$kid" "$kernel" >&2
-            continue
-        fi
-        out+=("")
-        while IFS= read -r line; do
-            out+=("$line")
-        done < <(render_kernel_entry "$kernel")
-    done
-    for line in "${kept[@]}"; do
-        out+=("$line")
-    done
-
-    sanity_check_teto_cfg "${out[@]}"
-
-    local rendered=""
-    for line in "${out[@]}"; do
-        rendered+="$line"$'\n'
-    done
-    while [[ "$rendered" == *$'\n\n' ]]; do
-        rendered="${rendered%$'\n'}"
-    done
-
-    local tmp
-    tmp="$(mktemp "${TETO_CFG}.XXXXXX")" || die "cannot create temp file for $TETO_CFG"
-    printf '%s' "$rendered" > "$tmp"
-    if cmp -s "$tmp" "$TETO_CFG"; then
-        rm -f "$tmp"
-        return 0
-    fi
-    chmod --reference="$TETO_CFG" "$tmp" 2>/dev/null || chmod 0644 "$tmp"
-    mv -f "$tmp" "$TETO_CFG"
-    log "Updated $TETO_CFG for ${#ALL_KERNELS[@]} kernel(s), default $new_default"
 }
 
 migrate_legacy_cmdline() {
@@ -624,6 +447,29 @@ active_slot() {
     printf '%s\n' "$slot"
 }
 
+teto_config_update() {
+    local helper="${PIPA_TETO_CONFIG_UPDATE:-}" script_dir
+    if [[ -z "$helper" ]]; then
+        script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+        if [[ -x "$script_dir/teto-config-update" ]]; then
+            helper="$script_dir/teto-config-update"
+        elif command -v teto-config-update >/dev/null 2>&1; then
+            helper="$(command -v teto-config-update)"
+        else
+            die "teto-config-update helper not found"
+        fi
+    fi
+    PIPA_BOOT_ROOT="$BOOT_ROOT" \
+    PIPA_TETO_CFG="$TETO_CFG" \
+    PIPA_TETO_TEMPLATE="$TETO_TEMPLATE" \
+    PIPA_AUTOFLASH_FILE="$AUTOFLASH_FILE" \
+        "$helper" "$@"
+}
+
+teto_present() {
+    [[ -f "$TETO_CFG" || -f /usr/lib/teto-boot/teto_bootloader.img || -f /usr/bin/teto-flash-bootloader ]]
+}
+
 flash_boot_img() {
     local slot device reply
     if [[ "$AUTOFLASH_ENABLED" -eq 0 ]]; then
@@ -641,14 +487,16 @@ flash_boot_img() {
         slot="$(active_slot)" || die "failed to detect active slot or invalid slot in $AUTOFLASH_FILE"
     fi
 
-    # Never silently overwrite the teto bootloader on boot_b from a non-teto boot.
-    if [[ "$slot" == "b" && "$TETO_ACTIVE" -eq 0 ]] && \
-       [[ -f "$TETO_CFG" || -f /usr/lib/teto-boot/teto_bootloader.img || -f /usr/bin/teto-flash-bootloader ]]; then
+    if [[ "$slot" == "b" ]] && teto_present; then
+        log "WARNING: teto-boot is installed on boot_b."
+        log "Flashing boot.img to boot_b will erase the teto bootloader and boot menu."
         if ! can_prompt; then
-            die "teto is installed on boot_b; refusing to auto-flash boot_b without bootloader=teto"
+            die "teto-boot is installed on boot_b; refusing to auto-flash boot_b (flashing it would wipe teto)"
         fi
-        reply="$(read_answer "WARNING: teto is installed on boot_b. Overwrite boot_b with boot.img? [y/N]: " "N")"
+        reply="$(read_answer "Type y to wipe teto-boot and overwrite boot_b with boot.img? [y/N]: " "N")"
         [[ "$reply" =~ ^[Yy]$ ]] || die "aborted to protect teto on boot_b"
+    elif [[ "$slot" == "a" ]] && teto_present; then
+        log "Note: teto-boot is installed on boot_b; flashing boot_a does not erase it."
     fi
 
     device="$("${SUDO[@]}" blkid | grep "\"boot_${slot}\"" | awk '{print $1}' | tr -d ':')"
@@ -662,7 +510,7 @@ flash_boot_img() {
 }
 
 main() {
-    local legacy
+    local legacy primary resolved kernel
     mapfile -t ALL_KERNELS < <(discover_kernels)
     if (( ${#ALL_KERNELS[@]} == 0 )); then
         legacy="$(legacy_kernel_id)" || die "no kernel found under $BOOT_ROOT"
@@ -674,7 +522,16 @@ main() {
     grep -qw "bootloader=teto" "$CMDLINE_FILE" 2>/dev/null && TETO_ACTIVE=1
     migrate_legacy_cmdline
 
-    choose_kernel "$(primary_kernel)"
+    if [[ -n "$CLI_KERNEL" ]]; then
+        resolved="$(resolve_kernel "$CLI_KERNEL")" || \
+            die "unknown kernel '$CLI_KERNEL' (installed: ${ALL_KERNELS[*]})"
+        SELECTED_KERNEL="$resolved"
+        SET_PRIMARY=1
+        log "Selected kernel '$SELECTED_KERNEL' with --kernel"
+    else
+        choose_kernel "$(primary_kernel)"
+    fi
+
     select_file_root
     if (( SET_PRIMARY )); then
         write_autoflash_primary "$SELECTED_KERNEL"
@@ -683,12 +540,16 @@ main() {
     migrate_autoflash "$(primary_kernel)"
 
     if [[ -f "$TETO_CFG" || "$TETO_ACTIVE" -eq 1 ]]; then
-        sync_teto_cfg "$(primary_kernel)"
+        if (( SET_PRIMARY )); then
+            teto_config_update --primary "$SELECTED_KERNEL" --default "$SELECTED_KERNEL" --no-prompt --no-autoflash || exit 1
+        else
+            teto_config_update --primary "$SELECTED_KERNEL" --no-prompt --no-autoflash || exit 1
+        fi
     fi
 
     if (( TETO_ACTIVE )); then
         sync
-        log "teto: boot config synced for '$SELECTED_KERNEL'; boot_a/boot_b left untouched"
+        log "teto-boot is active: not flashing boot.img (flashing boot_b would erase teto); boot_a/boot_b left untouched"
         return 0
     fi
 

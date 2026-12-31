@@ -8,7 +8,9 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SCRIPT="$REPO_ROOT/pipa-kernel-hooks/flashkernel.sh"
+TETO_SCRIPT="$REPO_ROOT/teto-boot/teto-config-update"
 TEMPLATE="$REPO_ROOT/teto-boot/teto.cfg"
+export PIPA_TETO_CONFIG_UPDATE="$TETO_SCRIPT"
 TMP="$(mktemp -d "${TMPDIR:-/tmp/opencode}/flashkernel-test.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -221,7 +223,7 @@ cp "$TEMPLATE" "$PIPA_TETO_CFG"
 printf 'kernel=linux-pipa-dev\nslot=a\n' > "$PIPA_AUTOFLASH_FILE"
 run_hook >/dev/null
 assert_eq 'primary: boot.img from dev' "$(kernel_hash linux-pipa-dev)" "$(cat "$BOOT/boot.img")"
-assert_contains 'primary: existing teto default preserved' "$PIPA_TETO_CFG" 'default arch'
+assert_eq 'primary: teto default follows primary' 'default arch-dev' "$(head -n1 "$PIPA_TETO_CFG")"
 assert_contains 'primary: dd target' "$LOG/dd" 'of=/dev/mockboot_a'
 
 # 7. Two kernels: interactive selection updates primary in .autoflash and flashes chosen kernel.
@@ -547,7 +549,7 @@ else
     assert_contains '8-entry overflow: error' "$TMP/overflow.out" 'exceed teto limit of 8'
 fi
 
-# 24. Valid managed default (non-primary) is preserved; stale default falls back.
+# 24. Stale managed default follows the selected primary; removed default falls back.
 reset_state
 make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
 make_kernel linux-pipa-dev 7.4.0-10-pipa pipa-dev
@@ -555,12 +557,12 @@ cp "$TEMPLATE" "$PIPA_TETO_CFG"
 printf 'default arch-dev\n' > "$PIPA_TETO_CFG"
 printf 'kernel=linux-pipa\nslot=a\n' > "$PIPA_AUTOFLASH_FILE"
 run_hook >/dev/null
-assert_contains 'managed default preserved' "$PIPA_TETO_CFG" 'default arch-dev'
+assert_eq 'managed default follows primary' 'default arch' "$(head -n1 "$PIPA_TETO_CFG")"
 rm -rf "$BOOT/linux-pipa-dev"
 run_hook >/dev/null
 assert_contains 'removed kernel default fallback' "$PIPA_TETO_CFG" 'default arch'
 
-# 25. Custom kernel folder with default arch-test is preserved across hook runs.
+# 25. Stale managed kernel defaults (e.g. old test entry) follow the primary.
 reset_state
 make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
 make_kernel linux-pipa-test 7.4.0-10-pipa-test pipa-test
@@ -568,9 +570,9 @@ cp "$TEMPLATE" "$PIPA_TETO_CFG"
 printf 'default arch-test\n' > "$PIPA_TETO_CFG"
 printf 'kernel=linux-pipa\nslot=a\n' > "$PIPA_AUTOFLASH_FILE"
 run_hook >/dev/null
-assert_contains 'custom default preserved' "$PIPA_TETO_CFG" 'default arch-test'
-assert_contains 'custom entry added' "$PIPA_TETO_CFG" 'entry arch-test'
-assert_contains 'custom entry path' "$PIPA_TETO_CFG" 'LABEL=arch_rootfs:/boot/linux-pipa-test/Image'
+assert_eq 'old managed default follows primary' 'default arch' "$(head -n1 "$PIPA_TETO_CFG")"
+assert_contains 'extra kernel entry added' "$PIPA_TETO_CFG" 'entry arch-test'
+assert_contains 'extra kernel entry path' "$PIPA_TETO_CFG" 'LABEL=arch_rootfs:/boot/linux-pipa-test/Image'
 
 # 26. Legacy single-character slot .autoflash auto-migrates to key=value.
 reset_state
@@ -656,7 +658,326 @@ if run_hook >"$TMP/sanity.out" 2>&1; then
     printf 'FAIL sanity check: expected failure\n' >&2
 else
     assert_contains 'sanity check: missing Image error' "$TMP/sanity.out" "missing file for 'arch' kernel: /boot/linux-pipa/Image"
+    assert_eq 'sanity check: config untouched' "$(cat "$TEMPLATE")" "$(cat "$PIPA_TETO_CFG")"
 fi
+
+# 31. Interactive pacman/hook prompt explains the choice and shows details.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+make_kernel linux-pipa-dev 7.4.0-10-pipa-dev pipa-dev
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+echo 'bootloader=teto' > "$PIPA_CMDLINE_FILE"
+python3 - "$SCRIPT" "$TMP/prompt.out" <<'PY'
+import os, pty, subprocess, sys
+script, outpath = sys.argv[1], sys.argv[2]
+master, slave = pty.openpty()
+p = subprocess.Popen(["bash", script], stdin=slave, stdout=slave,
+                     stderr=slave, close_fds=True, start_new_session=True)
+os.close(slave)
+os.write(master, b"\n")
+out = b""
+while True:
+    try:
+        chunk = os.read(master, 4096)
+    except OSError:
+        break
+    if not chunk:
+        break
+    out += chunk
+p.wait()
+open(outpath, "wb").write(out)
+assert p.returncode == 0, out.decode(errors="replace")
+PY
+assert_contains 'prompt: why' "$TMP/prompt.out" 'Why: teto-boot needs one kernel'
+assert_contains 'prompt: kernel version' "$TMP/prompt.out" '7.4.0-9-pipa'
+assert_contains 'prompt: primary marker' "$TMP/prompt.out" '[current primary]'
+assert_contains 'prompt: what to enter' "$TMP/prompt.out" 'Enter kernel number or name'
+assert_contains 'prompt: teto note' "$TMP/prompt.out" 'boot_a/boot_b stay untouched'
+assert_eq 'prompt: default kept' 'default arch' "$(head -n1 "$PIPA_TETO_CFG")"
+
+# 32. --kernel selects the kernel non-interactively and updates defaults.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+make_kernel linux-pipa-dev 7.4.0-10-pipa-dev pipa-dev
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+printf 'slot=a\n' > "$PIPA_AUTOFLASH_FILE"
+out="$(run_hook --kernel linux-pipa-dev)"
+assert_contains '--kernel: autoflash kernel' "$PIPA_AUTOFLASH_FILE" 'kernel=linux-pipa-dev'
+assert_contains '--kernel: autoflash slot kept' "$PIPA_AUTOFLASH_FILE" 'slot=a'
+assert_eq '--kernel: teto default' 'default arch-dev' "$(head -n1 "$PIPA_TETO_CFG")"
+assert_eq '--kernel: boot.img' "$(kernel_hash linux-pipa-dev)" "$(cat "$BOOT/boot.img")"
+assert_contains '--kernel: dd target' "$LOG/dd" 'of=/dev/mockboot_a'
+
+# 33. --kernel accepts a teto entry id and rejects unknown names.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+make_kernel linux-pipa-dev 7.4.0-10-pipa-dev pipa-dev
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+run_hook --kernel arch-dev >/dev/null
+assert_eq '--kernel entry id: teto default' 'default arch-dev' "$(head -n1 "$PIPA_TETO_CFG")"
+if run_hook --kernel does-not-exist >"$TMP/badkernel.out" 2>&1; then
+    FAIL=$((FAIL + 1))
+    printf 'FAIL --kernel unknown: expected failure\n' >&2
+else
+    assert_contains '--kernel unknown: error' "$TMP/badkernel.out" "unknown kernel 'does-not-exist'"
+fi
+
+# 34. Standalone teto-config-update --default updates both config sources.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+make_kernel linux-pipa-dev 7.4.0-10-pipa-dev pipa-dev
+cat > "$PIPA_TETO_CFG" <<'EOF'
+default arch
+timeout 7
+pass_fbcon_rotate 1
+
+entry android
+  title Android
+EOF
+printf 'kernel=linux-pipa\nslot=a\n' > "$PIPA_AUTOFLASH_FILE"
+bash "$TETO_SCRIPT" --default linux-pipa-dev --no-prompt >/dev/null
+assert_eq 'teto-update: default' 'default arch-dev' "$(head -n1 "$PIPA_TETO_CFG")"
+assert_contains 'teto-update: timeout kept' "$PIPA_TETO_CFG" 'timeout 7'
+assert_contains 'teto-update: pass_fbcon_rotate kept' "$PIPA_TETO_CFG" 'pass_fbcon_rotate 1'
+assert_contains 'teto-update: android entry added' "$PIPA_TETO_CFG" 'entry android'
+assert_eq 'teto-update: autoflash kernel' $'kernel=linux-pipa-dev\nslot=a' "$(<"$PIPA_AUTOFLASH_FILE")"
+before_cfg="$(sha256sum "$PIPA_TETO_CFG")"
+bash "$TETO_SCRIPT" --default linux-pipa-dev --no-prompt >/dev/null
+assert_eq 'teto-update: idempotent' "$before_cfg" "$(sha256sum "$PIPA_TETO_CFG")"
+
+# 35. Standalone teto-config-update asks which kernel should be default.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+make_kernel linux-pipa-dev 7.4.0-10-pipa-dev pipa-dev
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+printf 'kernel=linux-pipa\nslot=a\n' > "$PIPA_AUTOFLASH_FILE"
+python3 - "$TETO_SCRIPT" "$TMP/teto-prompt.out" <<'PY'
+import os, pty, subprocess, sys
+script, outpath = sys.argv[1], sys.argv[2]
+master, slave = pty.openpty()
+p = subprocess.Popen(["bash", script], stdin=slave, stdout=slave,
+                     stderr=slave, close_fds=True, start_new_session=True)
+os.close(slave)
+os.write(master, b"2\n")
+out = b""
+while True:
+    try:
+        chunk = os.read(master, 4096)
+    except OSError:
+        break
+    if not chunk:
+        break
+    out += chunk
+p.wait()
+open(outpath, "wb").write(out)
+assert p.returncode == 0, out.decode(errors="replace")
+PY
+assert_contains 'teto prompt: kernel list' "$TMP/teto-prompt.out" 'Installed kernels:'
+assert_contains 'teto prompt: explains default' "$TMP/teto-prompt.out" 'Select which kernel should boot by default'
+assert_contains 'teto prompt: question' "$TMP/teto-prompt.out" 'Default boot entry'
+assert_eq 'teto prompt: default selected' 'default arch-dev' "$(sed -n '1p' "$PIPA_TETO_CFG")"
+assert_contains 'teto prompt: autoflash updated' "$PIPA_AUTOFLASH_FILE" 'kernel=linux-pipa-dev'
+
+# 36. Custom default (android) is preserved non-interactively.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+make_kernel linux-pipa-dev 7.4.0-10-pipa-dev pipa-dev
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+sed -i 's/^default arch$/default android/' "$PIPA_TETO_CFG"
+printf 'kernel=linux-pipa\n' > "$PIPA_AUTOFLASH_FILE"
+bash "$TETO_SCRIPT" --primary linux-pipa --no-prompt >/dev/null
+assert_eq 'custom default: preserved' 'default android' "$(head -n1 "$PIPA_TETO_CFG")"
+bash "$TETO_SCRIPT" --default linux-pipa-dev --no-prompt >/dev/null
+assert_eq 'custom default: explicit flag overrides' 'default arch-dev' "$(head -n1 "$PIPA_TETO_CFG")"
+
+# 37. Invalid existing custom config is rejected without touching the file.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+cat >> "$PIPA_TETO_CFG" <<'EOF'
+
+entry broken
+  title Broken
+  kernel /boot/Image
+  initrd LABEL=arch_rootfs:/boot/initramfs.img
+  dtb LABEL=arch_rootfs:/boot/dtbs/qcom/sm8250-xiaomi-pipa.dtb
+EOF
+before_cfg="$(sha256sum "$PIPA_TETO_CFG")"
+if bash "$TETO_SCRIPT" --default linux-pipa --no-prompt >"$TMP/teto-invalid.out" 2>&1; then
+    FAIL=$((FAIL + 1))
+    printf 'FAIL invalid custom config: expected failure\n' >&2
+else
+    assert_contains 'invalid custom config: error' "$TMP/teto-invalid.out" 'invalid kernel spec'
+    assert_eq 'invalid custom config: untouched' "$before_cfg" "$(sha256sum "$PIPA_TETO_CFG")"
+fi
+
+# 38. Invalid default id is rejected before changing anything.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+before_cfg="$(sha256sum "$PIPA_TETO_CFG")"
+if bash "$TETO_SCRIPT" --default no-such-kernel --no-prompt >"$TMP/teto-bad-default.out" 2>&1; then
+    FAIL=$((FAIL + 1))
+    printf 'FAIL invalid default: expected failure\n' >&2
+else
+    assert_contains 'invalid default: error' "$TMP/teto-bad-default.out" 'unknown default kernel or entry id'
+    assert_eq 'invalid default: untouched' "$before_cfg" "$(sha256sum "$PIPA_TETO_CFG")"
+fi
+
+# 39. teto wipe warning is printed when a flash targets boot_b.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+printf 'slot=b\n' > "$PIPA_AUTOFLASH_FILE"
+if run_hook >"$TMP/teto-warn.out" 2>&1; then
+    FAIL=$((FAIL + 1))
+    printf 'FAIL teto warning: expected refusal\n' >&2
+else
+    assert_contains 'teto warning: installed' "$TMP/teto-warn.out" 'teto-boot is installed on boot_b'
+    assert_contains 'teto warning: erase' "$TMP/teto-warn.out" 'erase the teto bootloader'
+fi
+
+# 40. --help documents the kernel flag and teto helper does too.
+bash "$SCRIPT" --help > "$TMP/flash-help.out"
+bash "$TETO_SCRIPT" --help > "$TMP/teto-help.out"
+assert_contains 'flashkernel help: --kernel' "$TMP/flash-help.out" '--kernel KERNEL'
+assert_contains 'teto helper help: --default' "$TMP/teto-help.out" '--default KERNEL'
+
+# 41. Non-interactive pacman hook output explains what happened and how to change it.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+make_kernel linux-pipa-dev 7.4.0-10-pipa pipa-dev
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+run_hook >"$TMP/noninteractive.out" 2>&1
+assert_contains 'noninteractive: kernel list' "$TMP/noninteractive.out" 'Multiple kernels are installed:'
+assert_contains 'noninteractive: version' "$TMP/noninteractive.out" '7.4.0-9-pipa'
+assert_contains 'noninteractive: no tty reason' "$TMP/noninteractive.out" 'No terminal is available'
+assert_contains 'noninteractive: flashkernel hint' "$TMP/noninteractive.out" 'sudo flashkernel.sh --kernel <name>'
+assert_contains 'noninteractive: teto hint' "$TMP/noninteractive.out" 'sudo teto-config-update --default <name>'
+
+# 42. Global settings after the last managed entry are preserved.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+cat > "$PIPA_TETO_CFG" <<'EOF'
+default arch
+timeout 3
+
+entry android
+  title Android
+
+# pipa-kernel-hooks:linux-pipa
+entry arch
+  title Arch Linux
+  kernel LABEL=arch_rootfs:/boot/linux-pipa/Image
+  initrd LABEL=arch_rootfs:/boot/linux-pipa/initramfs.img
+  dtb    LABEL=arch_rootfs:/boot/linux-pipa/dtbs/qcom/sm8250-xiaomi-pipa.dtb
+  cmdline LABEL=arch_rootfs:/boot/linux-pipa/cmdline.txt
+
+timeout 9
+pass_fbcon_rotate 1
+EOF
+bash "$TETO_SCRIPT" --default linux-pipa --no-prompt --no-autoflash >/dev/null
+assert_contains 'trailing managed globals: timeout' "$PIPA_TETO_CFG" 'timeout 9'
+assert_contains 'trailing managed globals: rotate' "$PIPA_TETO_CFG" 'pass_fbcon_rotate 1'
+assert_contains 'trailing managed globals: entry kept' "$PIPA_TETO_CFG" 'entry android'
+
+# 43. Global settings after the last custom entry are preserved, not rejected.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+cat > "$PIPA_TETO_CFG" <<'EOF'
+default android
+timeout 3
+
+entry android
+  title Android
+
+entry custom
+  title Custom
+  kernel LABEL=custom:/boot/Image
+  initrd LABEL=custom:/boot/initramfs.img
+  dtb LABEL=custom:/boot/dtb
+
+timeout 7
+pass_fbcon_rotate 1
+EOF
+bash "$TETO_SCRIPT" --default android --no-prompt --no-autoflash >/dev/null
+assert_contains 'trailing custom globals: timeout' "$PIPA_TETO_CFG" 'timeout 7'
+assert_contains 'trailing custom globals: rotate' "$PIPA_TETO_CFG" 'pass_fbcon_rotate 1'
+assert_contains 'trailing custom globals: custom intact' "$PIPA_TETO_CFG" 'entry custom'
+
+# 44. Full kernel/initrd/dtb spec byte limit matches BOOT_PATH_MAX (191).
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+pad="$(printf '%0189d' 0)"; pad="${pad//0/x}"
+cat >> "$PIPA_TETO_CFG" <<EOF
+
+entry too-long
+  title Too Long
+  kernel LABEL=arch_rootfs:/$pad
+  initrd LABEL=arch_rootfs:/boot/initramfs.img
+  dtb LABEL=arch_rootfs:/boot/dtb
+EOF
+before_cfg="$(sha256sum "$PIPA_TETO_CFG")"
+if bash "$TETO_SCRIPT" --default linux-pipa --no-prompt --no-autoflash >"$TMP/spec-long.out" 2>&1; then
+    FAIL=$((FAIL + 1))
+    printf 'FAIL long spec: expected failure\n' >&2
+else
+    assert_contains 'long spec: error' "$TMP/spec-long.out" 'invalid kernel spec'
+    assert_eq 'long spec: config untouched' "$before_cfg" "$(sha256sum "$PIPA_TETO_CFG")"
+fi
+
+# 45. UTF-8 text limits are counted in bytes, not characters.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+title_utf8="$(printf 'é%.0s' $(seq 1 24))"
+cat >> "$PIPA_TETO_CFG" <<EOF
+
+entry utf8-title
+  title $title_utf8
+  kernel LABEL=arch_rootfs:/boot/Image
+  initrd LABEL=arch_rootfs:/boot/initramfs.img
+  dtb LABEL=arch_rootfs:/boot/dtb
+EOF
+before_cfg="$(sha256sum "$PIPA_TETO_CFG")"
+if bash "$TETO_SCRIPT" --default linux-pipa --no-prompt --no-autoflash >"$TMP/title-bytes.out" 2>&1; then
+    FAIL=$((FAIL + 1))
+    printf 'FAIL byte title limit: expected failure\n' >&2
+else
+    assert_contains 'byte title limit: error' "$TMP/title-bytes.out" 'title too long (max 47 bytes)'
+    assert_eq 'byte title limit: config untouched' "$before_cfg" "$(sha256sum "$PIPA_TETO_CFG")"
+fi
+
+# 46. Empty or duplicate option values are rejected instead of ignored.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+if run_hook --kernel= >"$TMP/empty-kernel.out" 2>&1; then
+    FAIL=$((FAIL + 1)); printf 'FAIL empty --kernel=: expected failure\n' >&2
+else
+    assert_contains 'empty --kernel=: error' "$TMP/empty-kernel.out" 'non-empty kernel name'
+fi
+if run_hook --kernel linux-pipa --kernel linux-pipa >"$TMP/dup-kernel.out" 2>&1; then
+    FAIL=$((FAIL + 1)); printf 'FAIL duplicate --kernel: expected failure\n' >&2
+else
+    assert_contains 'duplicate --kernel: error' "$TMP/dup-kernel.out" 'specified more than once'
+fi
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+if bash "$TETO_SCRIPT" --default= --no-prompt >"$TMP/empty-default.out" 2>&1; then
+    FAIL=$((FAIL + 1)); printf 'FAIL empty --default=: expected failure\n' >&2
+else
+    assert_contains 'empty --default=: error' "$TMP/empty-default.out" 'non-empty kernel or entry id'
+fi
+
+# 47. Helper resolves conflicting .autoflash kernel=/legacy lines like flashkernel.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+make_kernel linux-pipa-dev 7.4.0-10-pipa-dev pipa-dev
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+printf 'default arch-dev\n' > "$PIPA_TETO_CFG"
+printf 'kernel=linux-pipa-dev\nlinux-pipa\n' > "$PIPA_AUTOFLASH_FILE"
+bash "$TETO_SCRIPT" --no-prompt --no-autoflash >/dev/null
+assert_eq 'autoflash conflict: last kernel wins' 'default arch' "$(head -n1 "$PIPA_TETO_CFG")"
 
 printf 'Passed: %d, Failed: %d\n' "$PASS" "$FAIL"
 (( FAIL == 0 ))

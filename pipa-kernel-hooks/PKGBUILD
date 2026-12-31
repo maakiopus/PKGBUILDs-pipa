@@ -2,7 +2,7 @@
 
 pkgname=pipa-kernel-hooks
 pkgver=1.7
-pkgrel=1
+pkgrel=2
 pkgdesc="Pacman hooks to build and deploy kernel on Xiaomi Pad 6 [Pipa]"
 arch=("any")
 url=""
@@ -26,7 +26,7 @@ depends=(
 optdepends=(
   "mkinitcpio: build the initramfs"
   "linux: default linux preset"
-  "teto-boot: optional boot menu configured by flashkernel.sh"
+  "teto-boot: optional boot menu and teto-config-update helper"
 )
 source=(
     "91-install-kernel.hook"
@@ -36,7 +36,7 @@ source=(
 )
 sha512sums=(
 "37e7118297235d3d229096225741d6ca7a5763b4294d6c9a94f0b295e26cb69b6af931ac746d76a60490e813309ae0a477c17924393ac1a1218fa2647eee063e"
-"55fdfda5ad13d2b4e32a31e773e602a4e232dbf2fd5002c20fe8e1145bac2f4e1d460ebea6ec1f7302d235bc5f0c91149c06938163d7b7696df7774c244519f7"
+"de7a38eb6a026ac29499011d9433b1605c95b8625185a9b12660327ccecc8df195256bb56bba2c45ec78d67e8cb3ad27ef322f3462816d6ebd54a756f8bead86"
 "d67ec3e2e833bd1520de97a91dee511183454b2842f56c4741bcdbc1f3d7a8db3128a6e929370bdb4503ca6c978de48ea4c6a81ef53abebfb3dc7a4ee1ce0918"
 "1c93045880a8e92d42b5176aacfc0e98a024844647ad94d8ed29af53c39728161c99e8ee556a1a03072630ec98a1b90e72edf575e6ab9e3b666a06d1e12f87cd"
 )

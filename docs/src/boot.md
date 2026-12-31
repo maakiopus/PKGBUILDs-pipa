@@ -27,27 +27,33 @@ Edit `cmdline.txt` in the folder of the kernel you boot.
 
 **One kernel installed:** updates apply to it with no prompt.
 
-**Several kernels installed:** run the hook from a terminal:
+**Several kernels installed:** the hook explains why it is asking, lists
+each kernel with its version and `[current primary]` / `[running]` markers,
+and accepts a number, kernel name, or teto entry id.
 
 ```bash
-sudo /usr/bin/flashkernel.sh
+sudo /usr/bin/flashkernel.sh --kernel linux-pipa-dev
 ```
 
-It asks:
+`--kernel` (or `-k`) skips the prompt and both builds/flashes that kernel and
+sets it as the primary/default. Selecting a kernel interactively also makes
+it the default.
 
-1. Which kernel to flash.
-2. Whether to set it as primary.
-
-> **Note:** A pacman hook without a terminal keeps the current primary. It does
-> not guess a new one.
+> **Note:** A pacman hook without a terminal keeps the current primary and
+> prints the installed kernels plus the `--kernel` / `teto-config-update`
+> commands needed to change it. It does not guess a new default.
 
 ### What primary means
 
 | Target | Effect |
 |---|---|
 | `/boot/.autoflash` | `kernel=<name>` is written |
-| `/boot/teto/teto.cfg` | `default` is set to that kernel's entry |
+| `/boot/teto/teto.cfg` | `default` follows the primary for managed kernel entries |
 | `/boot/boot.img` | Built from that kernel (non-teto boot) |
+
+A custom teto default such as `android` or a custom entry is preserved on
+routine non-interactive hook runs; pass `--default` to
+`teto-config-update` to override it explicitly.
 
 ## `/boot/.autoflash`
 
@@ -76,8 +82,32 @@ sudo /usr/bin/flashkernel.sh
 
 ## teto boot menu
 
-`teto-boot` is optional. When installed, `flashkernel.sh` keeps
-`/boot/teto/teto.cfg` in sync with `/boot/<kernel>/`.
+`teto-boot` is optional. When installed, it ships the separate
+`/usr/bin/teto-config-update` helper, which keeps `/boot/teto/teto.cfg` in
+sync with `/boot/<kernel>/`; `flashkernel.sh` calls it after kernel changes.
+
+Run it manually to choose the default boot entry:
+
+```bash
+sudo teto-config-update                 # asks which kernel should be default
+sudo teto-config-update --default linux-pipa-dev
+sudo teto-config-update --default arch  # entry id also accepted
+```
+
+`--default` also updates `/boot/.autoflash`'s `kernel=` marker so future hook
+runs keep the same default. `--primary KERNEL` supplies the hook's preferred
+primary kernel: it updates a missing or managed-kernel default but keeps a
+custom default such as `android`; combine it with `--no-prompt` for
+non-interactive use. `--no-autoflash` skips updating `.autoflash`.
+
+The helper validates the rendered config against teto's limits before
+replacing anything: at most 8 entries, unique ids, valid
+`LABEL=`/`PARTLABEL=:` paths, byte-length limits (id 23, title 47, description
+79, full kernel/initrd/dtb path spec 191, partition 47, cmdline 511 bytes), an
+existing `default` entry, and present files for every managed kernel. It
+writes atomically and leaves the old config untouched if validation fails.
+Global settings (`default`, `timeout`, `pass_fbcon_rotate`) are preserved even
+when they appear after an entry.
 
 Entry ids:
 
@@ -103,9 +133,11 @@ Managed entries are checked for valid paths before the file is written.
 
 | Booted with | Hook action |
 |---|---|
-| `bootloader=teto` in `/proc/cmdline` | Sync `teto.cfg`; leave `boot_a` and `boot_b` untouched |
-| Non-teto boot, teto installed | Refuse to auto-flash `boot_b` |
+| `bootloader=teto` in `/proc/cmdline` | Sync `teto.cfg`; do not flash `boot_a` or `boot_b` |
+| Non-teto boot, flashing `boot_b` with teto installed | Print a warning that `boot_b` holds teto-boot; ask for explicit confirmation or refuse non-interactively |
+| Non-teto boot, flashing `boot_a` with teto installed | Build/flash `boot_a`; note that teto on `boot_b` is not affected |
 | Non-teto boot, no teto | Build `boot.img`; flash per `.autoflash` or ask |
 
-> **Warning:** Flashing `boot_b` replaces the teto bootloader with a Linux boot
-> image. Confirm only if you intend to stop using teto.
+> **Warning:** Flashing `boot_b` erases the teto bootloader and boot menu.
+> Confirm only if you intend to stop using teto; restore it with
+> `teto-flash-bootloader` if needed.

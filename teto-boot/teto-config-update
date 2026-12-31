@@ -1,0 +1,889 @@
+#!/bin/bash
+# Validate and update the teto bootloader config from installed kernels.
+#
+# Kernel layout: /boot/<kernel>/{Image,Image.gz,initramfs.img,cmdline.txt,
+#                dtbs/qcom/sm8250-xiaomi-pipa.dtb}
+# Config:        /boot/teto/teto.cfg
+# Test overrides: PIPA_BOOT_ROOT, PIPA_TETO_CFG, PIPA_TETO_TEMPLATE,
+#                 PIPA_AUTOFLASH_FILE
+
+set -uo pipefail
+export LC_ALL=C
+
+BOOT_ROOT_OPT="${PIPA_BOOT_ROOT:-/boot}"
+TETO_CFG_OPT="${PIPA_TETO_CFG:-}"
+TETO_TEMPLATE_OPT="${PIPA_TETO_TEMPLATE:-}"
+AUTOFLASH_OPT="${PIPA_AUTOFLASH_FILE:-}"
+DTB_REL="dtbs/qcom/sm8250-xiaomi-pipa.dtb"
+TETO_PART="LABEL=arch_rootfs"
+TETO_PART_OVERRIDE=""
+MANAGED_PREFIX="# pipa-kernel-hooks:"
+
+ALL_KERNELS=()
+OLD_MANAGED_IDS=()
+declare -A OLD_TITLE=()
+declare -A OLD_DESC=()
+declare -A OLD_MANAGED_MAP=()
+declare -A CUSTOM_ENTRY_IDS=()
+declare -A MANAGED_KERNEL_SEEN=()
+CHOSEN_DEFAULT=""
+FLAT_LAYOUT=0
+DEFAULT_ARG=""
+PRIMARY_ARG=""
+DEFAULT_SEEN=0
+PRIMARY_SEEN=0
+NO_PROMPT=0
+NO_AUTOFLASH=0
+FILE_ROOT=""
+CLEANUP_FILES=()
+
+log() { printf '%s\n' "$*"; }
+die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
+
+cleanup() {
+    local f
+    for f in "${CLEANUP_FILES[@]}"; do
+        rm -f "$f"
+    done
+}
+trap cleanup EXIT
+
+usage() {
+    cat <<'EOF'
+Usage: teto-config-update [OPTIONS] [DEFAULT_KERNEL]
+
+Keep /boot/teto/teto.cfg entries in sync with installed kernels under /boot.
+Without --default, an interactive terminal is asked which kernel should be
+the default boot entry. Non-interactive runs keep a custom default (such as
+android) or follow the current primary kernel.
+
+Options:
+  -d, --default KERNEL   Make KERNEL (or an existing teto entry id) the
+                         default boot entry without prompting.
+  -p, --primary KERNEL   Primary kernel used when fixing an existing managed
+                         kernel default or a missing default.
+  -n, --no-prompt        Never ask interactively.
+      --no-autoflash     Do not update /boot/.autoflash kernel= marker.
+      --boot-root DIR    Override /boot (also PIPA_BOOT_ROOT).
+      --config FILE      Override teto.cfg (also PIPA_TETO_CFG).
+      --template FILE    Override template (also PIPA_TETO_TEMPLATE).
+      --autoflash FILE   Override .autoflash (also PIPA_AUTOFLASH_FILE).
+  -h, --help             Show this help.
+
+Exit status is non-zero and the old config is left untouched if the updated
+config would be invalid for the teto bootloader.
+EOF
+}
+
+while (( $# )); do
+    case "$1" in
+        -d|--default)
+            shift
+            (( $# )) || die "--default requires a kernel or entry id"
+            (( DEFAULT_SEEN == 0 )) || die "--default specified more than once"
+            [[ -n "$1" ]] || die "--default requires a non-empty kernel or entry id"
+            DEFAULT_ARG="$1"
+            DEFAULT_SEEN=1
+            shift
+            ;;
+        --default=*)
+            (( DEFAULT_SEEN == 0 )) || die "--default specified more than once"
+            DEFAULT_ARG="${1#*=}"
+            [[ -n "$DEFAULT_ARG" ]] || die "--default requires a non-empty kernel or entry id"
+            DEFAULT_SEEN=1
+            shift
+            ;;
+        -p|--primary)
+            shift
+            (( $# )) || die "--primary requires a kernel name"
+            (( PRIMARY_SEEN == 0 )) || die "--primary specified more than once"
+            [[ -n "$1" ]] || die "--primary requires a non-empty kernel name"
+            PRIMARY_ARG="$1"
+            PRIMARY_SEEN=1
+            shift
+            ;;
+        --primary=*)
+            (( PRIMARY_SEEN == 0 )) || die "--primary specified more than once"
+            PRIMARY_ARG="${1#*=}"
+            [[ -n "$PRIMARY_ARG" ]] || die "--primary requires a non-empty kernel name"
+            PRIMARY_SEEN=1
+            shift
+            ;;
+        -n|--no-prompt)
+            NO_PROMPT=1
+            shift
+            ;;
+        --no-autoflash)
+            NO_AUTOFLASH=1
+            shift
+            ;;
+        --boot-root)
+            shift
+            (( $# )) || die "--boot-root requires a directory"
+            BOOT_ROOT_OPT="$1"
+            shift
+            ;;
+        --boot-root=*)
+            BOOT_ROOT_OPT="${1#*=}"
+            shift
+            ;;
+        --config)
+            shift
+            (( $# )) || die "--config requires a file"
+            TETO_CFG_OPT="$1"
+            shift
+            ;;
+        --config=*)
+            TETO_CFG_OPT="${1#*=}"
+            shift
+            ;;
+        --template)
+            shift
+            (( $# )) || die "--template requires a file"
+            TETO_TEMPLATE_OPT="$1"
+            shift
+            ;;
+        --template=*)
+            TETO_TEMPLATE_OPT="${1#*=}"
+            shift
+            ;;
+        --autoflash)
+            shift
+            (( $# )) || die "--autoflash requires a file"
+            AUTOFLASH_OPT="$1"
+            shift
+            ;;
+        --autoflash=*)
+            AUTOFLASH_OPT="${1#*=}"
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        -*)
+            die "unknown option '$1' (try --help)"
+            ;;
+        *)
+            (( DEFAULT_SEEN == 0 )) || die "unexpected argument '$1' (try --help)"
+            [[ -n "$1" ]] || die "default kernel argument cannot be empty"
+            DEFAULT_ARG="$1"
+            DEFAULT_SEEN=1
+            shift
+            ;;
+    esac
+done
+
+BOOT_ROOT="$BOOT_ROOT_OPT"
+if [[ -n "$TETO_CFG_OPT" ]]; then
+    TETO_CFG="$TETO_CFG_OPT"
+else
+    TETO_CFG="$BOOT_ROOT/teto/teto.cfg"
+fi
+if [[ -n "$TETO_TEMPLATE_OPT" ]]; then
+    TETO_TEMPLATE="$TETO_TEMPLATE_OPT"
+else
+    TETO_TEMPLATE="/usr/share/teto-boot/teto.cfg"
+fi
+if [[ -n "$AUTOFLASH_OPT" ]]; then
+    AUTOFLASH_FILE="$AUTOFLASH_OPT"
+else
+    AUTOFLASH_FILE="$BOOT_ROOT/.autoflash"
+fi
+
+can_prompt() {
+    (( NO_PROMPT == 0 )) || return 1
+    [[ -t 0 ]] && return 0
+    { exec 3<>/dev/tty; } 2>/dev/null || return 1
+    exec 3<&-
+    return 0
+}
+
+read_answer() {
+    local prompt="$1" default="$2" answer=""
+    if [[ -t 0 ]]; then
+        read -rp "$prompt" answer || answer=""
+    elif exec 3<>/dev/tty 2>/dev/null; then
+        read -rp "$prompt" answer <&3 || answer=""
+        exec 3<&-
+    else
+        answer="$default"
+    fi
+    [[ -n "$answer" ]] || answer="$default"
+    printf '%s\n' "$answer"
+}
+
+in_array() {
+    local needle="$1" item
+    shift
+    for item in "$@"; do
+        [[ "$item" == "$needle" ]] && return 0
+    done
+    return 1
+}
+
+index_of() {
+    local needle="$1" i
+    shift
+    for (( i = 1; i <= $#; i++ )); do
+        [[ "${!i}" == "$needle" ]] && { printf '%s\n' "$i"; return 0; }
+    done
+    return 1
+}
+
+entry_id_for() {
+    local kernel="$1"
+    case "$kernel" in
+        linux-pipa)   printf 'arch' ;;
+        linux-pipa-*) printf 'arch-%s' "${kernel#linux-pipa-}" ;;
+        linux-*)      printf 'arch-%s' "${kernel#linux-}" ;;
+        *)            printf 'arch-%s' "${kernel//[^a-zA-Z0-9_-]/}" ;;
+    esac
+}
+
+title_for() {
+    local kernel="$1"
+    case "$kernel" in
+        linux-pipa)   printf 'Arch Linux' ;;
+        linux-pipa-*) printf 'Arch Linux (%s)' "${kernel#linux-pipa-}" ;;
+        linux-*)      printf 'Arch Linux (%s)' "${kernel#linux-}" ;;
+        *)            printf 'Arch Linux (%s)' "$kernel" ;;
+    esac
+}
+
+kernel_id_for_entry() {
+    local entry_id="$1" kernel
+    for kernel in "${ALL_KERNELS[@]}"; do
+        [[ "$entry_id" == "$(entry_id_for "$kernel")" ]] || continue
+        printf '%s\n' "$kernel"
+        return 0
+    done
+    return 1
+}
+
+kernel_valid() {
+    local dir="$BOOT_ROOT/$1"
+    [[ -s "$dir/Image.gz" ]] || return 1
+    [[ -s "$dir/$DTB_REL" ]] || return 1
+    return 0
+}
+
+legacy_kernel_id() {
+    [[ -s "$BOOT_ROOT/Image.gz" ]] || return 1
+    [[ -s "$BOOT_ROOT/$DTB_REL" ]] || return 1
+    printf 'linux-pipa\n'
+}
+
+discover_kernels() {
+    local dir name out=()
+    [[ -d "$BOOT_ROOT" ]] || return 0
+    for dir in "$BOOT_ROOT"/*/; do
+        [[ -d "$dir" ]] || continue
+        name="$(basename "$dir")"
+        [[ "$name" == "teto" ]] && continue
+        kernel_valid "$name" || continue
+        out+=("$name")
+    done
+    (( ${#out[@]} )) || return 0
+    printf '%s\n' "${out[@]}" | sort
+}
+
+autoflash_kernel() {
+    local line kernel_val=""
+    [[ -f "$AUTOFLASH_FILE" ]] || return 1
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line%$'\r'}"
+        line="${line#"${line%%[![:space:]]*}"}"
+        line="${line%"${line##*[![:space:]]}"}"
+        [[ -z "$line" || "$line" == \#* ]] && continue
+        case "$line" in
+            kernel=*)
+                kernel_val="${line#kernel=}"
+                kernel_val="${kernel_val//[[:space:]]/}"
+                ;;
+            slot=*|a|b|_a|_b)
+                ;;
+            *)
+                kernel_val="${line//[[:space:]]/}"
+                ;;
+        esac
+    done < "$AUTOFLASH_FILE"
+    [[ -n "$kernel_val" ]] || return 1
+    printf '%s\n' "$kernel_val"
+}
+
+running_kernel_id() {
+    local kver id
+    kver="$(uname -r 2>/dev/null)" || return 1
+    for id in "${ALL_KERNELS[@]}"; do
+        [[ -r "$BOOT_ROOT/$id/.kernel-release" ]] || continue
+        [[ "$(tr -d '\n' < "$BOOT_ROOT/$id/.kernel-release")" == "$kver" ]] || continue
+        printf '%s\n' "$id"
+        return 0
+    done
+    return 1
+}
+
+kernel_release() {
+    local kernel="$1"
+    if [[ -r "$BOOT_ROOT/$kernel/.kernel-release" ]]; then
+        tr -d '\r\n' < "$BOOT_ROOT/$kernel/.kernel-release"
+    else
+        printf 'unknown\n'
+    fi
+}
+
+primary_kernel() {
+    local candidate
+    for candidate in "$PRIMARY_ARG" \
+        "$(autoflash_kernel 2>/dev/null || true)" \
+        "$(running_kernel_id 2>/dev/null || true)" \
+        "linux-pipa" "${ALL_KERNELS[0]}"; do
+        [[ -n "$candidate" ]] || continue
+        if in_array "$candidate" "${ALL_KERNELS[@]}"; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    printf '%s\n' "${ALL_KERNELS[0]}"
+}
+
+# Return the managed kernel id for an entry block, if any.
+# Input: preceding marker line, entry id, and the lines of the entry block.
+block_managed_kernel() {
+    local prev="$1" entry_id="$2" spec="" candidate
+    shift 2
+    if [[ "$prev" == "$MANAGED_PREFIX"* ]]; then
+        printf '%s\n' "${prev#"$MANAGED_PREFIX"}"
+        return 0
+    fi
+    for candidate in "${ALL_KERNELS[@]}"; do
+        [[ "$entry_id" == "$(entry_id_for "$candidate")" ]] || continue
+        spec="$(printf '%s\n' "$@" | sed -n 's/^[[:space:]]*kernel[[:space:]]\+//p' | head -n1)"
+        if [[ "$spec" == *":/boot/$candidate/"* || "$spec" == *":/boot/Image"* ]]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+kernel_base() {
+    local kernel="$1"
+    if (( FLAT_LAYOUT )); then
+        printf '/boot'
+    else
+        printf '/boot/%s' "$kernel"
+    fi
+}
+
+render_kernel_entry() {
+    local kernel="$1" base
+    base="$(kernel_base "$kernel")"
+    printf '%s\n' "$MANAGED_PREFIX$kernel"
+    printf 'entry %s\n' "$(entry_id_for "$kernel")"
+    printf '  title %s\n' "${OLD_TITLE[$kernel]:-$(title_for "$kernel")}"
+    [[ -z "${OLD_DESC[$kernel]:-}" ]] || printf '  description %s\n' "${OLD_DESC[$kernel]}"
+    printf '  kernel %s:%s/Image\n' "$TETO_PART" "$base"
+    printf '  initrd %s:%s/initramfs.img\n' "$TETO_PART" "$base"
+    printf '  dtb    %s:%s/%s\n' "$TETO_PART" "$base" "$DTB_REL"
+    printf '  cmdline %s:%s/cmdline.txt\n' "$TETO_PART" "$base"
+}
+
+# Validate one LABEL=/PARTLABEL=:/path spec against teto's field limits.
+validate_boot_spec() {
+    local spec="$1" part path
+    [[ "$spec" == LABEL=* || "$spec" == PARTLABEL=* ]] || return 1
+    [[ "$spec" == *:* ]] || return 1
+    part="${spec%%:*}"
+    path="${spec#*:}"
+    [[ "$part" =~ ^(LABEL|PARTLABEL)=.+$ ]] || return 1
+    [[ -n "$path" && "$path" == /* ]] || return 1
+    [[ "$part" != *[[:space:]]* && "$path" != *[[:space:]]* ]] || return 1
+    (( ${#spec} <= 191 && ${#part} <= 47 && ${#path} <= 191 )) || return 1
+    return 0
+}
+
+validate_teto_cfg_file() {
+    local file="$1" line key val err=""
+    local seen_default=0 default_val="" in_entry=0 entry_id=""
+    local -a entry_order=()
+    local -A ids=() has_kernel=() has_initrd=() has_dtb=() has_cmdline=()
+    local id
+
+    if [[ ! -s "$file" ]]; then
+        die "teto.cfg validation failed: empty config $file"
+    fi
+
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line%$'\r'}"
+        line="${line#"${line%%[![:space:]]*}"}"
+        line="${line%"${line##*[![:space:]]}"}"
+        [[ -z "$line" || "$line" == \#* ]] && continue
+        if [[ "$line" =~ ^([^[:space:]]+)[[:space:]]*(.*)$ ]]; then
+            key="${BASH_REMATCH[1]}"
+            val="${BASH_REMATCH[2]}"
+        else
+            key="$line"
+            val=""
+        fi
+
+        case "$key" in
+            default)
+                in_entry=0
+                (( seen_default == 0 )) || { err="duplicate 'default' directive"; break; }
+                [[ -n "$val" && "$val" != *[[:space:]]* ]] || { err="invalid default entry '$val'"; break; }
+                (( ${#val} <= 23 )) || { err="default entry id too long: $val"; break; }
+                default_val="$val"
+                seen_default=1
+                ;;
+            timeout)
+                in_entry=0
+                [[ "$val" =~ ^[0-9]{1,5}$ ]] || { err="invalid timeout '$val'"; break; }
+                ;;
+            pass_fbcon_rotate)
+                in_entry=0
+                [[ -z "$val" || "$val" == 0 || "$val" == 1 ]] || { err="invalid pass_fbcon_rotate '$val'"; break; }
+                ;;
+            entry)
+                in_entry=1
+                entry_id="$val"
+                [[ -n "$entry_id" ]] || { err="entry with empty id"; break; }
+                [[ "$entry_id" != *[[:space:]]* ]] || { err="entry id contains whitespace '$entry_id'"; break; }
+                (( ${#entry_id} <= 23 )) || { err="entry id too long: $entry_id"; break; }
+                [[ -z "${ids[$entry_id]:-}" ]] || { err="duplicate entry id '$entry_id'"; break; }
+                ids["$entry_id"]=1
+                entry_order+=("$entry_id")
+                (( ${#entry_order[@]} <= 8 )) || { err="more than 8 entries; teto supports at most 8"; break; }
+                has_kernel["$entry_id"]=0
+                has_initrd["$entry_id"]=0
+                has_dtb["$entry_id"]=0
+                has_cmdline["$entry_id"]=0
+                ;;
+            title|description)
+                (( in_entry == 1 )) || { err="'$key' outside an entry"; break; }
+                if [[ "$key" == title ]]; then
+                    (( ${#val} <= 47 )) || { err="title too long (max 47 bytes) in entry '$entry_id'"; break; }
+                else
+                    (( ${#val} <= 79 )) || { err="description too long (max 79 bytes) in entry '$entry_id'"; break; }
+                fi
+                ;;
+            kernel|initrd|dtb)
+                (( in_entry == 1 )) || { err="'$key' outside an entry"; break; }
+                validate_boot_spec "$val" || { err="invalid $key spec in entry '$entry_id': '$val'"; break; }
+                case "$key" in
+                    kernel) has_kernel["$entry_id"]=1 ;;
+                    initrd) has_initrd["$entry_id"]=1 ;;
+                    dtb)    has_dtb["$entry_id"]=1 ;;
+                esac
+                ;;
+            cmdline)
+                (( in_entry == 1 )) || { err="'cmdline' outside an entry"; break; }
+                [[ -n "$val" ]] || { err="empty cmdline in entry '$entry_id'"; break; }
+                (( ${#val} <= 511 )) || { err="cmdline too long (max 511 bytes) in entry '$entry_id'"; break; }
+                if [[ "$val" == LABEL=* || "$val" == PARTLABEL=* ]]; then
+                    validate_boot_spec "$val" || { err="invalid cmdline file spec in entry '$entry_id': '$val'"; break; }
+                fi
+                has_cmdline["$entry_id"]=1
+                ;;
+            *)
+                err="unknown directive '$key'"
+                break
+                ;;
+        esac
+    done < "$file"
+    [[ -z "$err" ]] || die "teto.cfg validation failed: $err"
+
+    (( seen_default == 1 )) || die "teto.cfg validation failed: missing 'default' entry"
+    [[ -n "${ids[$default_val]:-}" ]] || die "teto.cfg validation failed: default entry '$default_val' does not exist"
+
+    for id in "${entry_order[@]}"; do
+        [[ "$id" == "android" ]] && continue
+        [[ "${has_kernel[$id]:-0}" == 1 ]] || die "teto.cfg validation failed: Linux entry '$id' has no kernel"
+        [[ "${has_initrd[$id]:-0}" == 1 ]] || die "teto.cfg validation failed: Linux entry '$id' has no initrd"
+        [[ "${has_dtb[$id]:-0}" == 1 ]] || die "teto.cfg validation failed: Linux entry '$id' has no dtb"
+    done
+}
+
+check_managed_kernel_files() {
+    local kernel="$1" base kid path file key rel
+    base="$(kernel_base "$kernel")"
+    kid="$(entry_id_for "$kernel")"
+    for key in kernel initrd dtb cmdline; do
+        case "$key" in
+            kernel)  rel="Image"; path="$base/Image" ;;
+            initrd)  rel="initramfs.img"; path="$base/initramfs.img" ;;
+            dtb)     rel="$DTB_REL"; path="$base/$DTB_REL" ;;
+            cmdline) rel="cmdline.txt"; path="$base/cmdline.txt" ;;
+        esac
+        file="$BOOT_ROOT/${path#/boot/}"
+        [[ -s "$file" ]] || die "teto.cfg validation failed: missing file for '$kid' $key: $path"
+    done
+}
+
+write_autoflash_kernel() {
+    local kernel="$1" tmp line lines=() has_kernel=0
+    local was_empty=0
+    if [[ -f "$AUTOFLASH_FILE" ]]; then
+        [[ -s "$AUTOFLASH_FILE" ]] && was_empty=0 || was_empty=1
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            line="${line%$'\r'}"
+            case "$line" in
+                kernel=*)
+                    if (( has_kernel == 0 )); then
+                        lines+=("kernel=$kernel")
+                        has_kernel=1
+                    fi
+                    ;;
+                ''|'#'*|slot=*|a|b|_a|_b)
+                    lines+=("$line")
+                    ;;
+                *)
+                    # Drop legacy bare kernel-name lines.
+                    ;;
+            esac
+        done < "$AUTOFLASH_FILE"
+        if (( has_kernel == 0 )); then
+            lines=("kernel=$kernel" "${lines[@]}")
+        fi
+        if (( was_empty )); then
+            local slot=""
+            slot="$(qbootctl -a 2>/dev/null | grep -oP 'Active slot:\s*\K\S+' || true)"
+            slot="${slot#_}"
+            [[ "$slot" == "a" || "$slot" == "b" ]] && lines+=("slot=$slot")
+        fi
+    else
+        lines=("kernel=$kernel")
+    fi
+    mkdir -p "$(dirname "$AUTOFLASH_FILE")"
+    tmp="$(mktemp "${AUTOFLASH_FILE}.XXXXXX")" || die "cannot create temp file for $AUTOFLASH_FILE"
+    CLEANUP_FILES+=("$tmp")
+    (( ${#lines[@]} )) || lines=("kernel=$kernel")
+    printf '%s\n' "${lines[@]}" > "$tmp"
+    if [[ -f "$AUTOFLASH_FILE" ]]; then
+        chmod --reference="$AUTOFLASH_FILE" "$tmp" 2>/dev/null || chmod 0644 "$tmp"
+    else
+        chmod 0644 "$tmp"
+    fi
+    mv -f "$tmp" "$AUTOFLASH_FILE"
+    log "Primary kernel recorded in $AUTOFLASH_FILE: $kernel"
+}
+
+choose_default_interactively() {
+    local primary="$1" current="$2" i kernel marker reply default_idx
+    local current_custom=0
+    CHOSEN_DEFAULT=""
+    log "Installed kernels:"
+    for i in "${!ALL_KERNELS[@]}"; do
+        kernel="${ALL_KERNELS[$i]}"
+        marker=""
+        [[ "$kernel" == "$primary" ]] && marker+=" [primary]"
+        if [[ "$kernel" == "$(running_kernel_id 2>/dev/null || true)" ]]; then
+            marker+=" [running]"
+        fi
+        [[ "$(entry_id_for "$kernel")" == "$current" ]] && marker+=" [current default]"
+        log "  $((i + 1))) $kernel ($(kernel_release "$kernel"))$marker"
+    done
+    if [[ -n "$current" ]]; then
+        if [[ -n "${CUSTOM_ENTRY_IDS[$current]:-}" ]]; then
+            current_custom=1
+            log "Other teto entry selected as current default: $current"
+        else
+            log "Current teto default: $current"
+        fi
+    fi
+    log "Select which kernel should boot by default in the teto menu."
+    log "Enter a number from 1 to ${#ALL_KERNELS[@]}, a kernel name, or an entry id."
+    if (( current_custom )); then
+        log "Press Enter to keep the current custom default '$current'."
+    fi
+    default_idx="$(index_of "$primary" "${ALL_KERNELS[@]}" || printf '1')"
+    while true; do
+        if (( current_custom )); then
+            reply="$(read_answer "Default boot entry (number/name/id, Enter keeps '$current'): " "")"
+            if [[ -z "$reply" ]]; then
+                CHOSEN_DEFAULT="$current"
+                return 0
+            fi
+        else
+            reply="$(read_answer "Default boot entry [$default_idx] ($primary): " "$default_idx")"
+        fi
+        if [[ "$reply" =~ ^[0-9]+$ ]] && (( reply >= 1 && reply <= ${#ALL_KERNELS[@]} )); then
+            CHOSEN_DEFAULT="${ALL_KERNELS[$((reply - 1))]}"
+            return 0
+        fi
+        if in_array "$reply" "${ALL_KERNELS[@]}"; then
+            CHOSEN_DEFAULT="$reply"
+            return 0
+        fi
+        if [[ -n "${CUSTOM_ENTRY_IDS[$reply]:-}" ]]; then
+            CHOSEN_DEFAULT="$reply"
+            return 0
+        fi
+        for kernel in "${ALL_KERNELS[@]}"; do
+            if [[ "$reply" == "$(entry_id_for "$kernel")" ]]; then
+                CHOSEN_DEFAULT="$kernel"
+                return 0
+            fi
+        done
+        log "Invalid selection '$reply'; enter a number from 1 to ${#ALL_KERNELS[@]}, a kernel name, or an entry id."
+    done
+}
+
+sync_teto_cfg() {
+    local primary="$1"
+    local lines=() head=() extra_head=() kept=() out=()
+    local i j n first_entry=-1 start end marker entry_id kernel line default_val="" new_default
+    local current_default="" chosen_kernel="" chosen_id="" update_autoflash=0
+    local rendered selected cfg_existed=0
+
+    if [[ -f "$TETO_CFG" ]]; then
+        cfg_existed=1
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            lines+=("${line%$'\r'}")
+        done < "$TETO_CFG"
+    elif [[ -f "$TETO_TEMPLATE" ]]; then
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            lines+=("${line%$'\r'}")
+        done < "$TETO_TEMPLATE"
+    else
+        lines=("default $(entry_id_for "$primary")" "timeout 3" "" "entry android" "  title Android" "")
+        while IFS= read -r line; do
+            lines+=("$line")
+        done < <(render_kernel_entry "$primary")
+    fi
+    n=${#lines[@]}
+
+    for (( i = 0; i < n; i++ )); do
+        [[ "${lines[$i]}" =~ ^[[:space:]]*entry[[:space:]]+ ]] && { first_entry=$i; break; }
+    done
+    (( first_entry >= 0 )) || first_entry=$n
+
+    for (( i = 0; i < first_entry; i++ )); do
+        line="${lines[$i]}"
+        if [[ "$line" =~ ^[[:space:]]*default[[:space:]]+ ]]; then
+            default_val="${line##*[[:space:]]}"
+            continue
+        fi
+        head+=("$line")
+    done
+
+    i=$first_entry
+    while (( i < n )); do
+        [[ "${lines[$i]}" =~ ^[[:space:]]*entry[[:space:]]+ ]] || { i=$((i + 1)); continue; }
+        start=$i
+        end=$n
+        for (( j = start + 1; j < n; j++ )); do
+            [[ "${lines[$j]}" =~ ^[[:space:]]*entry[[:space:]]+ ]] && { end=$((j - 1)); break; }
+        done
+        marker=""
+        for (( j = start - 1; j >= 0; j-- )); do
+            [[ -n "${lines[$j]//[[:space:]]/}" ]] || continue
+            [[ "${lines[$j]}" == "$MANAGED_PREFIX"* ]] && marker="${lines[$j]}"
+            break
+        done
+        entry_id="${lines[$start]##*[[:space:]]}"
+        local block=("${lines[@]:start:end - start + 1}")
+        # teto accepts global settings anywhere and resets the current entry
+        # when it sees one; move them out of the entry block so rewriting an
+        # entry never drops or rejects trailing globals.
+        local clean_block=() bline_global
+        for bline_global in "${block[@]}"; do
+            if [[ "$bline_global" =~ ^[[:space:]]*default[[:space:]]+ ]]; then
+                default_val="${bline_global##*[[:space:]]}"
+                continue
+            fi
+            if [[ "$bline_global" =~ ^[[:space:]]*(timeout|pass_fbcon_rotate)([[:space:]]|$) ]]; then
+                extra_head+=("$bline_global")
+                continue
+            fi
+            clean_block+=("$bline_global")
+        done
+        block=("${clean_block[@]}")
+        if kernel="$(block_managed_kernel "$marker" "$entry_id" "${block[@]}")"; then
+            if [[ -z "${MANAGED_KERNEL_SEEN[$kernel]:-}" ]]; then
+                MANAGED_KERNEL_SEEN["$kernel"]=1
+                OLD_MANAGED_IDS+=("$entry_id")
+                OLD_MANAGED_MAP["$entry_id"]="$kernel"
+                local bline
+                for bline in "${block[@]}"; do
+                    [[ "$bline" =~ ^[[:space:]]*title[[:space:]]+(.+)$ ]] && \
+                        OLD_TITLE["$kernel"]="${BASH_REMATCH[1]}"
+                    [[ "$bline" =~ ^[[:space:]]*description[[:space:]]+(.+)$ ]] && \
+                        OLD_DESC["$kernel"]="${BASH_REMATCH[1]}"
+                    if [[ -z "$TETO_PART_OVERRIDE" && "$bline" =~ ^[[:space:]]*kernel[[:space:]]+([^:]+): ]]; then
+                        TETO_PART_OVERRIDE="${BASH_REMATCH[1]}"
+                    fi
+                done
+            fi
+        else
+            CUSTOM_ENTRY_IDS["$entry_id"]=1
+            while (( ${#block[@]} )); do
+                local last="${block[${#block[@]} - 1]}"
+                [[ -z "${last//[[:space:]]/}" || "$last" == "$MANAGED_PREFIX"* ]] || break
+                unset "block[$(( ${#block[@]} - 1 ))]"
+                block=("${block[@]}")
+            done
+            (( ${#block[@]} )) && kept+=("" "${block[@]}")
+        fi
+        i=$((end + 1))
+    done
+
+    # Work out the default entry.
+    if [[ -n "$DEFAULT_ARG" ]]; then
+        if in_array "$DEFAULT_ARG" "${ALL_KERNELS[@]}"; then
+            chosen_kernel="$DEFAULT_ARG"
+            chosen_id="$(entry_id_for "$DEFAULT_ARG")"
+            update_autoflash=1
+        elif [[ -n "${CUSTOM_ENTRY_IDS[$DEFAULT_ARG]:-}" ]]; then
+            chosen_id="$DEFAULT_ARG"
+        elif kernel="$(kernel_id_for_entry "$DEFAULT_ARG")"; then
+            chosen_kernel="$kernel"
+            chosen_id="$(entry_id_for "$kernel")"
+            update_autoflash=1
+        elif [[ -n "${OLD_MANAGED_MAP[$DEFAULT_ARG]:-}" ]]; then
+            kernel="${OLD_MANAGED_MAP[$DEFAULT_ARG]}"
+            in_array "$kernel" "${ALL_KERNELS[@]}" || die "default entry '$DEFAULT_ARG' refers to removed kernel '$kernel'"
+            chosen_kernel="$kernel"
+            chosen_id="$(entry_id_for "$kernel")"
+            update_autoflash=1
+        else
+            die "unknown default kernel or entry id '$DEFAULT_ARG' (installed kernels: ${ALL_KERNELS[*]})"
+        fi
+    elif can_prompt; then
+        choose_default_interactively "$primary" "$default_val"
+        selected="$CHOSEN_DEFAULT"
+        if in_array "$selected" "${ALL_KERNELS[@]}"; then
+            chosen_kernel="$selected"
+            chosen_id="$(entry_id_for "$selected")"
+            update_autoflash=1
+        else
+            chosen_id="$selected"
+        fi
+    else
+        # Non-interactive: preserve a custom default (e.g. android), otherwise
+        # keep the managed default in sync with the primary kernel.
+        current_default="$default_val"
+        if [[ -z "$current_default" ]]; then
+            chosen_id="$(entry_id_for "$primary")"
+        elif [[ -n "${CUSTOM_ENTRY_IDS[$current_default]:-}" ]]; then
+            chosen_id="$current_default"
+        elif kernel="$(kernel_id_for_entry "$current_default")"; then
+            if [[ "$kernel" == "$primary" ]]; then
+                chosen_id="$current_default"
+            else
+                chosen_id="$(entry_id_for "$primary")"
+            fi
+        elif [[ -n "${OLD_MANAGED_MAP[$current_default]:-}" ]]; then
+            kernel="${OLD_MANAGED_MAP[$current_default]}"
+            if in_array "$kernel" "${ALL_KERNELS[@]}" && [[ "$kernel" == "$primary" ]]; then
+                chosen_id="$current_default"
+            else
+                chosen_id="$(entry_id_for "$primary")"
+            fi
+        else
+            chosen_id="$(entry_id_for "$primary")"
+        fi
+    fi
+    new_default="$chosen_id"
+
+    for line in "${extra_head[@]}"; do
+        head+=("$line")
+    done
+    while (( ${#head[@]} )); do
+        local head_last="${head[${#head[@]} - 1]}"
+        [[ -z "${head_last//[[:space:]]/}" || "$head_last" == "$MANAGED_PREFIX"* ]] || break
+        unset "head[$(( ${#head[@]} - 1 ))]"
+        head=("${head[@]}")
+    done
+    [[ -z "$TETO_PART_OVERRIDE" ]] || TETO_PART="$TETO_PART_OVERRIDE"
+
+    # teto supports at most 8 entries (BOOT_CFG_MAX in boot_cfg.h).
+    local kept_entries=0
+    for line in "${kept[@]}"; do
+        [[ "$line" =~ ^[[:space:]]*entry[[:space:]]+ ]] && kept_entries=$((kept_entries + 1))
+    done
+    if (( kept_entries + ${#ALL_KERNELS[@]} > 8 )); then
+        die "$((kept_entries + ${#ALL_KERNELS[@]})) entries exceed teto limit of 8; refusing to rewrite $TETO_CFG"
+    fi
+
+    (( ${#head[@]} )) || head=("")
+    out+=("default $new_default")
+    for line in "${head[@]}"; do
+        [[ "$line" =~ ^[[:space:]]*default[[:space:]]+ ]] && continue
+        out+=("$line")
+    done
+    for kernel in "${ALL_KERNELS[@]}"; do
+        local kid
+        kid="$(entry_id_for "$kernel")"
+        if [[ -n "${CUSTOM_ENTRY_IDS[$kid]:-}" ]]; then
+            printf 'Warning: keeping custom entry %s for %s\n' "$kid" "$kernel" >&2
+            continue
+        fi
+        check_managed_kernel_files "$kernel"
+        out+=("")
+        while IFS= read -r line; do
+            out+=("$line")
+        done < <(render_kernel_entry "$kernel")
+    done
+    for line in "${kept[@]}"; do
+        out+=("$line")
+    done
+
+    rendered=""
+    for line in "${out[@]}"; do
+        rendered+="$line"$'\n'
+    done
+    while [[ "$rendered" == *$'\n\n' ]]; do
+        rendered="${rendered%$'\n'}"
+    done
+
+    local tmp
+    mkdir -p "$(dirname "$TETO_CFG")"
+    tmp="$(mktemp "${TETO_CFG}.XXXXXX")" || die "cannot create temp file for $TETO_CFG"
+    CLEANUP_FILES+=("$tmp")
+    printf '%s' "$rendered" > "$tmp"
+    validate_teto_cfg_file "$tmp"
+    if (( cfg_existed )) && cmp -s "$tmp" "$TETO_CFG"; then
+        rm -f "$tmp"
+        if (( update_autoflash )) && (( NO_AUTOFLASH == 0 )) && [[ -n "$chosen_kernel" ]]; then
+            write_autoflash_kernel "$chosen_kernel"
+        fi
+        return 0
+    fi
+    if (( cfg_existed )); then
+        chmod --reference="$TETO_CFG" "$tmp" 2>/dev/null || chmod 0644 "$tmp"
+    else
+        chmod 0644 "$tmp"
+    fi
+    mv -f "$tmp" "$TETO_CFG"
+    if (( cfg_existed )); then
+        log "Updated $TETO_CFG for ${#ALL_KERNELS[@]} kernel(s), default $new_default"
+    else
+        log "Created $TETO_CFG for ${#ALL_KERNELS[@]} kernel(s), default $new_default"
+    fi
+    if (( update_autoflash )) && (( NO_AUTOFLASH == 0 )) && [[ -n "$chosen_kernel" ]]; then
+        write_autoflash_kernel "$chosen_kernel"
+    fi
+}
+
+main() {
+    mapfile -t ALL_KERNELS < <(discover_kernels)
+    if (( ${#ALL_KERNELS[@]} == 0 )); then
+        if legacy="$(legacy_kernel_id)"; then
+            ALL_KERNELS=("$legacy")
+            FLAT_LAYOUT=1
+        else
+            die "no installed kernels found under $BOOT_ROOT"
+        fi
+    fi
+
+    local primary
+    primary="$(primary_kernel)"
+    if [[ -n "$PRIMARY_ARG" ]] && ! in_array "$PRIMARY_ARG" "${ALL_KERNELS[@]}"; then
+        die "unknown primary kernel '$PRIMARY_ARG' (installed: ${ALL_KERNELS[*]})"
+    fi
+    sync_teto_cfg "$primary"
+}
+
+main "$@"
