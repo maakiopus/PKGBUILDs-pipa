@@ -38,13 +38,15 @@ jobs:
         run: |
           set -euo pipefail
           id -u builder >/dev/null 2>&1 || useradd -m builder
+          mkdir -p "$GITHUB_WORKSPACE/pkgs"
           chown -R builder:builder "$GITHUB_WORKSPACE"
-          su - builder -c "cd \"$GITHUB_WORKSPACE/uboot-pipa\" && makepkg --noconfirm --cleanbuild"
-          ls -lh uboot-pipa/*.pkg.tar.zst
+          runuser -u builder -- env PKGDEST="$GITHUB_WORKSPACE/pkgs" HOME=/home/builder \
+            bash -c "cd '$GITHUB_WORKSPACE/uboot-pipa' && makepkg --noconfirm --cleanbuild"
+          ls -lh "$GITHUB_WORKSPACE"/pkgs/*.pkg.tar.zst
 
       - name: Upload package
         uses: actions/upload-artifact@v4
         with:
           name: uboot-pipa-${{ github.run_number }}
-          path: uboot-pipa/*.pkg.tar.zst
+          path: ${{ github.workspace }}/pkgs/*.pkg.tar.zst
           if-no-files-found: error
