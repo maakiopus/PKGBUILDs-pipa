@@ -17,6 +17,7 @@
 # Build directories
 pkg/
 src/
+target/
 
 # Logs
 *.log
