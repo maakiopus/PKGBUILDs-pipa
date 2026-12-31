@@ -1,0 +1,1137 @@
+#!/bin/bash
+# Manage pipa bootloader configuration and kernel boot images from
+# /boot/<kernel-name>/{Image,Image.gz,initramfs.img,cmdline.txt,
+#                     dtbs/qcom/sm8250-xiaomi-pipa.dtb}.
+#
+# /boot/.autoflash selects the bootloader:
+#   bootloader=teto    -> update /boot/teto/teto.cfg; never flash boot slots
+#   bootloader=uboot   -> generate /boot/extlinux/extlinux.conf; never flash
+#   omitted            -> legacy boot.img build/flash behaviour using slot=
+#
+# /boot/.external-bootloader disables all bootloader management.
+#
+# Teto config rendering is owned by the separate teto-config-update script.
+# Test overrides: PIPA_BOOT_ROOT, PIPA_TETO_CFG, PIPA_TETO_TEMPLATE,
+#                 PIPA_AUTOFLASH_FILE, PIPA_TETO_CONFIG_UPDATE,
+#                 PIPA_CMDLINE_FILE, PIPA_EXTERNAL_MARKER,
+#                 PIPA_UBOOT_EXTLINUX
+
+set -uo pipefail
+
+BOOT_ROOT="${PIPA_BOOT_ROOT:-/boot}"
+TETO_CFG="${PIPA_TETO_CFG:-$BOOT_ROOT/teto/teto.cfg}"
+TETO_TEMPLATE="${PIPA_TETO_TEMPLATE:-/usr/share/teto-boot/teto.cfg}"
+AUTOFLASH_FILE="${PIPA_AUTOFLASH_FILE:-$BOOT_ROOT/.autoflash}"
+EXTERNAL_MARKER="${PIPA_EXTERNAL_MARKER:-$BOOT_ROOT/.external-bootloader}"
+UBOOT_EXTLINUX="${PIPA_UBOOT_EXTLINUX:-$BOOT_ROOT/extlinux/extlinux.conf}"
+CMDLINE_FILE="${PIPA_CMDLINE_FILE:-/proc/cmdline}"
+DTB_REL="dtbs/qcom/sm8250-xiaomi-pipa.dtb"
+UBOOT_CMDLINE_MARKER="bootloader=uboot"
+
+SUDO=()
+(( EUID == 0 )) || SUDO=(sudo)
+
+ALL_KERNELS=()
+SELECTED_KERNEL=""
+CLI_KERNEL=""
+CLI_KERNEL_SEEN=0
+CLI_BOOTLOADER=""
+CLI_BOOTLOADER_SEEN=0
+AUTOFLASH_ERRORS=()
+AUTOFLASH_EXISTS=0
+AUTOFLASH_KERNEL_SEEN=0
+AUTOFLASH_BOOTLOADER_SEEN=0
+AUTOFLASH_SLOT_SEEN=0
+REPAIRED=0
+AUTOFLASH_SNAPSHOT=""
+AUTOFLASH_SNAPSHOT_EXISTED=0
+FILE_ROOT=""
+FLAT_LAYOUT=0
+SET_PRIMARY=0
+AUTOFLASH_KERNEL=""
+AUTOFLASH_SLOT=""
+AUTOFLASH_ENABLED=0
+AUTOFLASH_LEGACY=0
+BOOTLOADER=""
+BOOT_MODE=""
+TETO_ACTIVE=0
+UBOOT_ACTIVE=0
+CLEANUP_FILES=()
+
+log() { printf '%s\n' "$*"; }
+die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
+
+cmdline_has_token() {
+    local token="$1"
+    [[ -r "$CMDLINE_FILE" ]] || return 1
+    grep -Eq "(^|[[:space:]])${token}([[:space:]]|$)" "$CMDLINE_FILE" 2>/dev/null
+}
+
+warn_external_bootloader() {
+    log "Warning: $EXTERNAL_MARKER exists; bootloader management is disabled."
+    log "Bootloader configuration and boot slots were left untouched."
+    log "Kernel files under $BOOT_ROOT are still installed by the kernel packages."
+    log "Update the external bootloader manually, or remove $EXTERNAL_MARKER to re-enable management."
+}
+
+cleanup() {
+    local status=$? f
+    if (( status != 0 )) && [[ -n "$AUTOFLASH_SNAPSHOT" ]] && \
+        declare -F restore_autoflash_snapshot >/dev/null; then
+        restore_autoflash_snapshot
+    fi
+    for f in "${CLEANUP_FILES[@]}"; do
+        rm -f "$f"
+    done
+}
+trap cleanup EXIT
+
+usage() {
+    cat <<'EOF'
+Usage: pipa-boot-update [--kernel KERNEL] [--bootloader NAME]
+
+Update the configured bootloader for installed kernels under /boot.
+/boot/.autoflash bootloader=teto updates /boot/teto/teto.cfg.
+/boot/.autoflash bootloader=uboot generates /boot/extlinux/extlinux.conf.
+Without bootloader=, the legacy boot.img build/flash behaviour is used.
+/boot/.external-bootloader disables bootloader management and prints a
+warning; remove it to re-enable management.
+
+  -k, --kernel KERNEL    Use KERNEL (or its teto entry id) without prompting.
+                         This also sets it as the primary/default kernel.
+  --bootloader NAME      Switch managed bootloader to legacy, teto, or uboot.
+                         teto and uboot require the corresponding package.
+  -h, --help             Show this help.
+EOF
+}
+
+while (( $# )); do
+    case "$1" in
+        -k|--kernel)
+            shift
+            (( $# )) || die "--kernel requires a kernel name"
+            (( CLI_KERNEL_SEEN == 0 )) || die "--kernel specified more than once"
+            [[ -n "$1" ]] || die "--kernel requires a non-empty kernel name"
+            CLI_KERNEL="$1"
+            CLI_KERNEL_SEEN=1
+            shift
+            ;;
+        --kernel=*)
+            (( CLI_KERNEL_SEEN == 0 )) || die "--kernel specified more than once"
+            CLI_KERNEL="${1#*=}"
+            [[ -n "$CLI_KERNEL" ]] || die "--kernel requires a non-empty kernel name"
+            CLI_KERNEL_SEEN=1
+            shift
+            ;;
+        --bootloader)
+            shift
+            (( $# )) || die "--bootloader requires legacy, teto, or uboot"
+            (( CLI_BOOTLOADER_SEEN == 0 )) || die "--bootloader specified more than once"
+            [[ -n "$1" ]] || die "--bootloader requires a non-empty value"
+            CLI_BOOTLOADER="$1"
+            CLI_BOOTLOADER_SEEN=1
+            shift
+            ;;
+        --bootloader=*)
+            (( CLI_BOOTLOADER_SEEN == 0 )) || die "--bootloader specified more than once"
+            CLI_BOOTLOADER="${1#*=}"
+            [[ -n "$CLI_BOOTLOADER" ]] || die "--bootloader requires a non-empty value"
+            CLI_BOOTLOADER_SEEN=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            die "unknown argument '$1' (try --help)"
+            ;;
+    esac
+done
+
+case "$CLI_BOOTLOADER" in
+    ''|legacy|teto|uboot) ;;
+    *) die "invalid --bootloader value '$CLI_BOOTLOADER' (use legacy, teto, or uboot)" ;;
+esac
+
+can_prompt() {
+    [[ -t 0 ]] && return 0
+    { exec 3<>/dev/tty; } 2>/dev/null || return 1
+    exec 3<&-
+    return 0
+}
+
+read_answer() {
+    local prompt="$1" default="$2" answer=""
+    if [[ -t 0 ]]; then
+        read -rp "$prompt" answer || answer=""
+    elif exec 3<>/dev/tty 2>/dev/null; then
+        read -rp "$prompt" answer <&3 || answer=""
+        exec 3<&-
+    else
+        answer="$default"
+    fi
+    [[ -n "$answer" ]] || answer="$default"
+    printf '%s\n' "$answer"
+}
+
+confirm_default_yes() {
+    local prompt="$1" answer=""
+    if [[ -t 0 ]]; then
+        read -rp "$prompt" answer || return 1
+    else
+        exec 3<>/dev/tty 2>/dev/null || return 1
+        if ! read -rp "$prompt" answer <&3; then
+            exec 3<&-
+            return 1
+        fi
+        exec 3<&-
+    fi
+    [[ -n "$answer" ]] || answer=Y
+    [[ "$answer" =~ ^[Yy]$ ]]
+}
+
+in_array() {
+    local needle="$1" item
+    shift
+    for item in "$@"; do
+        [[ "$item" == "$needle" ]] && return 0
+    done
+    return 1
+}
+
+index_of() {
+    local needle="$1" i
+    shift
+    for (( i = 1; i <= $#; i++ )); do
+        [[ "${!i}" == "$needle" ]] && { printf '%s\n' "$i"; return 0; }
+    done
+    return 1
+}
+
+kernel_valid() {
+    local dir="$BOOT_ROOT/$1"
+    [[ -s "$dir/Image.gz" ]] || return 1
+    [[ -s "$dir/$DTB_REL" ]] || return 1
+    return 0
+}
+
+legacy_kernel_id() {
+    [[ -s "$BOOT_ROOT/Image.gz" ]] || return 1
+    [[ -s "$BOOT_ROOT/$DTB_REL" ]] || return 1
+    printf 'linux-pipa\n'
+}
+
+discover_kernels() {
+    local dir name out=()
+    [[ -d "$BOOT_ROOT" ]] || return 0
+    for dir in "$BOOT_ROOT"/*/; do
+        [[ -d "$dir" ]] || continue
+        name="$(basename "$dir")"
+        [[ "$name" == "teto" ]] && continue
+        kernel_valid "$name" || continue
+        out+=("$name")
+    done
+    (( ${#out[@]} )) || return 0
+    printf '%s\n' "${out[@]}" | sort
+}
+
+kernel_release() {
+    local kernel="$1"
+    if [[ -r "$BOOT_ROOT/$kernel/.kernel-release" ]]; then
+        tr -d '\r\n' < "$BOOT_ROOT/$kernel/.kernel-release"
+    else
+        printf 'unknown\n'
+    fi
+}
+
+teto_available() {
+    if [[ -n "${PIPA_TETO_AVAILABLE:-}" ]]; then
+        [[ "$PIPA_TETO_AVAILABLE" == 1 ]]
+        return
+    fi
+    [[ -x /usr/bin/teto-flash-bootloader || -f /usr/lib/teto-boot/teto_bootloader.img || -x /usr/bin/teto-config-update ]]
+}
+
+uboot_available() {
+    if [[ -n "${PIPA_UBOOT_AVAILABLE:-}" ]]; then
+        [[ "$PIPA_UBOOT_AVAILABLE" == 1 ]]
+        return
+    fi
+    [[ -x /usr/bin/uboot-flash-bootloader || -f /usr/lib/uboot-pipa/u-boot-xiaomi-pipa.img ]]
+}
+
+boot_root_fat_esp_error() {
+    if [[ -n "${PIPA_BOOT_ROOT:-}" ]]; then
+        return 0
+    fi
+    [[ -d "$BOOT_ROOT" ]] || {
+        printf 'bootloader=uboot requires %s to exist and be mounted' "$BOOT_ROOT"
+        return 1
+    }
+    local root_dev parent_dev fstype
+    root_dev="$(stat -c %d "$BOOT_ROOT" 2>/dev/null || true)"
+    parent_dev="$(stat -c %d "$(dirname "$BOOT_ROOT")" 2>/dev/null || true)"
+    [[ -n "$root_dev" && "$root_dev" != "$parent_dev" ]] || {
+        printf 'bootloader=uboot requires %s to be a separately mounted EFI system partition' "$BOOT_ROOT"
+        return 1
+    }
+    fstype="$(stat -f -c %T "$BOOT_ROOT" 2>/dev/null || true)"
+    case "$fstype" in
+        msdos|vfat|fat) ;;
+        *)
+            printf 'bootloader=uboot requires a FAT filesystem on %s (found %s)' "$BOOT_ROOT" "${fstype:-unknown}"
+            return 1
+            ;;
+    esac
+}
+
+uboot_ready() {
+    uboot_available || return 1
+    boot_root_fat_esp_error >/dev/null
+}
+
+bootloader_availability_error() {
+    local name="$1" err
+    case "$name" in
+        teto)
+            teto_available || printf 'bootloader=teto is configured but teto-boot is not installed'
+            ;;
+        uboot)
+            if ! uboot_available; then
+                printf 'bootloader=uboot is configured but uboot-pipa is not installed'
+                return 0
+            fi
+            err="$(boot_root_fat_esp_error)" || printf '%s' "$err"
+            ;;
+        *)
+            printf "unknown bootloader '%s' (expected teto or uboot)" "$name"
+            ;;
+    esac
+}
+
+parse_autoflash() {
+    AUTOFLASH_EXISTS=0
+    AUTOFLASH_ERRORS=()
+    AUTOFLASH_KERNEL=""
+    AUTOFLASH_SLOT=""
+    AUTOFLASH_KERNEL_SEEN=0
+    AUTOFLASH_BOOTLOADER_SEEN=0
+    AUTOFLASH_SLOT_SEEN=0
+    BOOTLOADER=""
+    AUTOFLASH_LEGACY=0
+    AUTOFLASH_ENABLED=0
+    [[ -e "$AUTOFLASH_FILE" ]] || return 0
+    AUTOFLASH_EXISTS=1
+    if [[ ! -r "$AUTOFLASH_FILE" ]]; then
+        AUTOFLASH_ERRORS+=("cannot read $AUTOFLASH_FILE")
+        return 0
+    fi
+    local raw line key val err seen_content=0
+    while IFS= read -r raw || [[ -n "$raw" ]]; do
+        line="${raw%$'\r'}"
+        line="${line#"${line%%[![:space:]]*}"}"
+        line="${line%"${line##*[![:space:]]}"}"
+        [[ -z "$line" || "${line:0:1}" == "#" ]] && continue
+        seen_content=1
+        if [[ "$line" == *=* ]]; then
+            key="${line%%=*}"
+            val="${line#*=}"
+            key="${key#"${key%%[![:space:]]*}"}"
+            key="${key%"${key##*[![:space:]]}"}"
+            val="${val#"${val%%[![:space:]]*}"}"
+            val="${val%"${val##*[![:space:]]}"}"
+            case "$key" in
+                kernel)
+                    if (( AUTOFLASH_KERNEL_SEEN )); then
+                        AUTOFLASH_ERRORS+=("duplicate kernel= setting")
+                    fi
+                    AUTOFLASH_KERNEL_SEEN=1
+                    if [[ -z "$val" ]]; then
+                        AUTOFLASH_ERRORS+=("kernel= requires a kernel name")
+                    elif [[ "$val" =~ [[:space:]] ]]; then
+                        AUTOFLASH_ERRORS+=("invalid kernel name '$val'")
+                    else
+                        AUTOFLASH_KERNEL="$val"
+                    fi
+                    ;;
+                bootloader)
+                    if (( AUTOFLASH_BOOTLOADER_SEEN )); then
+                        AUTOFLASH_ERRORS+=("duplicate bootloader= setting")
+                    fi
+                    AUTOFLASH_BOOTLOADER_SEEN=1
+                    if [[ -z "$val" ]]; then
+                        AUTOFLASH_ERRORS+=("bootloader= requires teto or uboot")
+                    elif [[ "$val" != teto && "$val" != uboot ]]; then
+                        AUTOFLASH_ERRORS+=("unknown bootloader '$val' (expected teto or uboot)")
+                    else
+                        BOOTLOADER="$val"
+                    fi
+                    ;;
+                slot)
+                    if (( AUTOFLASH_SLOT_SEEN )); then
+                        AUTOFLASH_ERRORS+=("duplicate slot= setting")
+                    fi
+                    AUTOFLASH_SLOT_SEEN=1
+                    val="${val#_}"
+                    if [[ "$val" == a || "$val" == b ]]; then
+                        AUTOFLASH_SLOT="$val"
+                    else
+                        AUTOFLASH_ERRORS+=("invalid slot value (expected a or b)")
+                    fi
+                    ;;
+                '')
+                    AUTOFLASH_ERRORS+=("malformed line '$line'")
+                    ;;
+                *)
+                    AUTOFLASH_ERRORS+=("unknown setting '$key'")
+                    ;;
+            esac
+        else
+            case "$line" in
+                a|b|_a|_b)
+                    if (( AUTOFLASH_SLOT_SEEN )); then
+                        AUTOFLASH_ERRORS+=("duplicate slot setting")
+                    fi
+                    AUTOFLASH_SLOT_SEEN=1
+                    AUTOFLASH_SLOT="${line#_}"
+                    AUTOFLASH_LEGACY=1
+                    ;;
+                *)
+                    if [[ "$line" =~ ^[A-Za-z0-9._-]+$ ]]; then
+                        AUTOFLASH_KERNEL="$line"
+                        AUTOFLASH_LEGACY=1
+                    else
+                        AUTOFLASH_ERRORS+=("malformed line '$line'")
+                    fi
+                    ;;
+            esac
+        fi
+    done < "$AUTOFLASH_FILE"
+    [[ "$seen_content" -eq 0 || -n "$AUTOFLASH_SLOT" ]] && AUTOFLASH_ENABLED=1
+
+    if [[ -n "$BOOTLOADER" && -n "$AUTOFLASH_SLOT" ]]; then
+        AUTOFLASH_ERRORS+=("bootloader=$BOOTLOADER in $AUTOFLASH_FILE conflicts with slot=$AUTOFLASH_SLOT")
+    fi
+    if [[ -n "$BOOTLOADER" ]]; then
+        err="$(bootloader_availability_error "$BOOTLOADER")"
+        [[ -z "$err" ]] || AUTOFLASH_ERRORS+=("$err")
+    fi
+    if [[ -n "$AUTOFLASH_KERNEL" ]] && ! in_array "$AUTOFLASH_KERNEL" "${ALL_KERNELS[@]}"; then
+        AUTOFLASH_ERRORS+=("kernel '$AUTOFLASH_KERNEL' is not installed (installed: ${ALL_KERNELS[*]})")
+    fi
+}
+
+running_kernel_id() {
+    local kver id
+    kver="$(uname -r 2>/dev/null)" || return 1
+    for id in "${ALL_KERNELS[@]}"; do
+        [[ -r "$BOOT_ROOT/$id/.kernel-release" ]] || continue
+        [[ "$(tr -d '\n' < "$BOOT_ROOT/$id/.kernel-release")" == "$kver" ]] || continue
+        printf '%s\n' "$id"
+        return 0
+    done
+    return 1
+}
+
+primary_kernel() {
+    local candidate
+    for candidate in "$AUTOFLASH_KERNEL" "$(running_kernel_id 2>/dev/null)" "linux-pipa" "${ALL_KERNELS[0]}"; do
+        [[ -n "$candidate" ]] || continue
+        if in_array "$candidate" "${ALL_KERNELS[@]}"; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    printf '%s\n' "${ALL_KERNELS[0]}"
+}
+
+resolve_kernel() {
+    local want="$1" kernel
+    for kernel in "${ALL_KERNELS[@]}"; do
+        [[ "$kernel" == "$want" ]] && { printf '%s\n' "$kernel"; return 0; }
+    done
+    case "$want" in
+        arch) want="linux-pipa" ;;
+        arch-*) want="linux-pipa-${want#arch-}" ;;
+    esac
+    for kernel in "${ALL_KERNELS[@]}"; do
+        [[ "$kernel" == "$want" ]] && { printf '%s\n' "$kernel"; return 0; }
+    done
+    return 1
+}
+
+kernel_markers() {
+    local kernel="$1" primary="$2" marker=""
+    [[ "$kernel" == "$primary" ]] && marker+=" [current primary]"
+    [[ "$kernel" == "$(running_kernel_id 2>/dev/null || true)" ]] && marker+=" [running]"
+    printf '%s' "$marker"
+}
+
+choose_kernel() {
+    local primary="$1" i kernel reply chosen default_idx
+    if (( ${#ALL_KERNELS[@]} == 1 )); then
+        SELECTED_KERNEL="${ALL_KERNELS[0]}"
+        SET_PRIMARY=0
+        return 0
+    fi
+    SELECTED_KERNEL="$primary"
+    SET_PRIMARY=0
+    if ! can_prompt; then
+        log "Multiple kernels are installed:"
+        for i in "${!ALL_KERNELS[@]}"; do
+            kernel="${ALL_KERNELS[$i]}"
+            log "  - $kernel ($(kernel_release "$kernel"))$(kernel_markers "$kernel" "$primary")"
+        done
+        log "No terminal is available (for example, a pacman hook without a TTY); keeping current primary '$primary'."
+        log "To choose another kernel, run one of:"
+        log "  sudo pipa-boot-update --kernel <name>"
+        log "  sudo teto-config-update --default <name>"
+        return 0
+    fi
+    log "Multiple kernels are installed:"
+    for i in "${!ALL_KERNELS[@]}"; do
+        kernel="${ALL_KERNELS[$i]}"
+        log "  $((i + 1))) $kernel ($(kernel_release "$kernel"))$(kernel_markers "$kernel" "$primary")"
+    done
+    if [[ "$BOOT_MODE" == uboot ]]; then
+        log "Why: U-Boot needs one kernel as the default extlinux entry."
+        log "U-Boot mode updates $UBOOT_EXTLINUX; boot_a/boot_b stay untouched."
+    elif [[ "$BOOT_MODE" == teto ]]; then
+        log "Why: teto-boot needs one kernel as its default boot entry."
+        log "teto-boot is configured, so boot.img is not flashed; boot_a/boot_b stay untouched."
+    else
+        log "Why: pipa-boot-update builds boot.img from one kernel and records it as the default."
+    fi
+    if [[ "$BOOT_MODE" == uboot ]]; then
+        log "Other kernels stay available in the extlinux menu."
+    elif [[ "$BOOT_MODE" == teto ]] || teto_present; then
+        log "Other kernels stay available in the teto boot menu."
+    fi
+    default_idx="$(index_of "$primary" "${ALL_KERNELS[@]}" || printf '1')"
+    while true; do
+        reply="$(read_answer "Enter kernel number or name [$default_idx] ($primary), or press Enter to keep it: " "$default_idx")"
+        if [[ "$reply" =~ ^[0-9]+$ ]] && (( reply >= 1 && reply <= ${#ALL_KERNELS[@]} )); then
+            chosen="${ALL_KERNELS[$((reply - 1))]}"
+            break
+        fi
+        if chosen="$(resolve_kernel "$reply")"; then
+            break
+        fi
+        log "Invalid choice '$reply': enter a number from 1 to ${#ALL_KERNELS[@]} or an installed kernel name."
+    done
+    SELECTED_KERNEL="$chosen"
+    if [[ "$chosen" != "$primary" ]]; then
+        SET_PRIMARY=1
+    fi
+    return 0
+}
+
+write_autoflash_primary() {
+    local kernel="$1" tmp line slot lines=() has_slot=0
+    mkdir -p "$BOOT_ROOT"
+    if [[ -f "$AUTOFLASH_FILE" ]]; then
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            line="${line%$'\r'}"
+            line="${line#"${line%%[![:space:]]*}"}"
+            line="${line%"${line##*[![:space:]]}"}"
+            # Replace the old kernel marker and drop bare kernel names so they
+            # cannot override the new primary on the next parse.
+            [[ "$line" == kernel=* ]] && continue
+            case "$line" in
+                slot=*|a|b|_a|_b)
+                    has_slot=1
+                    lines+=("$line")
+                    ;;
+                bootloader=*|''|'#'*)
+                    lines+=("$line")
+                    ;;
+            esac
+        done < "$AUTOFLASH_FILE"
+    fi
+    tmp="$(mktemp "${AUTOFLASH_FILE}.XXXXXX")" || die "cannot create temp file for $AUTOFLASH_FILE"
+    CLEANUP_FILES+=("$tmp")
+    printf 'kernel=%s\n' "$kernel" > "$tmp"
+    (( ${#lines[@]} )) && printf '%s\n' "${lines[@]}" >> "$tmp"
+    # A legacy empty .autoflash enabled auto-flashing on the active slot.
+    # Preserve that behaviour instead of silently disabling it.
+    if (( AUTOFLASH_ENABLED && ! has_slot )); then
+        slot="$(active_slot)" || slot=""
+        [[ -z "$slot" ]] || printf 'slot=%s\n' "$slot" >> "$tmp"
+    fi
+    chmod 0644 "$tmp"
+    mv -f "$tmp" "$AUTOFLASH_FILE"
+    log "Primary kernel recorded in $AUTOFLASH_FILE: $kernel"
+}
+
+migrate_autoflash() {
+    (( AUTOFLASH_LEGACY )) || return 0
+    [[ -f "$AUTOFLASH_FILE" ]] || return 0
+    local kernel="$1" tmp line lines=() has_kernel=0 has_slot=0
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line%$'\r'}"
+        line="${line#"${line%%[![:space:]]*}"}"
+        line="${line%"${line##*[![:space:]]}"}"
+        case "$line" in
+            kernel=*)
+                has_kernel=1
+                lines+=("$line")
+                ;;
+            slot=*)
+                has_slot=1
+                lines+=("$line")
+                ;;
+            bootloader=*|''|'#'*)
+                lines+=("$line")
+                ;;
+            # Drop legacy bare slot/kernel lines.
+        esac
+    done < "$AUTOFLASH_FILE"
+    (( has_kernel )) || lines+=("kernel=$kernel")
+    if (( ! has_slot )) && [[ -n "$AUTOFLASH_SLOT" ]]; then
+        lines+=("slot=$AUTOFLASH_SLOT")
+    fi
+    tmp="$(mktemp "${AUTOFLASH_FILE}.XXXXXX")" || die "cannot create temp file for $AUTOFLASH_FILE"
+    CLEANUP_FILES+=("$tmp")
+    printf '%s\n' "${lines[@]}" > "$tmp"
+    chmod --reference="$AUTOFLASH_FILE" "$tmp" 2>/dev/null || chmod 0644 "$tmp"
+    mv -f "$tmp" "$AUTOFLASH_FILE"
+    log "Migrated $AUTOFLASH_FILE to key=value format"
+}
+
+migrate_legacy_cmdline() {
+    local src="$BOOT_ROOT/cmdline.txt" saved="$BOOT_ROOT/cmdline.txt.pacsave"
+    local marker="$BOOT_ROOT/.cmdline-migrated" kernel
+    [[ -f "$marker" ]] && return 0
+    [[ -d "$BOOT_ROOT/linux-pipa" ]] || return 0
+    [[ -f "$src" || -f "$saved" ]] || { : > "$marker"; return 0; }
+    [[ -f "$saved" ]] && src="$saved"
+    for kernel in "${ALL_KERNELS[@]}"; do
+        [[ -d "$BOOT_ROOT/$kernel" ]] || continue
+        cp -f "$src" "$BOOT_ROOT/$kernel/cmdline.txt"
+        log "Migrated $src to /boot/$kernel/cmdline.txt"
+    done
+    rm -f "$BOOT_ROOT/cmdline.txt" "$BOOT_ROOT/cmdline.txt.pacsave"
+    : > "$marker"
+}
+
+select_file_root() {
+    # Choose one root for the whole run. Never mix files from different
+    # kernels or fall back to flat /boot for a missing per-kernel file.
+    if [[ -d "$BOOT_ROOT/$SELECTED_KERNEL" ]]; then
+        FILE_ROOT="$BOOT_ROOT/$SELECTED_KERNEL"
+        FLAT_LAYOUT=0
+    else
+        FILE_ROOT="$BOOT_ROOT"
+        FLAT_LAYOUT=1
+    fi
+}
+
+require_boot_file() {
+    local rel="$1"
+    [[ -s "$FILE_ROOT/$rel" ]] || die "missing $rel for '$SELECTED_KERNEL' in $FILE_ROOT"
+    printf '%s\n' "$FILE_ROOT/$rel"
+}
+
+build_boot_img() {
+    local image dtb initrd cmdline_file blob tmp_img cmdline
+    image="$(require_boot_file Image.gz)"
+    dtb="$(require_boot_file "$DTB_REL")"
+    initrd="$(require_boot_file initramfs.img)"
+    cmdline_file="$(require_boot_file cmdline.txt)"
+
+    cmdline="$(tr -d '\n' < "$cmdline_file")"
+    [[ -n "$cmdline" ]] || die "empty kernel cmdline in $cmdline_file"
+
+    blob="$(mktemp "${BOOT_ROOT}/.zImage.gz.XXXXXX")" || die "cannot create temp kernel blob"
+    CLEANUP_FILES+=("$blob")
+    tmp_img="$(mktemp "${BOOT_ROOT}/.boot.img.XXXXXX")" || die "cannot create temp boot image"
+    CLEANUP_FILES+=("$tmp_img")
+
+    cat "$image" "$dtb" > "$blob"
+    mkbootimg_pipa \
+        --kernel "$blob" \
+        --ramdisk "$initrd" \
+        --cmdline "$cmdline" \
+        --kernel_offset 0x00008000 \
+        --ramdisk_offset 0x01000000 \
+        --second_offset 0x00000000 \
+        --tags_offset 0x00000100 \
+        --header_version 0 \
+        --pagesize 4096 \
+        --hashtype sha1 \
+        -o "$tmp_img" || die "mkbootimg_pipa failed to create boot.img"
+    [[ -s "$tmp_img" ]] || die "boot.img was not created or is empty"
+    mv -f "$tmp_img" "$BOOT_ROOT/boot.img"
+    log "Generated $BOOT_ROOT/boot.img from '$SELECTED_KERNEL'"
+}
+
+active_slot() {
+    local slot=""
+    if [[ -n "$AUTOFLASH_SLOT" ]]; then
+        [[ "$AUTOFLASH_SLOT" == "a" || "$AUTOFLASH_SLOT" == "b" ]] || return 1
+        printf '%s\n' "$AUTOFLASH_SLOT"
+        return 0
+    fi
+    slot="$("${SUDO[@]}" qbootctl -a 2>/dev/null | grep -oP 'Active slot:\s*\K\S+' || true)"
+    slot="${slot#_}"
+    [[ "$slot" == "a" || "$slot" == "b" ]] || return 1
+    printf '%s\n' "$slot"
+}
+
+teto_config_update() {
+    local helper="${PIPA_TETO_CONFIG_UPDATE:-}" script_dir
+    if [[ -z "$helper" ]]; then
+        script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+        if [[ -x "$script_dir/teto-config-update" ]]; then
+            helper="$script_dir/teto-config-update"
+        elif command -v teto-config-update >/dev/null 2>&1; then
+            helper="$(command -v teto-config-update)"
+        else
+            die "teto-config-update helper not found"
+        fi
+    fi
+    PIPA_BOOT_ROOT="$BOOT_ROOT" \
+    PIPA_TETO_CFG="$TETO_CFG" \
+    PIPA_TETO_TEMPLATE="$TETO_TEMPLATE" \
+    PIPA_AUTOFLASH_FILE="$AUTOFLASH_FILE" \
+        "$helper" "$@"
+}
+
+teto_present() {
+    [[ -f "$TETO_CFG" || -f /usr/lib/teto-boot/teto_bootloader.img || -f /usr/bin/teto-flash-bootloader ]]
+}
+
+resolve_boot_mode() {
+    if [[ -n "$BOOTLOADER" ]]; then
+        BOOT_MODE="$BOOTLOADER"
+        return 0
+    fi
+    if (( REPAIRED || CLI_BOOTLOADER_SEEN )); then
+        BOOT_MODE=legacy
+        return 0
+    fi
+    if (( UBOOT_ACTIVE )); then
+        log "Error: $UBOOT_CMDLINE_MARKER is active but $AUTOFLASH_FILE does not set bootloader=uboot."
+        log "Mount $BOOT_ROOT and check .autoflash; bootloader management skipped to avoid flashing boot slots."
+        BOOT_MODE=skip
+        return 0
+    fi
+    if (( TETO_ACTIVE )); then
+        BOOT_MODE=teto
+        return 0
+    fi
+    BOOT_MODE=legacy
+}
+
+require_uboot_boot_root() {
+    local err
+    err="$(boot_root_fat_esp_error)" && return 0
+    die "$err"
+}
+
+validate_boot_mode() {
+    if [[ -n "$BOOTLOADER" && -n "$AUTOFLASH_SLOT" ]]; then
+        die "bootloader=$BOOTLOADER in $AUTOFLASH_FILE conflicts with slot=$AUTOFLASH_SLOT; remove the slot setting"
+    fi
+    if [[ "$BOOT_MODE" == uboot ]]; then
+        require_uboot_boot_root
+    fi
+    if [[ "$BOOTLOADER" == teto ]] && ! teto_available; then
+        die "bootloader=teto is configured but teto-boot is not installed"
+    fi
+}
+
+uboot_title_for() {
+    case "$1" in
+        linux-pipa) printf 'Arch Linux' ;;
+        linux-pipa-*) printf 'Arch Linux (%s)' "${1#linux-pipa-}" ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+
+read_kernel_cmdline() {
+    local kernel="$1" file="$BOOT_ROOT/$kernel/cmdline.txt" cmdline
+    [[ -s "$file" ]] || die "missing cmdline.txt for '$kernel' in $BOOT_ROOT/$kernel"
+    cmdline="$(tr '\r\n' '  ' < "$file" | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//')"
+    [[ -n "$cmdline" ]] || die "empty kernel cmdline in $file"
+    [[ "$cmdline" != *[[:cntrl:]]* ]] || die "control character in kernel cmdline $file"
+    case " $cmdline " in
+        *" $UBOOT_CMDLINE_MARKER "*) ;;
+        *) cmdline="$cmdline $UBOOT_CMDLINE_MARKER" ;;
+    esac
+    printf '%s\n' "$cmdline"
+}
+
+write_uboot_extlinux() {
+    local primary="$1" kernel title cmdline rendered tmp
+    rendered="# Generated by pipa-boot-update; do not edit."$'\n'
+    rendered+="DEFAULT $primary"$'\n'
+    rendered+="TIMEOUT 30"$'\n'
+    rendered+="MENU TITLE Pipa Linux"$'\n'
+    for kernel in "${ALL_KERNELS[@]}"; do
+        [[ "$kernel" =~ ^[A-Za-z0-9._-]+$ ]] || \
+            die "kernel name '$kernel' cannot be used as an extlinux label"
+        [[ -s "$BOOT_ROOT/$kernel/Image" ]] || \
+            die "missing Image for '$kernel' in $BOOT_ROOT/$kernel"
+        [[ -s "$BOOT_ROOT/$kernel/initramfs.img" ]] || \
+            die "missing initramfs.img for '$kernel' in $BOOT_ROOT/$kernel"
+        [[ -s "$BOOT_ROOT/$kernel/$DTB_REL" ]] || \
+            die "missing DTB for '$kernel' in $BOOT_ROOT/$kernel"
+        cmdline="$(read_kernel_cmdline "$kernel")" || exit 1
+        title="$(uboot_title_for "$kernel")"
+        rendered+=$'\n'
+        rendered+="LABEL $kernel"$'\n'
+        rendered+="  MENU LABEL $title"$'\n'
+        rendered+="  LINUX /$kernel/Image"$'\n'
+        rendered+="  INITRD /$kernel/initramfs.img"$'\n'
+        rendered+="  FDT /$kernel/$DTB_REL"$'\n'
+        rendered+="  APPEND $cmdline"$'\n'
+    done
+    mkdir -p "$(dirname "$UBOOT_EXTLINUX")" || die "cannot create directory for $UBOOT_EXTLINUX"
+    tmp="$(mktemp "${UBOOT_EXTLINUX}.XXXXXX")" || die "cannot create temp file for $UBOOT_EXTLINUX"
+    CLEANUP_FILES+=("$tmp")
+    printf '%s' "$rendered" > "$tmp"
+    if [[ -f "$UBOOT_EXTLINUX" ]] && cmp -s "$tmp" "$UBOOT_EXTLINUX"; then
+        rm -f "$tmp"
+        log "No changes for $UBOOT_EXTLINUX (default $primary)"
+        return 0
+    fi
+    chmod 0644 "$tmp"
+    mv -f "$tmp" "$UBOOT_EXTLINUX" || die "failed to write $UBOOT_EXTLINUX"
+    log "Generated $UBOOT_EXTLINUX for ${#ALL_KERNELS[@]} kernel(s), default $primary"
+}
+
+flash_boot_img() {
+    local slot device reply
+    if [[ "$AUTOFLASH_ENABLED" -eq 0 ]]; then
+        if ! can_prompt; then
+            log "Automatic flashing skipped; no slot configured in $AUTOFLASH_FILE."
+            log "To flash the boot image to the active slot, run: sudo /usr/bin/pipa-boot-update"
+            log "To enable automatic flashing, add 'slot=a' or 'slot=b' to $AUTOFLASH_FILE."
+            return 0
+        fi
+        slot="$(active_slot)" || die "failed to detect active slot"
+        reply="$(read_answer "Flash boot.img for '$SELECTED_KERNEL' to active slot '$slot'? [y/N]: " "N")"
+        [[ "$reply" =~ ^[Yy]$ ]] || { log "Aborted by user."; return 1; }
+        log "Add 'slot=a' or 'slot=b' to $AUTOFLASH_FILE to enable automatic flashing."
+    else
+        slot="$(active_slot)" || die "failed to detect active slot or invalid slot in $AUTOFLASH_FILE"
+    fi
+
+    if [[ "$slot" == "b" ]] && teto_present; then
+        log "WARNING: teto-boot is installed on boot_b."
+        log "Flashing boot.img to boot_b will erase the teto bootloader and boot menu."
+        if ! can_prompt; then
+            die "teto-boot is installed on boot_b; refusing to auto-flash boot_b (flashing it would wipe teto)"
+        fi
+        reply="$(read_answer "Type y to wipe teto-boot and overwrite boot_b with boot.img? [y/N]: " "N")"
+        [[ "$reply" =~ ^[Yy]$ ]] || die "aborted to protect teto on boot_b"
+    elif [[ "$slot" == "a" ]] && teto_present; then
+        log "Note: teto-boot is installed on boot_b; flashing boot_a does not erase it."
+    fi
+
+    device="$("${SUDO[@]}" blkid | grep "\"boot_${slot}\"" | awk '{print $1}' | tr -d ':')"
+    [[ -n "$device" ]] || die "no partition found for boot_${slot}"
+
+    log "Writing $BOOT_ROOT/boot.img to $device (boot_${slot})"
+    "${SUDO[@]}" dd if="$BOOT_ROOT/boot.img" of="$device" bs=1M status=progress conv=fsync \
+        || die "failed to flash boot image"
+    sync
+    log "Flashed '$SELECTED_KERNEL' to $device"
+}
+
+snapshot_autoflash() {
+    [[ -z "$AUTOFLASH_SNAPSHOT" ]] || return 0
+    local tmp
+    tmp="$(mktemp "${AUTOFLASH_FILE}.backup.XXXXXX")" || die "cannot snapshot $AUTOFLASH_FILE"
+    AUTOFLASH_SNAPSHOT="$tmp"
+    CLEANUP_FILES+=("$AUTOFLASH_SNAPSHOT")
+    if [[ -f "$AUTOFLASH_FILE" ]]; then
+        cp -a "$AUTOFLASH_FILE" "$AUTOFLASH_SNAPSHOT" || die "cannot snapshot $AUTOFLASH_FILE"
+        AUTOFLASH_SNAPSHOT_EXISTED=1
+    else
+        : > "$AUTOFLASH_SNAPSHOT" || die "cannot snapshot $AUTOFLASH_FILE"
+        AUTOFLASH_SNAPSHOT_EXISTED=0
+    fi
+}
+
+restore_autoflash_snapshot() {
+    [[ -n "$AUTOFLASH_SNAPSHOT" ]] || return 0
+    if (( AUTOFLASH_SNAPSHOT_EXISTED )); then
+        cp -a "$AUTOFLASH_SNAPSHOT" "$AUTOFLASH_FILE" 2>/dev/null || true
+    else
+        rm -f "$AUTOFLASH_FILE"
+    fi
+    log "Restored previous $AUTOFLASH_FILE after failed bootloader switch."
+}
+
+write_autoflash_state() {
+    local bootloader="$1" kernel="$2" slot="$3" tmp raw line trimmed
+    snapshot_autoflash
+    mkdir -p "$(dirname "$AUTOFLASH_FILE")" || die "cannot create directory for $AUTOFLASH_FILE"
+    tmp="$(mktemp "${AUTOFLASH_FILE}.XXXXXX")" || die "cannot create temp file for $AUTOFLASH_FILE"
+    CLEANUP_FILES+=("$tmp")
+    if [[ -f "$AUTOFLASH_FILE" ]]; then
+        while IFS= read -r raw || [[ -n "$raw" ]]; do
+            line="${raw%$'\r'}"
+            trimmed="${line#"${line%%[![:space:]]*}"}"
+            trimmed="${trimmed%"${trimmed##*[![:space:]]}"}"
+            [[ -z "$trimmed" || "${trimmed:0:1}" == "#" ]] || continue
+            printf '%s\n' "$raw" >> "$tmp"
+        done < "$AUTOFLASH_FILE"
+    fi
+    if [[ -n "$bootloader" ]]; then
+        printf 'bootloader=%s\n' "$bootloader" >> "$tmp"
+    fi
+    if [[ -n "$kernel" ]]; then
+        printf 'kernel=%s\n' "$kernel" >> "$tmp"
+    fi
+    if [[ -n "$slot" ]]; then
+        printf 'slot=%s\n' "$slot" >> "$tmp"
+    fi
+    chmod 0644 "$tmp"
+    mv -f "$tmp" "$AUTOFLASH_FILE" || die "failed to write $AUTOFLASH_FILE"
+}
+
+log_autoflash_errors() {
+    local err
+    log "Errors in $AUTOFLASH_FILE:"
+    for err in "${AUTOFLASH_ERRORS[@]}"; do
+        log "  - $err"
+    done
+}
+
+choose_bootloader_interactively() {
+    local current="$1" i reply default_idx=1 default_choice="${1:-legacy}"
+    local keys=(legacy) labels=("Legacy boot.img (build/flash)")
+    if teto_available; then
+        keys+=(teto)
+        labels+=("teto-boot menu")
+    fi
+    if uboot_ready; then
+        keys+=(uboot)
+        labels+=("U-Boot (extlinux)")
+    fi
+    if ! in_array "$default_choice" "${keys[@]}"; then
+        default_choice=legacy
+        if (( TETO_ACTIVE )) && in_array teto "${keys[@]}"; then
+            default_choice=teto
+        elif (( UBOOT_ACTIVE )) && in_array uboot "${keys[@]}"; then
+            default_choice=uboot
+        fi
+    fi
+    for i in "${!keys[@]}"; do
+        if [[ "${keys[$i]}" == "$default_choice" ]]; then
+            default_idx=$((i + 1))
+        fi
+    done
+    log "Available bootloaders:"
+    for i in "${!keys[@]}"; do
+        log "  $((i + 1))) ${labels[$i]}"
+    done
+    while true; do
+        reply="$(read_answer "Select bootloader [$default_idx] (${keys[$((default_idx - 1))]}): " "$default_idx")"
+        if [[ "$reply" =~ ^[0-9]+$ ]] && (( reply >= 1 && reply <= ${#keys[@]} )); then
+            BOOTLOADER_CHOICE="${keys[$((reply - 1))]}"
+            return 0
+        fi
+        if in_array "$reply" "${keys[@]}"; then
+            BOOTLOADER_CHOICE="$reply"
+            return 0
+        fi
+        log "Invalid or unavailable bootloader '$reply'."
+    done
+}
+
+choose_slot_interactively() {
+    local default="$1" reply
+    [[ "$default" == a || "$default" == b ]] || default=none
+    while true; do
+        reply="$(read_answer "Flash boot.img automatically to slot a/b/none [$default]: " "$default")"
+        case "$reply" in
+            a|b|none)
+                AUTOFLASH_SLOT_CHOICE="$reply"
+                return 0
+                ;;
+        esac
+        log "Enter a, b, or none."
+    done
+}
+
+repair_autoflash_interactively() {
+    local choice primary slot boot_arg resolved
+    log_autoflash_errors
+    confirm_default_yes "Repair $AUTOFLASH_FILE now? [Y/n]: " || return 1
+    choose_bootloader_interactively "$BOOTLOADER"
+    choice="$BOOTLOADER_CHOICE"
+    BOOT_MODE="$choice"
+    primary="$(primary_kernel)"
+    if [[ -n "$CLI_KERNEL" ]]; then
+        resolved="$(resolve_kernel "$CLI_KERNEL")" || \
+            die "unknown kernel '$CLI_KERNEL' (installed: ${ALL_KERNELS[*]})"
+        SELECTED_KERNEL="$resolved"
+    else
+        choose_kernel "$primary"
+    fi
+    slot=""
+    boot_arg=""
+    if [[ "$choice" == legacy ]]; then
+        local slot_default=""
+        if (( AUTOFLASH_BOOTLOADER_SEEN == 0 )); then
+            slot_default="$AUTOFLASH_SLOT"
+        fi
+        choose_slot_interactively "$slot_default"
+        slot="$AUTOFLASH_SLOT_CHOICE"
+        [[ "$slot" == none ]] && slot=""
+    else
+        boot_arg="$choice"
+    fi
+    write_autoflash_state "$boot_arg" "$SELECTED_KERNEL" "$slot"
+    BOOTLOADER="$boot_arg"
+    AUTOFLASH_KERNEL="$SELECTED_KERNEL"
+    AUTOFLASH_SLOT="$slot"
+    AUTOFLASH_LEGACY=0
+    AUTOFLASH_ERRORS=()
+    AUTOFLASH_ENABLED=0
+    if [[ -n "$slot" ]]; then
+        AUTOFLASH_ENABLED=1
+    fi
+    SET_PRIMARY=0
+    REPAIRED=1
+    log "Repaired $AUTOFLASH_FILE: bootloader=${choice}, kernel=$SELECTED_KERNEL"
+}
+
+apply_bootloader_switch() {
+    local choice="$CLI_BOOTLOADER" err resolved slot boot_arg
+    case "$choice" in
+        legacy) ;;
+        teto)
+            teto_available || die "teto-boot is not installed"
+            ;;
+        uboot)
+            uboot_available || die "uboot-pipa is not installed"
+            err="$(boot_root_fat_esp_error)" || die "$err"
+            ;;
+    esac
+    if [[ -n "$CLI_KERNEL" ]]; then
+        resolved="$(resolve_kernel "$CLI_KERNEL")" || \
+            die "unknown kernel '$CLI_KERNEL' (installed: ${ALL_KERNELS[*]})"
+        SELECTED_KERNEL="$resolved"
+    else
+        SELECTED_KERNEL="$(primary_kernel)"
+    fi
+    slot=""
+    boot_arg=""
+    if [[ "$choice" == legacy ]]; then
+        if (( AUTOFLASH_BOOTLOADER_SEEN == 0 )); then
+            slot="$AUTOFLASH_SLOT"
+        fi
+    else
+        boot_arg="$choice"
+    fi
+    write_autoflash_state "$boot_arg" "$SELECTED_KERNEL" "$slot"
+    BOOTLOADER="$boot_arg"
+    AUTOFLASH_KERNEL="$SELECTED_KERNEL"
+    AUTOFLASH_SLOT="$slot"
+    AUTOFLASH_LEGACY=0
+    AUTOFLASH_ERRORS=()
+    AUTOFLASH_ENABLED=0
+    if [[ -n "$slot" ]]; then
+        AUTOFLASH_ENABLED=1
+    fi
+    SET_PRIMARY=0
+    REPAIRED=1
+    log "Switched bootloader to $choice (kernel $SELECTED_KERNEL)"
+}
+
+main() {
+    local legacy resolved
+    if [[ -e "$EXTERNAL_MARKER" ]]; then
+        warn_external_bootloader
+        return 0
+    fi
+    mapfile -t ALL_KERNELS < <(discover_kernels)
+    if (( ${#ALL_KERNELS[@]} == 0 )); then
+        legacy="$(legacy_kernel_id)" || die "no kernel found under $BOOT_ROOT"
+        ALL_KERNELS=("$legacy")
+        log "Warning: using legacy flat /boot layout for '$legacy'"
+    fi
+
+    parse_autoflash
+    cmdline_has_token "bootloader=teto" && TETO_ACTIVE=1
+    cmdline_has_token "$UBOOT_CMDLINE_MARKER" && UBOOT_ACTIVE=1
+
+    if (( CLI_BOOTLOADER_SEEN )); then
+        apply_bootloader_switch
+    elif (( ${#AUTOFLASH_ERRORS[@]} > 0 )); then
+        if can_prompt && repair_autoflash_interactively; then
+            :
+        else
+            log_autoflash_errors
+            log "Warning: bootloader management skipped; fix $AUTOFLASH_FILE or run sudo pipa-boot-update interactively to repair it."
+            return 0
+        fi
+    fi
+
+    resolve_boot_mode
+    if [[ "$BOOT_MODE" == skip ]]; then
+        return 0
+    fi
+    validate_boot_mode
+    migrate_legacy_cmdline
+
+    if (( REPAIRED )); then
+        :
+    elif [[ -n "$CLI_KERNEL" ]]; then
+        resolved="$(resolve_kernel "$CLI_KERNEL")" || \
+            die "unknown kernel '$CLI_KERNEL' (installed: ${ALL_KERNELS[*]})"
+        SELECTED_KERNEL="$resolved"
+        SET_PRIMARY=1
+        log "Selected kernel '$SELECTED_KERNEL' with --kernel"
+    else
+        choose_kernel "$(primary_kernel)"
+    fi
+
+    select_file_root
+    if (( SET_PRIMARY )); then
+        write_autoflash_primary "$SELECTED_KERNEL"
+        AUTOFLASH_KERNEL="$SELECTED_KERNEL"
+    fi
+    migrate_autoflash "$(primary_kernel)"
+
+    if [[ "$BOOT_MODE" == teto ]]; then
+        if (( SET_PRIMARY )); then
+            teto_config_update --primary "$SELECTED_KERNEL" --default "$SELECTED_KERNEL" --no-prompt --no-autoflash || exit 1
+        else
+            teto_config_update --primary "$SELECTED_KERNEL" --no-prompt --no-autoflash || exit 1
+        fi
+        sync
+        if (( TETO_ACTIVE )); then
+            log "teto-boot is active: not flashing boot.img (flashing boot_b would erase teto); boot_a/boot_b left untouched"
+        else
+            log "Bootloader is set to teto-boot: not flashing boot.img; boot_a/boot_b left untouched"
+        fi
+        return 0
+    fi
+
+    if [[ "$BOOT_MODE" == uboot ]]; then
+        write_uboot_extlinux "$SELECTED_KERNEL"
+        sync
+        log "U-Boot mode: not building or flashing boot.img; boot_a/boot_b left untouched"
+        return 0
+    fi
+
+    if [[ -f "$TETO_CFG" ]]; then
+        if (( SET_PRIMARY )); then
+            teto_config_update --primary "$SELECTED_KERNEL" --default "$SELECTED_KERNEL" --no-prompt --no-autoflash || exit 1
+        else
+            teto_config_update --primary "$SELECTED_KERNEL" --no-prompt --no-autoflash || exit 1
+        fi
+    fi
+
+    build_boot_img
+    flash_boot_img
+}
+
+main "$@"

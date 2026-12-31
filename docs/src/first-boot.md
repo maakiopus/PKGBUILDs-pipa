@@ -88,6 +88,11 @@ boot menu for choosing Android or Linux. Skip this step for single-boot installs
    sudo pacman -S teto-boot pipa-kernel-hooks
    ```
 
+   The `teto-boot` installation asks whether to switch bootloader management
+   to teto-boot. Accept to set `bootloader=teto` in `/boot/.autoflash` and
+   generate `/boot/teto/teto.cfg`. To switch later, run
+   `sudo pipa-boot-update --bootloader teto`.
+
 2. Check that the Linux files teto will load are present:
 
    ```bash
@@ -118,7 +123,7 @@ boot menu for choosing Android or Linux. Skip this step for single-boot installs
    > corrupted the GPT; do not use it for this step.
 
 After the first Linux boot through teto, `/proc/cmdline` contains
-`bootloader=teto`. Do not run `flashkernel.sh` after flashing teto but before
+`bootloader=teto`. Do not run `pipa-boot-update` after flashing teto but before
 that first reboot through its menu.
 
 ## 7. Create a user
@@ -146,8 +151,9 @@ scaling are relevant. See [Tips and tricks](tips.md).
 
 ## 9. Kernel updates
 
-`pipa-kernel-hooks` updates `boot.img` and the optional teto menu when the
-kernel, initramfs, or cmdline changes.
+`pipa-kernel-hooks` updates the configured bootloader when the kernel,
+initramfs, or cmdline changes. Select the bootloader in `/boot/.autoflash`,
+or create `/boot/.external-bootloader` to manage it manually.
 
 Each kernel has its own folder:
 
@@ -157,4 +163,4 @@ Each kernel has its own folder:
 ```
 
 See [Kernel and boot configuration](boot.md) for kernel selection,
-`.autoflash`, and the teto menu.
+`.autoflash`, teto, U-Boot, and externally managed bootloaders.

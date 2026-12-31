@@ -1,0 +1,54 @@
+#!/bin/bash
+# Write the packaged U-Boot image to boot_b. Does not change the active slot.
+set -euo pipefail
+
+IMG="${1:-/usr/lib/uboot-pipa/u-boot-xiaomi-pipa.img}"
+
+if [[ ! -s "$IMG" ]]; then
+	echo "Error: U-Boot image not found or empty: $IMG" >&2
+	exit 1
+fi
+
+if grep -Eq '(^|[[:space:]])bootloader=uboot([[:space:]]|$)' /proc/cmdline 2>/dev/null; then
+	echo "Error: the running system booted through U-Boot; refusing to overwrite boot_b from it." >&2
+	echo "Run this from another boot environment or use fastboot flash boot_b." >&2
+	exit 1
+fi
+
+DEVICE=""
+for cand in /dev/disk/by-partlabel/boot_b /dev/block/by-name/boot_b \
+	/dev/block/bootdevice/by-name/boot_b; do
+	if [[ -b "$cand" || -e "$cand" ]]; then
+		DEVICE="$cand"
+		break
+	fi
+done
+if [[ -z "$DEVICE" ]]; then
+	DEVICE=$(blkid | awk -F: '/"boot_b"/ { print $1; exit }')
+fi
+if [[ -z "$DEVICE" ]]; then
+	echo "Error: partition boot_b not found" >&2
+	exit 1
+fi
+
+echo "Image:  $IMG"
+echo "Target: $DEVICE (boot_b)"
+echo "This replaces the current boot_b contents (including teto-boot or Android) with U-Boot."
+echo "Android stays on boot_a. Set the active slot to _b and mount the FAT32 ESP at /boot."
+
+if [[ -t 0 ]]; then
+	read -rp "Flash U-Boot to boot_b? [y/N]: " resp
+	if [[ ! "$resp" =~ ^[Yy]$ ]]; then
+		echo "Aborted."
+		exit 1
+	fi
+else
+	echo "Refusing to flash without a terminal. Re-run interactively." >&2
+	exit 1
+fi
+
+dd if="$IMG" of="$DEVICE" bs=1M status=progress conv=fsync
+sync
+echo "Wrote U-Boot to $DEVICE"
+echo "Activate slot b with: fastboot set_active b"
+echo "or from Linux: sudo qbootctl -s b"

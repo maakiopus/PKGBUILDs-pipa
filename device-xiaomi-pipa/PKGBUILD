@@ -1,7 +1,7 @@
 pkgname=device-xiaomi-pipa
 pkgdesc="Package containing configurations for Xiaomi Pad 6"
 pkgver=3
-pkgrel=35
+pkgrel=36
 url="https://github.com/maakiopus/PKGBUILDs-pipa"
 license=('MIT')
 arch=('aarch64')
@@ -13,6 +13,7 @@ backup=(
 optdepends=(
 	'sddm: Wayland greeter configuration'
 	'teto-boot: teto bootloader on boot_b'
+	'uboot-pipa: U-Boot bootloader on boot_b with extlinux'
 )
 depends=(
 	'bootmac'

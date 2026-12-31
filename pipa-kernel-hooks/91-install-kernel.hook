@@ -28,8 +28,9 @@ Target = mkinitcpio-git
 Target = linux-pipa
 Target = linux-pipa-dev
 Target = teto-boot
+Target = uboot-pipa
 
 [Action]
-Description = Updating boot image and teto boot config...
+Description = Updating bootloader configuration...
 When = PostTransaction
-Exec = /usr/bin/flashkernel.sh
+Exec = /usr/bin/pipa-boot-update

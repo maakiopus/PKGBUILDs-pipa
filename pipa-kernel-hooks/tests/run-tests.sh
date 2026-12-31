@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Test suite for pipa-kernel-hooks/flashkernel.sh.
+# Test suite for pipa-kernel-hooks/pipa-boot-update.
 # Uses a fake /boot tree and stubbed boot tools; never touches a real device.
 #
 # Usage: bash pipa-kernel-hooks/tests/run-tests.sh
@@ -7,9 +7,13 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-SCRIPT="$REPO_ROOT/pipa-kernel-hooks/flashkernel.sh"
+SCRIPT="$REPO_ROOT/pipa-kernel-hooks/pipa-boot-update"
+TETO_SCRIPT="$REPO_ROOT/teto-boot/teto-config-update"
 TEMPLATE="$REPO_ROOT/teto-boot/teto.cfg"
-TMP="$(mktemp -d "${TMPDIR:-/tmp/opencode}/flashkernel-test.XXXXXX")"
+export PIPA_TETO_CONFIG_UPDATE="$TETO_SCRIPT"
+export PIPA_TETO_AVAILABLE=1
+export PIPA_UBOOT_AVAILABLE=1
+TMP="$(mktemp -d "${TMPDIR:-/tmp/opencode}/pipa-boot-update-test.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 
 BOOT="$TMP/boot"
@@ -221,7 +225,7 @@ cp "$TEMPLATE" "$PIPA_TETO_CFG"
 printf 'kernel=linux-pipa-dev\nslot=a\n' > "$PIPA_AUTOFLASH_FILE"
 run_hook >/dev/null
 assert_eq 'primary: boot.img from dev' "$(kernel_hash linux-pipa-dev)" "$(cat "$BOOT/boot.img")"
-assert_contains 'primary: existing teto default preserved' "$PIPA_TETO_CFG" 'default arch'
+assert_eq 'primary: teto default follows primary' 'default arch-dev' "$(head -n1 "$PIPA_TETO_CFG")"
 assert_contains 'primary: dd target' "$LOG/dd" 'of=/dev/mockboot_a'
 
 # 7. Two kernels: interactive selection updates primary in .autoflash and flashes chosen kernel.
@@ -547,7 +551,7 @@ else
     assert_contains '8-entry overflow: error' "$TMP/overflow.out" 'exceed teto limit of 8'
 fi
 
-# 24. Valid managed default (non-primary) is preserved; stale default falls back.
+# 24. Stale managed default follows the selected primary; removed default falls back.
 reset_state
 make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
 make_kernel linux-pipa-dev 7.4.0-10-pipa pipa-dev
@@ -555,12 +559,12 @@ cp "$TEMPLATE" "$PIPA_TETO_CFG"
 printf 'default arch-dev\n' > "$PIPA_TETO_CFG"
 printf 'kernel=linux-pipa\nslot=a\n' > "$PIPA_AUTOFLASH_FILE"
 run_hook >/dev/null
-assert_contains 'managed default preserved' "$PIPA_TETO_CFG" 'default arch-dev'
+assert_eq 'managed default follows primary' 'default arch' "$(head -n1 "$PIPA_TETO_CFG")"
 rm -rf "$BOOT/linux-pipa-dev"
 run_hook >/dev/null
 assert_contains 'removed kernel default fallback' "$PIPA_TETO_CFG" 'default arch'
 
-# 25. Custom kernel folder with default arch-test is preserved across hook runs.
+# 25. Stale managed kernel defaults (e.g. old test entry) follow the primary.
 reset_state
 make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
 make_kernel linux-pipa-test 7.4.0-10-pipa-test pipa-test
@@ -568,9 +572,9 @@ cp "$TEMPLATE" "$PIPA_TETO_CFG"
 printf 'default arch-test\n' > "$PIPA_TETO_CFG"
 printf 'kernel=linux-pipa\nslot=a\n' > "$PIPA_AUTOFLASH_FILE"
 run_hook >/dev/null
-assert_contains 'custom default preserved' "$PIPA_TETO_CFG" 'default arch-test'
-assert_contains 'custom entry added' "$PIPA_TETO_CFG" 'entry arch-test'
-assert_contains 'custom entry path' "$PIPA_TETO_CFG" 'LABEL=arch_rootfs:/boot/linux-pipa-test/Image'
+assert_eq 'old managed default follows primary' 'default arch' "$(head -n1 "$PIPA_TETO_CFG")"
+assert_contains 'extra kernel entry added' "$PIPA_TETO_CFG" 'entry arch-test'
+assert_contains 'extra kernel entry path' "$PIPA_TETO_CFG" 'LABEL=arch_rootfs:/boot/linux-pipa-test/Image'
 
 # 26. Legacy single-character slot .autoflash auto-migrates to key=value.
 reset_state
@@ -656,7 +660,685 @@ if run_hook >"$TMP/sanity.out" 2>&1; then
     printf 'FAIL sanity check: expected failure\n' >&2
 else
     assert_contains 'sanity check: missing Image error' "$TMP/sanity.out" "missing file for 'arch' kernel: /boot/linux-pipa/Image"
+    assert_eq 'sanity check: config untouched' "$(cat "$TEMPLATE")" "$(cat "$PIPA_TETO_CFG")"
 fi
+
+# 31. Interactive pacman/hook prompt explains the choice and shows details.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+make_kernel linux-pipa-dev 7.4.0-10-pipa-dev pipa-dev
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+echo 'bootloader=teto' > "$PIPA_CMDLINE_FILE"
+python3 - "$SCRIPT" "$TMP/prompt.out" <<'PY'
+import os, pty, subprocess, sys
+script, outpath = sys.argv[1], sys.argv[2]
+master, slave = pty.openpty()
+p = subprocess.Popen(["bash", script], stdin=slave, stdout=slave,
+                     stderr=slave, close_fds=True, start_new_session=True)
+os.close(slave)
+os.write(master, b"\n")
+out = b""
+while True:
+    try:
+        chunk = os.read(master, 4096)
+    except OSError:
+        break
+    if not chunk:
+        break
+    out += chunk
+p.wait()
+open(outpath, "wb").write(out)
+assert p.returncode == 0, out.decode(errors="replace")
+PY
+assert_contains 'prompt: why' "$TMP/prompt.out" 'Why: teto-boot needs one kernel'
+assert_contains 'prompt: kernel version' "$TMP/prompt.out" '7.4.0-9-pipa'
+assert_contains 'prompt: primary marker' "$TMP/prompt.out" '[current primary]'
+assert_contains 'prompt: what to enter' "$TMP/prompt.out" 'Enter kernel number or name'
+assert_contains 'prompt: teto note' "$TMP/prompt.out" 'boot_a/boot_b stay untouched'
+assert_eq 'prompt: default kept' 'default arch' "$(head -n1 "$PIPA_TETO_CFG")"
+
+# 32. --kernel selects the kernel non-interactively and updates defaults.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+make_kernel linux-pipa-dev 7.4.0-10-pipa-dev pipa-dev
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+printf 'slot=a\n' > "$PIPA_AUTOFLASH_FILE"
+out="$(run_hook --kernel linux-pipa-dev)"
+assert_contains '--kernel: autoflash kernel' "$PIPA_AUTOFLASH_FILE" 'kernel=linux-pipa-dev'
+assert_contains '--kernel: autoflash slot kept' "$PIPA_AUTOFLASH_FILE" 'slot=a'
+assert_eq '--kernel: teto default' 'default arch-dev' "$(head -n1 "$PIPA_TETO_CFG")"
+assert_eq '--kernel: boot.img' "$(kernel_hash linux-pipa-dev)" "$(cat "$BOOT/boot.img")"
+assert_contains '--kernel: dd target' "$LOG/dd" 'of=/dev/mockboot_a'
+
+# 33. --kernel accepts a teto entry id and rejects unknown names.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+make_kernel linux-pipa-dev 7.4.0-10-pipa-dev pipa-dev
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+run_hook --kernel arch-dev >/dev/null
+assert_eq '--kernel entry id: teto default' 'default arch-dev' "$(head -n1 "$PIPA_TETO_CFG")"
+if run_hook --kernel does-not-exist >"$TMP/badkernel.out" 2>&1; then
+    FAIL=$((FAIL + 1))
+    printf 'FAIL --kernel unknown: expected failure\n' >&2
+else
+    assert_contains '--kernel unknown: error' "$TMP/badkernel.out" "unknown kernel 'does-not-exist'"
+fi
+
+# 34. Standalone teto-config-update --default updates both config sources.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+make_kernel linux-pipa-dev 7.4.0-10-pipa-dev pipa-dev
+cat > "$PIPA_TETO_CFG" <<'EOF'
+default arch
+timeout 7
+pass_fbcon_rotate 1
+
+entry android
+  title Android
+EOF
+printf 'kernel=linux-pipa\nslot=a\n' > "$PIPA_AUTOFLASH_FILE"
+bash "$TETO_SCRIPT" --default linux-pipa-dev --no-prompt >/dev/null
+assert_eq 'teto-update: default' 'default arch-dev' "$(head -n1 "$PIPA_TETO_CFG")"
+assert_contains 'teto-update: timeout kept' "$PIPA_TETO_CFG" 'timeout 7'
+assert_contains 'teto-update: pass_fbcon_rotate kept' "$PIPA_TETO_CFG" 'pass_fbcon_rotate 1'
+assert_contains 'teto-update: android entry added' "$PIPA_TETO_CFG" 'entry android'
+assert_eq 'teto-update: autoflash kernel' $'kernel=linux-pipa-dev\nslot=a' "$(<"$PIPA_AUTOFLASH_FILE")"
+before_cfg="$(sha256sum "$PIPA_TETO_CFG")"
+bash "$TETO_SCRIPT" --default linux-pipa-dev --no-prompt >/dev/null
+assert_eq 'teto-update: idempotent' "$before_cfg" "$(sha256sum "$PIPA_TETO_CFG")"
+
+# 35. Standalone teto-config-update asks which kernel should be default.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+make_kernel linux-pipa-dev 7.4.0-10-pipa-dev pipa-dev
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+printf 'kernel=linux-pipa\nslot=a\n' > "$PIPA_AUTOFLASH_FILE"
+python3 - "$TETO_SCRIPT" "$TMP/teto-prompt.out" <<'PY'
+import os, pty, subprocess, sys
+script, outpath = sys.argv[1], sys.argv[2]
+master, slave = pty.openpty()
+p = subprocess.Popen(["bash", script], stdin=slave, stdout=slave,
+                     stderr=slave, close_fds=True, start_new_session=True)
+os.close(slave)
+os.write(master, b"2\n")
+out = b""
+while True:
+    try:
+        chunk = os.read(master, 4096)
+    except OSError:
+        break
+    if not chunk:
+        break
+    out += chunk
+p.wait()
+open(outpath, "wb").write(out)
+assert p.returncode == 0, out.decode(errors="replace")
+PY
+assert_contains 'teto prompt: kernel list' "$TMP/teto-prompt.out" 'Installed kernels:'
+assert_contains 'teto prompt: explains default' "$TMP/teto-prompt.out" 'Select which kernel should boot by default'
+assert_contains 'teto prompt: question' "$TMP/teto-prompt.out" 'Default boot entry'
+assert_eq 'teto prompt: default selected' 'default arch-dev' "$(sed -n '1p' "$PIPA_TETO_CFG")"
+assert_contains 'teto prompt: autoflash updated' "$PIPA_AUTOFLASH_FILE" 'kernel=linux-pipa-dev'
+
+# 36. Custom default (android) is preserved non-interactively.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+make_kernel linux-pipa-dev 7.4.0-10-pipa-dev pipa-dev
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+sed -i 's/^default arch$/default android/' "$PIPA_TETO_CFG"
+printf 'kernel=linux-pipa\n' > "$PIPA_AUTOFLASH_FILE"
+bash "$TETO_SCRIPT" --primary linux-pipa --no-prompt >/dev/null
+assert_eq 'custom default: preserved' 'default android' "$(head -n1 "$PIPA_TETO_CFG")"
+bash "$TETO_SCRIPT" --default linux-pipa-dev --no-prompt >/dev/null
+assert_eq 'custom default: explicit flag overrides' 'default arch-dev' "$(head -n1 "$PIPA_TETO_CFG")"
+
+# 37. Invalid existing custom config is rejected without touching the file.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+cat >> "$PIPA_TETO_CFG" <<'EOF'
+
+entry broken
+  title Broken
+  kernel /boot/Image
+  initrd LABEL=arch_rootfs:/boot/initramfs.img
+  dtb LABEL=arch_rootfs:/boot/dtbs/qcom/sm8250-xiaomi-pipa.dtb
+EOF
+before_cfg="$(sha256sum "$PIPA_TETO_CFG")"
+if bash "$TETO_SCRIPT" --default linux-pipa --no-prompt >"$TMP/teto-invalid.out" 2>&1; then
+    FAIL=$((FAIL + 1))
+    printf 'FAIL invalid custom config: expected failure\n' >&2
+else
+    assert_contains 'invalid custom config: error' "$TMP/teto-invalid.out" 'invalid kernel spec'
+    assert_eq 'invalid custom config: untouched' "$before_cfg" "$(sha256sum "$PIPA_TETO_CFG")"
+fi
+
+# 38. Invalid default id is rejected before changing anything.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+before_cfg="$(sha256sum "$PIPA_TETO_CFG")"
+if bash "$TETO_SCRIPT" --default no-such-kernel --no-prompt >"$TMP/teto-bad-default.out" 2>&1; then
+    FAIL=$((FAIL + 1))
+    printf 'FAIL invalid default: expected failure\n' >&2
+else
+    assert_contains 'invalid default: error' "$TMP/teto-bad-default.out" 'unknown default kernel or entry id'
+    assert_eq 'invalid default: untouched' "$before_cfg" "$(sha256sum "$PIPA_TETO_CFG")"
+fi
+
+# 39. teto wipe warning is printed when a flash targets boot_b.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+printf 'slot=b\n' > "$PIPA_AUTOFLASH_FILE"
+if run_hook >"$TMP/teto-warn.out" 2>&1; then
+    FAIL=$((FAIL + 1))
+    printf 'FAIL teto warning: expected refusal\n' >&2
+else
+    assert_contains 'teto warning: installed' "$TMP/teto-warn.out" 'teto-boot is installed on boot_b'
+    assert_contains 'teto warning: erase' "$TMP/teto-warn.out" 'erase the teto bootloader'
+fi
+
+# 40. --help documents the kernel flag and teto helper does too.
+bash "$SCRIPT" --help > "$TMP/flash-help.out"
+bash "$TETO_SCRIPT" --help > "$TMP/teto-help.out"
+assert_contains 'pipa-boot-update help: --kernel' "$TMP/flash-help.out" '--kernel KERNEL'
+assert_contains 'teto helper help: --default' "$TMP/teto-help.out" '--default KERNEL'
+
+# 41. Non-interactive pacman hook output explains what happened and how to change it.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+make_kernel linux-pipa-dev 7.4.0-10-pipa pipa-dev
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+run_hook >"$TMP/noninteractive.out" 2>&1
+assert_contains 'noninteractive: kernel list' "$TMP/noninteractive.out" 'Multiple kernels are installed:'
+assert_contains 'noninteractive: version' "$TMP/noninteractive.out" '7.4.0-9-pipa'
+assert_contains 'noninteractive: no tty reason' "$TMP/noninteractive.out" 'No terminal is available'
+assert_contains 'noninteractive: pipa-boot-update hint' "$TMP/noninteractive.out" 'sudo pipa-boot-update --kernel <name>'
+assert_contains 'noninteractive: teto hint' "$TMP/noninteractive.out" 'sudo teto-config-update --default <name>'
+
+# 42. Global settings after the last managed entry are preserved.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+cat > "$PIPA_TETO_CFG" <<'EOF'
+default arch
+timeout 3
+
+entry android
+  title Android
+
+# pipa-kernel-hooks:linux-pipa
+entry arch
+  title Arch Linux
+  kernel LABEL=arch_rootfs:/boot/linux-pipa/Image
+  initrd LABEL=arch_rootfs:/boot/linux-pipa/initramfs.img
+  dtb    LABEL=arch_rootfs:/boot/linux-pipa/dtbs/qcom/sm8250-xiaomi-pipa.dtb
+  cmdline LABEL=arch_rootfs:/boot/linux-pipa/cmdline.txt
+
+timeout 9
+pass_fbcon_rotate 1
+EOF
+bash "$TETO_SCRIPT" --default linux-pipa --no-prompt --no-autoflash >/dev/null
+assert_contains 'trailing managed globals: timeout' "$PIPA_TETO_CFG" 'timeout 9'
+assert_contains 'trailing managed globals: rotate' "$PIPA_TETO_CFG" 'pass_fbcon_rotate 1'
+assert_contains 'trailing managed globals: entry kept' "$PIPA_TETO_CFG" 'entry android'
+
+# 43. Global settings after the last custom entry are preserved, not rejected.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+cat > "$PIPA_TETO_CFG" <<'EOF'
+default android
+timeout 3
+
+entry android
+  title Android
+
+entry custom
+  title Custom
+  kernel LABEL=custom:/boot/Image
+  initrd LABEL=custom:/boot/initramfs.img
+  dtb LABEL=custom:/boot/dtb
+
+timeout 7
+pass_fbcon_rotate 1
+EOF
+bash "$TETO_SCRIPT" --default android --no-prompt --no-autoflash >/dev/null
+assert_contains 'trailing custom globals: timeout' "$PIPA_TETO_CFG" 'timeout 7'
+assert_contains 'trailing custom globals: rotate' "$PIPA_TETO_CFG" 'pass_fbcon_rotate 1'
+assert_contains 'trailing custom globals: custom intact' "$PIPA_TETO_CFG" 'entry custom'
+
+# 44. Full kernel/initrd/dtb spec byte limit matches BOOT_PATH_MAX (191).
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+pad="$(printf '%0189d' 0)"; pad="${pad//0/x}"
+cat >> "$PIPA_TETO_CFG" <<EOF
+
+entry too-long
+  title Too Long
+  kernel LABEL=arch_rootfs:/$pad
+  initrd LABEL=arch_rootfs:/boot/initramfs.img
+  dtb LABEL=arch_rootfs:/boot/dtb
+EOF
+before_cfg="$(sha256sum "$PIPA_TETO_CFG")"
+if bash "$TETO_SCRIPT" --default linux-pipa --no-prompt --no-autoflash >"$TMP/spec-long.out" 2>&1; then
+    FAIL=$((FAIL + 1))
+    printf 'FAIL long spec: expected failure\n' >&2
+else
+    assert_contains 'long spec: error' "$TMP/spec-long.out" 'invalid kernel spec'
+    assert_eq 'long spec: config untouched' "$before_cfg" "$(sha256sum "$PIPA_TETO_CFG")"
+fi
+
+# 45. UTF-8 text limits are counted in bytes, not characters.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+title_utf8="$(printf 'é%.0s' $(seq 1 24))"
+cat >> "$PIPA_TETO_CFG" <<EOF
+
+entry utf8-title
+  title $title_utf8
+  kernel LABEL=arch_rootfs:/boot/Image
+  initrd LABEL=arch_rootfs:/boot/initramfs.img
+  dtb LABEL=arch_rootfs:/boot/dtb
+EOF
+before_cfg="$(sha256sum "$PIPA_TETO_CFG")"
+if bash "$TETO_SCRIPT" --default linux-pipa --no-prompt --no-autoflash >"$TMP/title-bytes.out" 2>&1; then
+    FAIL=$((FAIL + 1))
+    printf 'FAIL byte title limit: expected failure\n' >&2
+else
+    assert_contains 'byte title limit: error' "$TMP/title-bytes.out" 'title too long (max 47 bytes)'
+    assert_eq 'byte title limit: config untouched' "$before_cfg" "$(sha256sum "$PIPA_TETO_CFG")"
+fi
+
+# 46. Empty or duplicate option values are rejected instead of ignored.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+if run_hook --kernel= >"$TMP/empty-kernel.out" 2>&1; then
+    FAIL=$((FAIL + 1)); printf 'FAIL empty --kernel=: expected failure\n' >&2
+else
+    assert_contains 'empty --kernel=: error' "$TMP/empty-kernel.out" 'non-empty kernel name'
+fi
+if run_hook --kernel linux-pipa --kernel linux-pipa >"$TMP/dup-kernel.out" 2>&1; then
+    FAIL=$((FAIL + 1)); printf 'FAIL duplicate --kernel: expected failure\n' >&2
+else
+    assert_contains 'duplicate --kernel: error' "$TMP/dup-kernel.out" 'specified more than once'
+fi
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+if bash "$TETO_SCRIPT" --default= --no-prompt >"$TMP/empty-default.out" 2>&1; then
+    FAIL=$((FAIL + 1)); printf 'FAIL empty --default=: expected failure\n' >&2
+else
+    assert_contains 'empty --default=: error' "$TMP/empty-default.out" 'non-empty kernel or entry id'
+fi
+
+# 47. Helper resolves conflicting .autoflash kernel=/legacy lines like pipa-boot-update.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+make_kernel linux-pipa-dev 7.4.0-10-pipa-dev pipa-dev
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+printf 'default arch-dev\n' > "$PIPA_TETO_CFG"
+printf 'kernel=linux-pipa-dev\nlinux-pipa\n' > "$PIPA_AUTOFLASH_FILE"
+bash "$TETO_SCRIPT" --no-prompt --no-autoflash >/dev/null
+assert_eq 'autoflash conflict: last kernel wins' 'default arch' "$(head -n1 "$PIPA_TETO_CFG")"
+
+# 48. bootloader=teto updates the config, never flashes, and preserves bootloader=.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+make_kernel linux-pipa-dev 7.4.0-10-pipa-dev pipa-dev
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+printf 'bootloader=teto\nkernel=linux-pipa\n' > "$PIPA_AUTOFLASH_FILE"
+run_hook --kernel linux-pipa-dev >/dev/null
+assert_eq 'bootloader=teto: no dd' '' "$(cat "$LOG/dd" 2>/dev/null || true)"
+assert_no_file 'bootloader=teto: no boot.img' "$BOOT/boot.img"
+assert_contains 'bootloader=teto: key preserved' "$PIPA_AUTOFLASH_FILE" 'bootloader=teto'
+assert_contains 'bootloader=teto: kernel updated' "$PIPA_AUTOFLASH_FILE" 'kernel=linux-pipa-dev'
+assert_eq 'bootloader=teto: teto default updated' 'default arch-dev' "$(head -n1 "$PIPA_TETO_CFG")"
+
+# 49. bootloader=teto conflicts with slot=; noninteractive skips safely.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+printf 'bootloader=teto\nslot=a\nkernel=linux-pipa\n' > "$PIPA_AUTOFLASH_FILE"
+before_autoflash="$(sha256sum "$PIPA_AUTOFLASH_FILE")"
+run_hook >"$TMP/teto-slot-conflict.out" 2>&1
+assert_contains 'bootloader=teto slot conflict: error' "$TMP/teto-slot-conflict.out" 'conflicts with slot=a'
+assert_contains 'bootloader=teto slot conflict: skipped' "$TMP/teto-slot-conflict.out" 'bootloader management skipped'
+assert_eq 'bootloader=teto slot conflict: no dd' '' "$(cat "$LOG/dd" 2>/dev/null || true)"
+assert_no_file 'bootloader=teto slot conflict: no boot.img' "$BOOT/boot.img"
+assert_eq 'bootloader=teto slot conflict: autoflash untouched' "$before_autoflash" "$(sha256sum "$PIPA_AUTOFLASH_FILE")"
+
+# 50. Unknown bootloader values skip safely instead of breaking updates.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+printf 'bootloader=grub\n' > "$PIPA_AUTOFLASH_FILE"
+run_hook >"$TMP/unknown-bootloader.out" 2>&1
+assert_contains 'unknown bootloader: pipa-boot-update' "$TMP/unknown-bootloader.out" "unknown bootloader 'grub'"
+assert_no_file 'unknown bootloader: no boot.img' "$BOOT/boot.img"
+assert_eq 'unknown bootloader: no dd' '' "$(cat "$LOG/dd" 2>/dev/null || true)"
+bash "$TETO_SCRIPT" --default linux-pipa --no-prompt >"$TMP/unknown-bootloader-teto.out" 2>&1 || true
+assert_contains 'unknown bootloader: teto helper' "$TMP/unknown-bootloader-teto.out" "unknown bootloader 'grub'"
+
+# 51. /boot/.external-bootloader stops all management with a clear warning.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+printf 'kernel=linux-pipa\nslot=a\n' > "$PIPA_AUTOFLASH_FILE"
+: > "$BOOT/.external-bootloader"
+before_cfg="$(sha256sum "$PIPA_TETO_CFG")"
+before_autoflash="$(sha256sum "$PIPA_AUTOFLASH_FILE")"
+run_hook >"$TMP/external.out" 2>&1
+assert_contains 'external marker: warning' "$TMP/external.out" 'external-bootloader exists; bootloader management is disabled'
+assert_contains 'external marker: manual update note' "$TMP/external.out" 'Update the external bootloader manually'
+assert_eq 'external marker: no dd' '' "$(cat "$LOG/dd" 2>/dev/null || true)"
+assert_no_file 'external marker: no boot.img' "$BOOT/boot.img"
+assert_eq 'external marker: teto cfg untouched' "$before_cfg" "$(sha256sum "$PIPA_TETO_CFG")"
+assert_eq 'external marker: autoflash untouched' "$before_autoflash" "$(sha256sum "$PIPA_AUTOFLASH_FILE")"
+bash "$TETO_SCRIPT" --default linux-pipa-dev --no-prompt >"$TMP/external-teto.out" 2>&1
+assert_contains 'external marker: teto helper warning' "$TMP/external-teto.out" 'external-bootloader exists; bootloader management is disabled'
+assert_eq 'external marker: teto helper cfg untouched' "$before_cfg" "$(sha256sum "$PIPA_TETO_CFG")"
+
+# 52. bootloader=uboot generates extlinux.conf without touching slots or teto.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+make_kernel linux-pipa-dev 7.4.0-10-pipa-dev pipa-dev
+printf 'bootloader=uboot\nkernel=linux-pipa\n' > "$PIPA_AUTOFLASH_FILE"
+run_hook >/dev/null
+assert_eq 'uboot: no dd' '' "$(cat "$LOG/dd" 2>/dev/null || true)"
+assert_no_file 'uboot: no boot.img' "$BOOT/boot.img"
+assert_no_file 'uboot: no teto.cfg' "$PIPA_TETO_CFG"
+assert_file 'uboot: extlinux.conf created' "$BOOT/extlinux/extlinux.conf"
+assert_contains 'uboot: default' "$BOOT/extlinux/extlinux.conf" 'DEFAULT linux-pipa'
+assert_contains 'uboot: stable label' "$BOOT/extlinux/extlinux.conf" 'LABEL linux-pipa'
+assert_contains 'uboot: stable image' "$BOOT/extlinux/extlinux.conf" '  LINUX /linux-pipa/Image'
+assert_contains 'uboot: stable initrd' "$BOOT/extlinux/extlinux.conf" '  INITRD /linux-pipa/initramfs.img'
+assert_contains 'uboot: stable dtb' "$BOOT/extlinux/extlinux.conf" '  FDT /linux-pipa/dtbs/qcom/sm8250-xiaomi-pipa.dtb'
+assert_contains 'uboot: stable cmdline' "$BOOT/extlinux/extlinux.conf" '  APPEND root=PARTLABEL=userdata rw pipa-stable bootloader=uboot'
+assert_contains 'uboot: dev label' "$BOOT/extlinux/extlinux.conf" 'LABEL linux-pipa-dev'
+assert_contains 'uboot: dev title' "$BOOT/extlinux/extlinux.conf" '  MENU LABEL Arch Linux (dev)'
+assert_not_contains 'uboot: no /boot path prefix' "$BOOT/extlinux/extlinux.conf" 'LINUX /boot/'
+before_extlinux="$(sha256sum "$BOOT/extlinux/extlinux.conf")"
+run_hook >/dev/null
+assert_eq 'uboot: idempotent' "$before_extlinux" "$(sha256sum "$BOOT/extlinux/extlinux.conf")"
+
+# 53. bootloader=uboot --kernel updates DEFAULT and preserves bootloader=.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+make_kernel linux-pipa-dev 7.4.0-10-pipa-dev pipa-dev
+printf 'root=PARTLABEL=userdata rw pipa-dev bootloader=uboot\n' > "$BOOT/linux-pipa-dev/cmdline.txt"
+printf 'bootloader=uboot\nkernel=linux-pipa\n' > "$PIPA_AUTOFLASH_FILE"
+run_hook --kernel linux-pipa-dev >/dev/null
+assert_contains 'uboot primary: default' "$BOOT/extlinux/extlinux.conf" 'DEFAULT linux-pipa-dev'
+assert_contains 'uboot primary: bootloader preserved' "$PIPA_AUTOFLASH_FILE" 'bootloader=uboot'
+assert_contains 'uboot primary: kernel updated' "$PIPA_AUTOFLASH_FILE" 'kernel=linux-pipa-dev'
+assert_eq 'uboot primary: marker not duplicated' '1' "$(grep -c '^  APPEND root=PARTLABEL=userdata rw pipa-dev bootloader=uboot$' "$BOOT/extlinux/extlinux.conf")"
+assert_eq 'uboot primary: no dd' '' "$(cat "$LOG/dd" 2>/dev/null || true)"
+
+# 54. bootloader=uboot conflicts with slot=; noninteractive skips safely.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+printf 'bootloader=uboot\nslot=b\nkernel=linux-pipa\n' > "$PIPA_AUTOFLASH_FILE"
+run_hook >"$TMP/uboot-slot-conflict.out" 2>&1
+assert_contains 'uboot slot conflict: error' "$TMP/uboot-slot-conflict.out" 'conflicts with slot=b'
+assert_contains 'uboot slot conflict: skipped' "$TMP/uboot-slot-conflict.out" 'bootloader management skipped'
+assert_no_file 'uboot slot conflict: no extlinux' "$BOOT/extlinux/extlinux.conf"
+assert_eq 'uboot slot conflict: no dd' '' "$(cat "$LOG/dd" 2>/dev/null || true)"
+
+# 55. A uboot cmdline marker skips safely if bootloader=uboot is missing.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+printf 'kernel=linux-pipa\nslot=a\n' > "$PIPA_AUTOFLASH_FILE"
+printf 'bootloader=uboot root=PARTLABEL=userdata rw\n' > "$PIPA_CMDLINE_FILE"
+run_hook >"$TMP/uboot-marker-guard.out" 2>&1
+assert_contains 'uboot marker guard: error' "$TMP/uboot-marker-guard.out" 'bootloader=uboot is active but'
+assert_contains 'uboot marker guard: skipped' "$TMP/uboot-marker-guard.out" 'bootloader management skipped'
+assert_eq 'uboot marker guard: no dd' '' "$(cat "$LOG/dd" 2>/dev/null || true)"
+assert_no_file 'uboot marker guard: no boot.img' "$BOOT/boot.img"
+
+# 56. Invalid uboot kernel files leave the existing extlinux.conf untouched.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+make_kernel linux-pipa-dev 7.4.0-10-pipa-dev pipa-dev
+printf 'bootloader=uboot\nkernel=linux-pipa\n' > "$PIPA_AUTOFLASH_FILE"
+run_hook >/dev/null
+before_extlinux="$(sha256sum "$BOOT/extlinux/extlinux.conf")"
+rm -f "$BOOT/linux-pipa-dev/initramfs.img"
+if run_hook >"$TMP/uboot-missing-initrd.out" 2>&1; then
+    FAIL=$((FAIL + 1)); printf 'FAIL uboot missing initrd: expected failure\n' >&2
+else
+    assert_contains 'uboot missing initrd: error' "$TMP/uboot-missing-initrd.out" "missing initramfs.img for 'linux-pipa-dev'"
+    assert_eq 'uboot missing initrd: config untouched' "$before_extlinux" "$(sha256sum "$BOOT/extlinux/extlinux.conf")"
+fi
+
+# 57. teto helper skips uboot mode and preserves bootloader= when updating.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+make_kernel linux-pipa-dev 7.4.0-10-pipa-dev pipa-dev
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+printf 'bootloader=uboot\nkernel=linux-pipa\n' > "$PIPA_AUTOFLASH_FILE"
+before_cfg="$(sha256sum "$PIPA_TETO_CFG")"
+bash "$TETO_SCRIPT" --default linux-pipa-dev --no-prompt >"$TMP/teto-uboot.out" 2>&1
+assert_contains 'teto helper uboot: warning' "$TMP/teto-uboot.out" 'sets bootloader=uboot; teto configuration was left untouched'
+assert_eq 'teto helper uboot: cfg untouched' "$before_cfg" "$(sha256sum "$PIPA_TETO_CFG")"
+printf 'bootloader=teto\nkernel=linux-pipa\n' > "$PIPA_AUTOFLASH_FILE"
+bash "$TETO_SCRIPT" --default linux-pipa-dev --no-prompt >/dev/null
+assert_contains 'teto helper preserve: bootloader kept' "$PIPA_AUTOFLASH_FILE" 'bootloader=teto'
+assert_contains 'teto helper preserve: kernel updated' "$PIPA_AUTOFLASH_FILE" 'kernel=linux-pipa-dev'
+
+# 58. Malformed .autoflash settings skip safely without changing files.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+before_cfg="$(sha256sum "$PIPA_TETO_CFG")"
+printf 'unknown=1\nkernel=linux-pipa\n' > "$PIPA_AUTOFLASH_FILE"
+before_autoflash="$(sha256sum "$PIPA_AUTOFLASH_FILE")"
+run_hook >"$TMP/malformed-key.out" 2>&1
+assert_contains 'malformed key: error' "$TMP/malformed-key.out" "unknown setting 'unknown'"
+assert_contains 'malformed key: skipped' "$TMP/malformed-key.out" 'bootloader management skipped'
+assert_eq 'malformed key: autoflash untouched' "$before_autoflash" "$(sha256sum "$PIPA_AUTOFLASH_FILE")"
+assert_eq 'malformed key: no dd' '' "$(cat "$LOG/dd" 2>/dev/null || true)"
+assert_no_file 'malformed key: no boot.img' "$BOOT/boot.img"
+bash "$TETO_SCRIPT" --default linux-pipa-dev --no-prompt >"$TMP/malformed-key-teto.out" 2>&1
+assert_contains 'malformed key: teto helper skips' "$TMP/malformed-key-teto.out" 'left untouched'
+assert_eq 'malformed key: teto cfg untouched' "$before_cfg" "$(sha256sum "$PIPA_TETO_CFG")"
+
+# 59. Invalid values in .autoflash are reported and skipped safely.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+make_kernel linux-pipa-dev 7.4.0-10-pipa-dev pipa-dev
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+printf 'kernel=linux-pipa\nkernel=linux-pipa-dev\n' > "$PIPA_AUTOFLASH_FILE"
+run_hook >"$TMP/duplicate-kernel.out" 2>&1
+assert_contains 'duplicate kernel: error' "$TMP/duplicate-kernel.out" 'duplicate kernel= setting'
+assert_no_file 'duplicate kernel: no boot.img' "$BOOT/boot.img"
+printf 'kernel=does-not-exist\n' > "$PIPA_AUTOFLASH_FILE"
+run_hook >"$TMP/missing-kernel.out" 2>&1
+assert_contains 'missing kernel: error' "$TMP/missing-kernel.out" "kernel 'does-not-exist' is not installed"
+assert_no_file 'missing kernel: no boot.img' "$BOOT/boot.img"
+printf 'slot=c\nkernel=linux-pipa\n' > "$PIPA_AUTOFLASH_FILE"
+run_hook >"$TMP/bad-slot.out" 2>&1
+assert_contains 'bad slot: error' "$TMP/bad-slot.out" 'invalid slot value'
+assert_eq 'bad slot: no dd' '' "$(cat "$LOG/dd" 2>/dev/null || true)"
+printf 'bootloader=\n' > "$PIPA_AUTOFLASH_FILE"
+run_hook >"$TMP/empty-bootloader.out" 2>&1
+assert_contains 'empty bootloader: error' "$TMP/empty-bootloader.out" 'bootloader= requires teto or uboot'
+
+# 60. Bootloader availability is checked before accepting a mode.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+printf 'bootloader=teto\nkernel=linux-pipa\n' > "$PIPA_AUTOFLASH_FILE"
+env PIPA_TETO_AVAILABLE=0 bash "$SCRIPT" >"$TMP/no-teto.out" 2>&1
+assert_contains 'no teto: error' "$TMP/no-teto.out" 'bootloader=teto is configured but teto-boot is not installed'
+assert_contains 'no teto: skipped' "$TMP/no-teto.out" 'bootloader management skipped'
+assert_eq 'no teto: no dd' '' "$(cat "$LOG/dd" 2>/dev/null || true)"
+assert_no_file 'no teto: no boot.img' "$BOOT/boot.img"
+printf 'bootloader=uboot\nkernel=linux-pipa\n' > "$PIPA_AUTOFLASH_FILE"
+env PIPA_UBOOT_AVAILABLE=0 bash "$SCRIPT" >"$TMP/no-uboot.out" 2>&1
+assert_contains 'no uboot: error' "$TMP/no-uboot.out" 'bootloader=uboot is configured but uboot-pipa is not installed'
+assert_contains 'no uboot: skipped' "$TMP/no-uboot.out" 'bootloader management skipped'
+assert_no_file 'no uboot: no extlinux' "$BOOT/extlinux/extlinux.conf"
+
+# 61. Interactive repair offers only installed bootloaders and rewrites config.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+make_kernel linux-pipa-dev 7.4.0-10-pipa-dev pipa-dev
+printf 'bootloader=grub\nkernel=missing\nslot=a\n' > "$PIPA_AUTOFLASH_FILE"
+python3 - "$SCRIPT" "$TMP/repair.out" <<'PY'
+import os, pty, subprocess, sys
+script, outpath = sys.argv[1], sys.argv[2]
+env = os.environ.copy()
+env["PIPA_UBOOT_AVAILABLE"] = "0"
+env["PIPA_TETO_AVAILABLE"] = "1"
+master, slave = pty.openpty()
+p = subprocess.Popen(["bash", script], stdin=slave, stdout=slave,
+                     stderr=slave, close_fds=True, start_new_session=True, env=env)
+os.close(slave)
+os.write(master, b"y\n2\n1\n")
+out = b""
+while True:
+    try:
+        chunk = os.read(master, 4096)
+    except OSError:
+        break
+    if not chunk:
+        break
+    out += chunk
+p.wait()
+open(outpath, "wb").write(out)
+assert p.returncode == 0, out.decode(errors="replace")
+PY
+assert_contains 'repair: prompt' "$TMP/repair.out" 'Repair'
+assert_contains 'repair: available teto' "$TMP/repair.out" 'teto-boot menu'
+assert_not_contains 'repair: unavailable uboot hidden' "$TMP/repair.out" 'U-Boot (extlinux)'
+assert_contains 'repair: result line' "$TMP/repair.out" 'Repaired'
+assert_contains 'repair: bootloader written' "$PIPA_AUTOFLASH_FILE" 'bootloader=teto'
+assert_contains 'repair: kernel written' "$PIPA_AUTOFLASH_FILE" 'kernel=linux-pipa'
+assert_not_contains 'repair: slot removed' "$PIPA_AUTOFLASH_FILE" 'slot='
+assert_file 'repair: teto cfg created' "$PIPA_TETO_CFG"
+assert_eq 'repair: no dd' '' "$(cat "$LOG/dd" 2>/dev/null || true)"
+
+# 62. --bootloader switches mode and removes conflicting slot settings.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+make_kernel linux-pipa-dev 7.4.0-10-pipa-dev pipa-dev
+printf 'slot=b\nkernel=linux-pipa\n' > "$PIPA_AUTOFLASH_FILE"
+run_hook --bootloader teto >/dev/null
+assert_contains 'switch teto: bootloader' "$PIPA_AUTOFLASH_FILE" 'bootloader=teto'
+assert_contains 'switch teto: kernel preserved' "$PIPA_AUTOFLASH_FILE" 'kernel=linux-pipa'
+assert_not_contains 'switch teto: slot removed' "$PIPA_AUTOFLASH_FILE" 'slot='
+assert_file 'switch teto: teto cfg' "$PIPA_TETO_CFG"
+assert_eq 'switch teto: no dd' '' "$(cat "$LOG/dd" 2>/dev/null || true)"
+run_hook --bootloader uboot >/dev/null
+assert_contains 'switch uboot: bootloader' "$PIPA_AUTOFLASH_FILE" 'bootloader=uboot'
+assert_not_contains 'switch uboot: slot removed' "$PIPA_AUTOFLASH_FILE" 'slot='
+assert_file 'switch uboot: extlinux' "$BOOT/extlinux/extlinux.conf"
+run_hook --bootloader legacy >/dev/null
+assert_not_contains 'switch legacy: bootloader removed' "$PIPA_AUTOFLASH_FILE" 'bootloader='
+assert_contains 'switch legacy: kernel preserved' "$PIPA_AUTOFLASH_FILE" 'kernel=linux-pipa'
+assert_file 'switch legacy: boot.img built' "$BOOT/boot.img"
+assert_eq 'switch legacy: no dd' '' "$(cat "$LOG/dd" 2>/dev/null || true)"
+
+# 63. --bootloader rejects missing packages and repairs malformed config.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+printf 'slot=a\nkernel=linux-pipa\n' > "$PIPA_AUTOFLASH_FILE"
+before_autoflash="$(sha256sum "$PIPA_AUTOFLASH_FILE")"
+if env PIPA_TETO_AVAILABLE=0 bash "$SCRIPT" --bootloader teto >"$TMP/switch-missing.out" 2>&1; then
+    FAIL=$((FAIL + 1)); printf 'FAIL switch missing package: expected failure\n' >&2
+else
+    assert_contains 'switch missing package: error' "$TMP/switch-missing.out" 'teto-boot is not installed'
+    assert_eq 'switch missing package: autoflash untouched' "$before_autoflash" "$(sha256sum "$PIPA_AUTOFLASH_FILE")"
+fi
+printf 'malformed line\nbootloader=grub\n' > "$PIPA_AUTOFLASH_FILE"
+run_hook --bootloader teto >/dev/null
+assert_contains 'switch repair: bootloader' "$PIPA_AUTOFLASH_FILE" 'bootloader=teto'
+assert_contains 'switch repair: kernel' "$PIPA_AUTOFLASH_FILE" 'kernel=linux-pipa'
+assert_not_contains 'switch repair: no malformed line' "$PIPA_AUTOFLASH_FILE" 'malformed line'
+assert_file 'switch repair: teto cfg' "$PIPA_TETO_CFG"
+
+# 64. --bootloader legacy works while the running kernel is booted through teto.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+printf 'bootloader=teto\nkernel=linux-pipa\n' > "$PIPA_AUTOFLASH_FILE"
+printf 'bootloader=teto root=PARTLABEL=userdata rw\n' > "$PIPA_CMDLINE_FILE"
+run_hook --bootloader legacy >/dev/null
+assert_not_contains 'switch legacy under teto: bootloader removed' "$PIPA_AUTOFLASH_FILE" 'bootloader='
+assert_file 'switch legacy under teto: boot.img built' "$BOOT/boot.img"
+
+# 65. teto-boot installation offers switching bootloader management.
+assert_contains 'teto install: switch prompt' "$REPO_ROOT/teto-boot/teto-boot.install" 'Switch bootloader management to teto-boot?'
+assert_contains 'teto install: switch helper' "$REPO_ROOT/teto-boot/teto-boot.install" 'pipa-boot-update --bootloader teto'
+
+# 66. Switching from a conflicting managed config to legacy does not enable flashing.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+printf 'bootloader=uboot\nslot=b\nkernel=linux-pipa\n' > "$PIPA_AUTOFLASH_FILE"
+run_hook --bootloader legacy >/dev/null
+assert_not_contains 'legacy switch: bootloader removed' "$PIPA_AUTOFLASH_FILE" 'bootloader='
+assert_not_contains 'legacy switch: old slot not enabled' "$PIPA_AUTOFLASH_FILE" 'slot='
+assert_file 'legacy switch: boot.img built' "$BOOT/boot.img"
+assert_eq 'legacy switch: no dd' '' "$(cat "$LOG/dd" 2>/dev/null || true)"
+
+# 67. Failed --bootloader switch restores .autoflash.
+reset_state
+mkdir -p "$BOOT/dtbs/qcom"
+printf 'flat\n' > "$BOOT/Image.gz"
+printf 'flat\n' > "$BOOT/dtbs/qcom/sm8250-xiaomi-pipa.dtb"
+printf 'kernel=linux-pipa\nslot=a\n' > "$PIPA_AUTOFLASH_FILE"
+before_autoflash="$(sha256sum "$PIPA_AUTOFLASH_FILE")"
+if run_hook --bootloader uboot >"$TMP/switch-fail.out" 2>&1; then
+    FAIL=$((FAIL + 1)); printf 'FAIL failed switch: expected failure\n' >&2
+else
+    assert_contains 'failed switch: error' "$TMP/switch-fail.out" "missing Image for 'linux-pipa'"
+    assert_eq 'failed switch: autoflash restored' "$before_autoflash" "$(sha256sum "$PIPA_AUTOFLASH_FILE")"
+    assert_eq 'failed switch: no backup left' '0' "$(find "$BOOT" -maxdepth 1 -name '.autoflash.backup.*' | wc -l)"
+    assert_eq 'failed switch: no dd' '' "$(cat "$LOG/dd" 2>/dev/null || true)"
+fi
+
+# 67b. Failed teto switch restores .autoflash when teto config validation fails.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+cat > "$PIPA_TETO_CFG" <<'EOF'
+default arch
+
+entry broken
+  title Broken
+  kernel /boot/Image
+  initrd LABEL=arch_rootfs:/boot/initramfs.img
+  dtb LABEL=arch_rootfs:/boot/dtb
+EOF
+printf 'kernel=linux-pipa\nslot=a\n' > "$PIPA_AUTOFLASH_FILE"
+before_autoflash="$(sha256sum "$PIPA_AUTOFLASH_FILE")"
+if run_hook --bootloader teto >"$TMP/switch-teto-fail.out" 2>&1; then
+    FAIL=$((FAIL + 1)); printf 'FAIL failed teto switch: expected failure\n' >&2
+else
+    assert_contains 'failed teto switch: error' "$TMP/switch-teto-fail.out" 'invalid kernel spec'
+    assert_eq 'failed teto switch: autoflash restored' "$before_autoflash" "$(sha256sum "$PIPA_AUTOFLASH_FILE")"
+fi
+
+# 68. Whitespace-padded bootloader= is preserved by both config writers.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+make_kernel linux-pipa-dev 7.4.0-10-pipa-dev pipa-dev
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+printf ' bootloader=teto \n kernel=linux-pipa\n' > "$PIPA_AUTOFLASH_FILE"
+run_hook --kernel linux-pipa-dev >/dev/null
+assert_contains 'padded bootloader: preserved by hook' "$PIPA_AUTOFLASH_FILE" 'bootloader=teto'
+assert_contains 'padded bootloader: kernel updated' "$PIPA_AUTOFLASH_FILE" 'kernel=linux-pipa-dev'
+assert_no_file 'padded bootloader: no boot.img' "$BOOT/boot.img"
+assert_eq 'padded bootloader: no dd' '' "$(cat "$LOG/dd" 2>/dev/null || true)"
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+make_kernel linux-pipa-dev 7.4.0-10-pipa-dev pipa-dev
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+printf ' bootloader=teto \n kernel=linux-pipa\n' > "$PIPA_AUTOFLASH_FILE"
+bash "$TETO_SCRIPT" --default linux-pipa-dev --no-prompt >/dev/null
+assert_contains 'padded bootloader: preserved by teto helper' "$PIPA_AUTOFLASH_FILE" 'bootloader=teto'
+assert_contains 'padded bootloader: teto helper kernel updated' "$PIPA_AUTOFLASH_FILE" 'kernel=linux-pipa-dev'
+
+# 69. teto install prompt aborts on EOF.
+assert_contains 'teto install: EOF aborts switch' "$REPO_ROOT/teto-boot/teto-boot.install" 'if ! read -r reply < /dev/tty'
 
 printf 'Passed: %d, Failed: %d\n' "$PASS" "$FAIL"
 (( FAIL == 0 ))

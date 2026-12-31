@@ -105,7 +105,7 @@ configure_rootfs() {
     grep -q '^NoExtract = usr/share/libalpm/hooks/\*$' "$rootfs/etc/pacman.conf" || \
         die "failed to add hook NoExtract to $rootfs/etc/pacman.conf"
 
-    # 91-install-kernel.hook runs flashkernel.sh on install, which would flash
+    # 91-install-kernel.hook runs pipa-boot-update on install, which would flash
     # the host's boot partition. Move the stock hooks aside for the build and
     # restore them at the end; NoExtract keeps package hooks out meanwhile.
     if [[ -d "$rootfs/usr/share/libalpm/hooks" ]]; then

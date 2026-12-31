@@ -50,7 +50,7 @@ video=DSI-1:panel_orientation=right_side_up
 | `left_side_up` | Landscape, other direction |
 | `upside_down` | Upside down |
 
-After editing, run `sudo flashkernel.sh` and reboot. With teto, that command
+After editing, run `sudo pipa-boot-update` and reboot. With teto, that command
 does not flash a boot slot. See [Kernel and boot configuration](boot.md).
 
 The text console is separate: `fbcon=rotate:N` (0 normal, 1 90°, 2 180°,

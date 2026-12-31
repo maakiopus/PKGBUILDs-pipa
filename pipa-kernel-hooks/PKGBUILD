@@ -2,8 +2,8 @@
 
 pkgname=pipa-kernel-hooks
 pkgver=1.7
-pkgrel=1
-pkgdesc="Pacman hooks to build and deploy kernel on Xiaomi Pad 6 [Pipa]"
+pkgrel=3
+pkgdesc="Pacman hooks and bootloader management for Xiaomi Pad 6 [Pipa]"
 arch=("any")
 url=""
 license=("GPL")
@@ -26,17 +26,18 @@ depends=(
 optdepends=(
   "mkinitcpio: build the initramfs"
   "linux: default linux preset"
-  "teto-boot: optional boot menu configured by flashkernel.sh"
+  "teto-boot: optional boot menu and teto-config-update helper"
+  "uboot-pipa: optional U-Boot bootloader and extlinux image"
 )
 source=(
     "91-install-kernel.hook"
-    "flashkernel.sh"
+    "pipa-boot-update"
     "pipafw-initcpio-hook"
     "mkinitcpio.conf"
 )
 sha512sums=(
-"37e7118297235d3d229096225741d6ca7a5763b4294d6c9a94f0b295e26cb69b6af931ac746d76a60490e813309ae0a477c17924393ac1a1218fa2647eee063e"
-"55fdfda5ad13d2b4e32a31e773e602a4e232dbf2fd5002c20fe8e1145bac2f4e1d460ebea6ec1f7302d235bc5f0c91149c06938163d7b7696df7774c244519f7"
+"f72a96cf43418ffcc7a46898e0e561bd896ec5d7d49a9765044f1089c9b0cfbb99208ed28deb1eead3062ed6c6f620260eed8837919b92bcc7e68334f8525896"
+"cfcab2c980131a3961f7521d38071dbd5bb478f16bf96b28db8d6142260416b17e506c8eff9d57a7284fe1acb964da08bd9f9c54130cdd6b130d1379bd1fb3f8"
 "d67ec3e2e833bd1520de97a91dee511183454b2842f56c4741bcdbc1f3d7a8db3128a6e929370bdb4503ca6c978de48ea4c6a81ef53abebfb3dc7a4ee1ce0918"
 "1c93045880a8e92d42b5176aacfc0e98a024844647ad94d8ed29af53c39728161c99e8ee556a1a03072630ec98a1b90e72edf575e6ab9e3b666a06d1e12f87cd"
 )
@@ -44,9 +45,11 @@ sha512sums=(
 backup=('etc/mkinitcpio.conf')
 
 package() {
-	# Pacman hook, run flashkernel whenever ramdisk or kernel is updated
+	# Pacman hook, run pipa-boot-update whenever ramdisk or kernel is updated
     install -Dm644 "91-install-kernel.hook" "$pkgdir/usr/share/libalpm/hooks/91-install-kernel.hook"
-    install -Dm755 "flashkernel.sh" "$pkgdir/usr/bin/flashkernel.sh"
+    install -Dm755 "pipa-boot-update" "$pkgdir/usr/bin/pipa-boot-update"
+    # Keep the old command name working for existing scripts and shell history.
+    ln -s pipa-boot-update "$pkgdir/usr/bin/flashkernel.sh"
     
    	# Install initcpio hooks to add fw to ramdisk
     install -Dm644 "pipafw-initcpio-hook" "$pkgdir/usr/lib/initcpio/install/pipafw"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Generate a standalone Android boot.img for pipa from a staged rootfs tree.
-# Mirrors the mkbootimg_pipa invocation in pipa-kernel-hooks/flashkernel.sh,
+# Mirrors the mkbootimg_pipa invocation in pipa-kernel-hooks/pipa-boot-update,
 # but never runs qbootctl/blkid/dd and never touches a device.
 #
 # Environment:
