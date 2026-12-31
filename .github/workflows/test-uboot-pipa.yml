@@ -32,7 +32,7 @@ jobs:
           pacman-key --lsign-key EE38C665B60ABB17D5C225E66609F7308409D3AF >/dev/null
           printf '\n[pipa-alarm]\nSigLevel = Required DatabaseRequired\nServer = https://alarm.maaki.cc/repo/\n' >> /etc/pacman.conf
           pacman -Sy --noconfirm --disable-sandbox
-          pacman -S --noconfirm --needed --disable-sandbox bc bison flex python mkbootimg-pipa
+          pacman -S --noconfirm --needed --disable-sandbox bc bison flex python xxd mkbootimg-pipa
 
       - name: Build uboot-pipa
         run: |

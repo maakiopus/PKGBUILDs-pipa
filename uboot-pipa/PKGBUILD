@@ -7,7 +7,7 @@ pkgdesc="U-Boot bootloader for Xiaomi Pad 6 (pipa) with extlinux boot"
 arch=('aarch64')
 url="https://www.denx.de/wiki/U-Boot"
 license=('GPL-2.0-or-later')
-makedepends=('bc' 'bison' 'flex' 'mkbootimg-pipa' 'python')
+makedepends=('bc' 'bison' 'flex' 'mkbootimg-pipa' 'python' 'xxd')
 optdepends=('linux-pipa: kernel, initramfs, DTB and cmdline under /boot')
 source=(
 	"u-boot-${pkgver}.tar.gz::https://github.com/u-boot/u-boot/archive/refs/tags/v${pkgver}.tar.gz"
