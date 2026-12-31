@@ -54,7 +54,7 @@ Steam requires X11/XWayland and detects `/tmp/.X11-unix/X*` when `DISPLAY` is un
 | Proton 11.0 (ARM64) | Works on Adreno 650 with bundled DXVK. |
 | `proton-ge` 11.19 | Fails Direct3D 11 creation: Turnip reports `storageBuffer8BitAccess=false`, required by DXVK 3. |
 
-## Manual launches
+## Launching manually with Proton
 
 ```bash
 mkdir -p "$HOME/.local/share/steam-arm/prefixes/example"
