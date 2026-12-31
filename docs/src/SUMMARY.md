@@ -11,5 +11,6 @@
 - [Troubleshooting](troubleshooting.md)
 - [EDL recovery](edl.md)
 - [Tips and tricks](tips.md)
+- [Gaming and x86 software](gaming.md)
 - [Other distributions](other-distros.md)
 - [Credits](credits.md)
