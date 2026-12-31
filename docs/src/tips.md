@@ -221,7 +221,7 @@ uses host libraries and can run simpler binaries without the FEX rootfs.
 > `/usr/share/guestos/fex-mesa`) fails on `linux-pipa` because
 > `CONFIG_SQUASHFS_ZSTD` is disabled. Standalone `FEX` and `FEXBash` work.
 
-### Automatic binfmt execution
+### Configuring binfmt to auto translate x86_64 binaries
 
 The packages install systemd-binfmt rules:
 
