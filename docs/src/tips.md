@@ -180,10 +180,12 @@ Firefox and Chromium-based browsers. It does not work for Flatpak browsers.
 
 ## Gaming and x86 software
 
-Native ARM64 Steam, Proton, FEX, and Turnip are packaged in `pipa-alarm`:
+Native ARM64 Steam, Proton, FEX, Turnip, and box64 are packaged in
+`pipa-alarm`:
 
 ```bash
 sudo pacman -S steam proton-ge-dxvk2 proton-cachyos proton-arm fex-emu fex-rootfs
+sudo pacman -S box64
 ```
 
 Optional:
@@ -202,21 +204,95 @@ sudo pacman -S steam-game-launch gamescope mangohud turnip-pipa
 - **Proton**: `proton-arm-prep.service` symlinks `proton-ge` and
   `proton-cachyos` into `~/.local/share/Steam/compatibilitytools.d/` (or run
   `proton-arm-prep` once). Enable per game under **Properties → Compatibility**.
+- **Adreno 650 compatibility**: Turnip on Adreno 650 does not advertise
+  `storageBuffer8BitAccess`. DXVK 3 builds, including `proton-ge`, fail to
+  create a Direct3D 11 device. Use Steam's `Proton 11.0 (ARM64)`, or use
+  `proton-cachyos` with `PROTON_DXVK_SAREK=1` (DXVK-Sarek).
 - **CPU pinning**: `steam` sources `/usr/lib/steam-arm/steam-env` to pin games
   to SM8250 big cores (`4,5,6,7`, mask `0xf0`).
 
-### FEX emulation
+### Running Windows executables
 
-Run standalone x86_64 binaries or an x86_64 shell via `squashfuse`:
+A Windows `.exe` can run outside Steam through Proton, gamescope, and FEX.
+The example uses a separate prefix and `proton-cachyos` with DXVK-Sarek:
 
 ```bash
-FEX /bin/uname -a
-FEXBash
+mkdir -p "$HOME/.local/share/steam-arm/prefixes/ultrakill"
+export STEAM_COMPAT_CLIENT_INSTALL_PATH="$HOME/.local/share/Steam"
+export STEAM_COMPAT_DATA_PATH="$HOME/.local/share/steam-arm/prefixes/ultrakill"
+cd "$HOME/Documents/ULTRAKILL"
+PROTON_DXVK_SAREK=1 gamescope --backend wayland -W 1280 -H 720 -r 60 -- \
+  /usr/share/steam/compatibilitytools.d/proton-cachyos/proton run ./ULTRAKILL.exe
 ```
+
+Change `-W`, `-H`, and `-r` to the preferred output size and refresh rate.
+The prefix is created on the first launch. Run the command from the Plasma
+Wayland session.
+
+To launch an executable from Steam instead, add it under **Games → Add a
+Non-Steam Game** and select `proton-cachyos` or `Proton 11.0 (ARM64)` under
+**Properties → Compatibility**. For `proton-cachyos` with gamescope, set the
+launch options to:
+
+```text
+PROTON_DXVK_SAREK=1 steam-arm-game-launch gamescope --backend wayland -W 1280 -H 720 -r 60 -- %command%
+```
+
+### Linux amd64 binaries
+
+Run an amd64 Linux executable explicitly with FEX or box64:
+
+```bash
+FEX /path/to/amd64-binary
+box64 /path/to/amd64-binary
+```
+
+`FEX` uses the packaged `fex-rootfs` and `fex-emu`. `FEXBash` opens an
+interactive x86_64 shell. `box64` uses the host libraries and can run simpler
+amd64 binaries without the FEX rootfs.
 
 > **Note:** `proton-arm-guestos.service` (kernel `mount -t squashfs` for
 > `/usr/share/guestos/fex-mesa`) currently fails on `linux-pipa` because
 > `CONFIG_SQUASHFS_ZSTD` is disabled. Standalone `FEX` and `FEXBash` work.
+
+### Automatic binfmt execution
+
+The packages install systemd-binfmt rules:
+
+| Package | Rules |
+|---|---|
+| `fex-emu` | `/usr/lib/binfmt.d/FEX-x86.conf`, `/usr/lib/binfmt.d/FEX-x86_64.conf` |
+| `box64` | `/etc/binfmt.d/box64.conf`, `/etc/binfmt.d/box32.conf` |
+
+With both packages installed, box64 handles direct amd64 ELF execution first.
+The explicit `FEX` and `box64` commands always use the named emulator.
+
+To make FEX handle direct amd64 execution automatically, disable the box64
+rules and restart `systemd-binfmt`:
+
+```bash
+sudo mv /etc/binfmt.d/box64.conf /etc/binfmt.d/box64.conf.disabled
+sudo mv /etc/binfmt.d/box32.conf /etc/binfmt.d/box32.conf.disabled
+sudo systemctl restart systemd-binfmt
+```
+
+No reboot is required. Check the registered handlers with:
+
+```bash
+ls /proc/sys/fs/binfmt_misc
+```
+
+`FEX-x86_64` and `FEX-x86` should be present and `box64` absent. Direct
+execution of an amd64 ELF then uses FEX. A `box64` package upgrade can restore
+its rules; disable them again after an upgrade.
+
+To restore box64 as the automatic handler:
+
+```bash
+sudo mv /etc/binfmt.d/box64.conf.disabled /etc/binfmt.d/box64.conf
+sudo mv /etc/binfmt.d/box32.conf.disabled /etc/binfmt.d/box32.conf
+sudo systemctl restart systemd-binfmt
+```
 
 ### Per-game launch options
 
@@ -228,6 +304,8 @@ steam-arm-game-launch %command%
 
 Reads `/etc/steam-arm/game-tweaks.json` and `/usr/share/proton-arm/fex-profiles.json`
 for FEX profiles (`default`, `fast`, `compatible`), Turnip overrides, and env vars.
+Combine it with the gamescope and `PROTON_DXVK_SAREK=1` options above for
+`proton-cachyos`.
 
 ## Further reading
 
