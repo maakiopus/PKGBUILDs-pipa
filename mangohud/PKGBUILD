@@ -4,7 +4,7 @@
 # dir: makepkg strips local source entries to their basename.
 pkgname=mangohud
 pkgver=0.8.4
-pkgrel=2
+pkgrel=3
 pkgdesc="Vulkan/OpenGL FPS/frametime/CPU/GPU overlay + mangoapp for the gamescope Steam session"
 arch=('aarch64')
 url="https://github.com/flightlessmango/MangoHud"
@@ -22,7 +22,8 @@ source=("git+https://github.com/flightlessmango/MangoHud.git#tag=v${pkgver}"
         '0005-RAM-name.patch'
         '0006-mangoapp-pace-redraw-to-frame-messages.patch'
         '0007-msm-hottest-gpu-zone.patch'
-        '0008-gpu_fdinfo-skip-unreadable-fdinfo.patch')
+        '0008-gpu_fdinfo-skip-unreadable-fdinfo.patch'
+        '0009-mangoapp-set-overlay-size-and-atoms-before-map.patch')
 sha512sums=('SKIP'
             'ea1399634ded9745f0090417d383a7a9ebc60b2f0dadff0ba6ff0eeb80556bc004bce043faba2dc8667c76e5da964ee1ee25e8527895c99d2ad9397614e1e492'
             'a72c259a64d9760244e5d184c935407fa378a2e001c68c3742487da2ee879e9fe7a7c828d1a3d9aaa602e820c36bb0818a25afa393674261e474cce1fec97198'
@@ -31,7 +32,8 @@ sha512sums=('SKIP'
             '7535117cd8dc046746d1a6175c086143d89c4e4687b8686dc96b314e99f2a4ccf17f035ec1a28ff9188b5c9e38f46306b345847f504200b81c2c214a378a867f'
             'c984e2d646096f8cb4bd5a94f1ab7fe283ef00909e0a09273c40904a54955018d9a6860374517ec9f52910e9951a7e2f1eb57f8688f91fe3a1bcc0d2f0c5696b'
             '45a5753f66b9eb3e4306608a147c931820458e7259aebbf71a2fb4daf7515342ec9d2b909c99b72fcd6eccbc7fe16e389c3a41dbc5ba9a5bdddef2bd89441e42'
-            '29b35b3510855a18cfa467b6ded7fe783e6ceeba739f88b7e1ac4579e0e65540a9ebb2345a5b75f8f9a97f753e9bb235aca50aebe4d29303c0e4afb785791db7')
+            '29b35b3510855a18cfa467b6ded7fe783e6ceeba739f88b7e1ac4579e0e65540a9ebb2345a5b75f8f9a97f753e9bb235aca50aebe4d29303c0e4afb785791db7'
+            'c5ead992dc411a8ff7db3daf2030f332c5076e40d0401b15510d40ab28a5f223392b42bd210938636d194f8acd776fe1fa27c6956a78aad5f1650dd50cd94e67')
 
 prepare() {
   cd MangoHud
@@ -39,7 +41,8 @@ prepare() {
   for p in 0001-Qualcomm-GPU-support 0002-GPU-devfreq 0003-Battery-name \
            0004-Qualcomm-battery-power-now 0005-RAM-name \
            0006-mangoapp-pace-redraw-to-frame-messages 0007-msm-hottest-gpu-zone \
-           0008-gpu_fdinfo-skip-unreadable-fdinfo; do
+           0008-gpu_fdinfo-skip-unreadable-fdinfo \
+           0009-mangoapp-set-overlay-size-and-atoms-before-map; do
     echo "  applying ${p}.patch"
     git apply -p1 "${srcdir}/${p}.patch"
   done
