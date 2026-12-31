@@ -1,6 +1,6 @@
 # Maintainer: Hemanth <maaki@duck.com>
 pkgname=proton-ge
-_tag=GE-Proton11-19
+_tag=GE-Proton11-20
 _ver=${_tag#GE-Proton}
 _major=${_ver%%-*}
 pkgver=${_ver//-/.}
@@ -16,7 +16,7 @@ source=("https://github.com/GloriousEggroll/proton-ge-custom/releases/download/$
 	'compatibilitytool.vdf.in'
 	'toolmanifest.vdf'
 	'proton-arm-shim')
-sha512sums=('694e99ec883d267c88fdc01c3eb6b2eb1e0ea3d6ce4dd14411778150f3b6aa532a850ee13374dd6a5f4bd47cb176e69be8f12ea1bc647c576b86810ccf6be131'
+sha512sums=('5a6df6321cefea1a84ed3915bb7862f471b61be0b1fb01246fb8e5797e7c8d8805acc5a0b289546d9166b8b947b8704bec4459a37bc29d871341d2c3b489a0eb'
 	'bfb1616498e5671940f4695684f707de2484f46ae70e428ca4313b5ec408422f6ad39c9e68459d3f209820e5624973b0da4b8b065f3e3fca3b61bbc8428c8ddd'
 	'854b6a725d03286d89002bce81a3571a8ce98f2c49cfb8c68a29da500fadea306bd1f22307ca36113cfdfc3035a8f226c763c620b1b45e87d32c941b04f08628'
 	'0ad956054d174407ee2130613dd646330e2f1f2a3a28b22961ff33084fcf83979647968cb5027996851b3774c804f7befccc7abbcce0a436b588bdce382b118c')
