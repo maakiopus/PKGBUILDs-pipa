@@ -2,7 +2,7 @@
 
 pkgname=steam-game-launch
 pkgver=0.1.0
-pkgrel=2
+pkgrel=3
 pkgdesc="Steam per-game launch-option prefix and standalone proton-run/x86-run launchers"
 arch=('aarch64')
 url="https://github.com/maakiopus/pipa-alarm"
@@ -20,8 +20,8 @@ optdepends=('steam: core-pinning defaults from steam-env'
 source=('steam-arm-game-launch'
         'game-run'
         'MangoHud.conf')
-sha512sums=('37e2b135f1213bd5e0c671756d5bff10d873d25bfcc54cbe834eedb1c59ed82c118adad3b4f2b48ba246fdcf61e5c472afcd0f015fc81f9a833cccd2f543d30d'
-            'a49f71d50055c1e32e0edeba3a4dcfec97e29241b3d63ca01c3859130c2ed4bd287b9c0a6035f7b2817d78027889decfd5134cba2ab99f2dfb22016cfc8fe0d5'
+sha512sums=('8ca573c8b1726e6d563b4dccb36660ce5a94bfbbed3cfffd3320744d30c56295d7b6367fe237305e5395326aa4ed16bffc6d04c235b6bc8fba9a0ec68e4c185c'
+            '324354e3dfbc7006d6e2aea110711d1aa8a7f364e8f1afe53b81f0a03c94ff54c8590605e9dad3858caf464cfa69411fa327a72799387f077fe0b6331a64d974'
             '80e31d17f7a5235381e10e205b4c2ec72cb07b2d9f692fd9d937b834938c3fcb024557ff78ecb825333e2a150a2e34a1855c5edb1b78dd7a189597a3566c9411')
 
 package() {

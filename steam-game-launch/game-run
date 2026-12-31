@@ -239,6 +239,52 @@ def apply_default_mangohud(env: dict[str, str], mangohud: bool) -> dict[str, str
     return {"MANGOHUD_CONFIGFILE": str(default_config)}
 
 
+def big_cpus() -> set[int] | None:
+    if os.uname().machine != "aarch64":
+        return None
+    policies = sorted(pathlib.Path("/sys/devices/system/cpu/cpufreq").glob("policy[0-9]*"),
+                      key=lambda p: int(p.name[6:]))
+    if len(policies) < 2:
+        return None
+    try:
+        little = {int(cpu) for cpu in (policies[0] / "related_cpus").read_text().split()}
+    except (OSError, ValueError):
+        return None
+    cpus = {int(p.name[3:]) for p in pathlib.Path("/sys/devices/system/cpu").glob("cpu[0-9]*")}
+    big = cpus - little
+    return big if big and big != cpus else None
+
+
+def target_cpus() -> set[int] | None:
+    mask = os.environ.get("STEAM_LAUNCH_WRAPPER_AFFINITY_LIST", "").strip()
+    if mask:
+        try:
+            bits = int(mask, 0)
+        except ValueError:
+            bits = 0
+        if bits:
+            return {cpu for cpu in range(bits.bit_length()) if bits & (1 << cpu)}
+    return big_cpus()
+
+
+def pin_to_default_cores() -> set[int] | None:
+    target = target_cpus()
+    if not target:
+        return None
+    try:
+        current = set(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return None
+    pinned = current & target
+    if not pinned or pinned == current:
+        return pinned or None
+    try:
+        os.sched_setaffinity(0, pinned)
+    except OSError:
+        return None
+    return pinned
+
+
 def wrap_command(choice: Choice, inner: list[str], args: argparse.Namespace) -> list[str]:
     if not choice.gamescope:
         if not choice.mangohud:
@@ -399,6 +445,7 @@ def run_mode(prog: str, args: argparse.Namespace, executable: pathlib.Path) -> i
     if args.dry_run:
         print_dry_run(cmd, cwd, shown, prefix)
         return 0
+    pin_to_default_cores()
     if prefix:
         prefix.mkdir(parents=True, exist_ok=True)
         print(f"{prog}: {choice.label()}; prefix {prefix}", file=sys.stderr)

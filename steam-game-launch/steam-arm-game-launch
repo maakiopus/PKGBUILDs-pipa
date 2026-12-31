@@ -136,19 +136,48 @@ def resolve_profile(settings, profiles):
     return profiles["default"]
 
 
+FEX_ENV_KEYS = ("STEAM_COMPAT_FEX_CONFIG", "FEX_APP_CONFIG",
+                "STEAM_FEX_TSOENABLED", "STEAM_FEX_MULTIBLOCK")
+
+
+def fex_env_overrides(settings):
+    raw = settings.get("envVars")
+    if not isinstance(raw, str):
+        return {}
+    try:
+        tokens = shlex.split(raw)
+    except ValueError:
+        return {}
+    values = {}
+    for token in tokens:
+        key, sep, value = token.partition("=")
+        if sep and key in FEX_ENV_KEYS and key not in values:
+            values[key] = value
+    return values
+
+
 def apply_fex(settings, game_id, profiles, tool):
     profile = resolve_profile(settings, profiles)
     # Valve's FEX compat tool (x86 tools, native x86 games) only reads this string; Steam exports
-    # it empty, so empty counts as unset. "default" equals Valve's own defaults: nothing to say.
+    # it empty, so empty counts as unset.
     steam = str(profile.get("steam", "") or "")
-    if steam and profile is not profiles["default"] and not os.environ.get("STEAM_COMPAT_FEX_CONFIG"):
+    tweaks = fex_env_overrides(settings)
+    existing_compat = bool(os.environ.get("STEAM_COMPAT_FEX_CONFIG") or tweaks.get("STEAM_COMPAT_FEX_CONFIG"))
+    existing_app = bool(os.environ.get("FEX_APP_CONFIG") or tweaks.get("FEX_APP_CONFIG"))
+    tso_env = os.environ.get("STEAM_FEX_TSOENABLED") or tweaks.get("STEAM_FEX_TSOENABLED", "")
+    mb_env = os.environ.get("STEAM_FEX_MULTIBLOCK") or tweaks.get("STEAM_FEX_MULTIBLOCK", "")
+    if steam and not existing_compat and not tso_env and not mb_env:
         os.environ["STEAM_COMPAT_FEX_CONFIG"] = steam
-    if not is_arm(tool):
+    if not is_arm(tool) or existing_app or existing_compat:
         return
     with BASE_FEX_CONFIG.open(encoding="utf-8") as f:
         config = json.load(f)
     allowed = set().union(*(p["config"].keys() for p in profiles.values()))
     config.setdefault("Config", {}).update({k: v for k, v in profile["config"].items() if k in allowed})
+    if tso_env in ("0", "1"):
+        config["Config"]["TSOEnabled"] = tso_env
+    if mb_env in ("0", "1"):
+        config["Config"]["Multiblock"] = mb_env
 
     config_dir = cache_dir("steam-arm-fex")
     config_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -282,6 +311,47 @@ def pin_defaults():
     return {k: v for k, _, v in pairs if k in PIN_KEYS}
 
 
+def big_cpus():
+    if os.uname().machine != "aarch64":
+        return None
+    policies = sorted(pathlib.Path("/sys/devices/system/cpu/cpufreq").glob("policy[0-9]*"),
+                      key=lambda p: int(p.name[6:]))
+    if len(policies) < 2:
+        return None
+    try:
+        little = {int(cpu) for cpu in (policies[0] / "related_cpus").read_text().split()}
+    except (OSError, ValueError):
+        return None
+    cpus = {int(p.name[3:]) for p in pathlib.Path("/sys/devices/system/cpu").glob("cpu[0-9]*")}
+    big = cpus - little
+    return big if big and big != cpus else None
+
+
+def target_cpus():
+    mask = os.environ.get("STEAM_LAUNCH_WRAPPER_AFFINITY_LIST", "").strip()
+    if mask:
+        try:
+            bits = int(mask, 0)
+        except ValueError:
+            bits = 0
+        if bits:
+            return {cpu for cpu in range(bits.bit_length()) if bits & (1 << cpu)}
+    return big_cpus()
+
+
+def apply_affinity():
+    target = target_cpus()
+    if not target:
+        return
+    try:
+        current = set(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return
+    pinned = current & target
+    if pinned and pinned != current:
+        os.sched_setaffinity(0, pinned)
+
+
 def apply_env_vars(settings):
     # shlex so quoted values with spaces survive. Launch options win: only unset keys are filled,
     # plus our own pin defaults, and the first of a repeated key counts.
@@ -381,6 +451,7 @@ def main():
                  lambda: apply_env_vars(settings),
                  lambda: apply_keep_compressed(settings, tool),
                  lambda: apply_prime_first(settings),
+                 lambda: apply_affinity(),
                  lambda: apply_xalia(settings),
                  lambda: apply_game_modes(settings),
                  lambda: heal_arm_prefix(tool)):
