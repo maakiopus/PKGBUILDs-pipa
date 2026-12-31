@@ -238,7 +238,7 @@ def resolve_prefix(prefix_arg: str | None, executable: pathlib.Path) -> pathlib.
     if prefix_arg:
         if prefix_arg.startswith(("/", "~")):
             return pathlib.Path(prefix_arg).expanduser()
-        if not re.fullmatch(r"[A-Za-z0-9._-]+", prefix_arg):
+        if prefix_arg in (".", "..") or not re.fullmatch(r"[A-Za-z0-9._-]+", prefix_arg):
             raise UserError("--prefix must be a name (letters, digits, ._-) or an absolute path")
         name = prefix_arg
     else:
@@ -352,9 +352,6 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
 
 
 def main(argv: Sequence[str]) -> int:
-    if not argv:
-        parse_args(["--help"])
-        return 2
     args = parse_args(argv)
     executable = pathlib.Path(args.executable).expanduser().resolve()
     if not executable.is_file():
