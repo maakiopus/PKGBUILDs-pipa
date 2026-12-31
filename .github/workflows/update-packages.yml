@@ -5,6 +5,9 @@ on:
     branches: [main]
     paths:
       - '*/PKGBUILD'
+      - '.github/workflows/update-packages.yml'
+      - 'scripts/build-packages.sh'
+      - 'scripts/pipa-alarm.gpg'
       - 'libcamera/*.patch'
       - 'pipa-camera/*.yaml'
       - 'pipa-camera/*.rules'
@@ -173,6 +176,11 @@ jobs:
               cp -a "$OUT_DIR/$REPO_NAME.$ext" "$REPO_DIR"/
             fi
           done
+          install -m644 "$OUT_DIR/pipa-alarm.gpg" "$REPO_DIR/pipa-alarm.gpg"
+          cmp -s "$SRC_DIR/scripts/pipa-alarm.gpg" "$REPO_DIR/pipa-alarm.gpg" || {
+            echo "::error::published pipa-alarm.gpg does not match scripts/pipa-alarm.gpg"
+            exit 1
+          }
           if [[ ! -s "$OUT_DIR/.build-failures" ]]; then
             printf '%s\n' "$GITHUB_SHA" > "$REPO_DIR/published-sha"
           fi
@@ -186,7 +194,8 @@ jobs:
             \( -name '*.pkg.tar.xz' -o -name '*.pkg.tar.xz.sig' -o -name "$REPO_NAME.db.tar.gz" \
                -o -name "$REPO_NAME.db.tar.gz.sig" \
                -o -name "$REPO_NAME.files.tar.gz" \
-               -o -name "$REPO_NAME.files.tar.gz.sig" \) -print0 |
+               -o -name "$REPO_NAME.files.tar.gz.sig" \
+               -o -name 'pipa-alarm.gpg' \) -print0 |
             while IFS= read -r -d '' f; do
               cp -a "$f" "$OUT_DIR/upload/$(basename "$f" | tr ':' '_')"
             done
