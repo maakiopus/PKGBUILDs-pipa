@@ -2,19 +2,27 @@
 
 pkgname=steam-game-launch
 pkgver=0.1.0
-pkgrel=1
-pkgdesc="Per-game Steam launch-option prefix: FEX profile, CPU pin, Turnip and prefix tweaks"
+pkgrel=2
+pkgdesc="Steam per-game launch-option prefix and pipa-game-run standalone launcher"
 arch=('aarch64')
 url="https://github.com/maakiopus/pipa-alarm"
 license=('GPL-2.0-or-later')
 depends=('python')
 optdepends=('steam: core-pinning defaults from steam-env'
             'proton-arm: FEX profile contract and ARM Proton tool'
+            'proton-cachyos: Windows games through Proton-CachyOS with DXVK-Sarek'
             'fex-emu: FEX x86 emulation'
+            'fex-rootfs: x86 rootfs for FEX'
+            'box64: box64 x86_64 emulation'
+            'gamescope: nested gamescope Wayland session'
+            'mangohud: MangoHud overlay and gamescope --mangoapp'
             'turnip: ARM Vulkan driver for Adreno')
-source=('steam-arm-game-launch')
-sha512sums=('37e2b135f1213bd5e0c671756d5bff10d873d25bfcc54cbe834eedb1c59ed82c118adad3b4f2b48ba246fdcf61e5c472afcd0f015fc81f9a833cccd2f543d30d')
+source=('steam-arm-game-launch'
+        'pipa-game-run')
+sha512sums=('37e2b135f1213bd5e0c671756d5bff10d873d25bfcc54cbe834eedb1c59ed82c118adad3b4f2b48ba246fdcf61e5c472afcd0f015fc81f9a833cccd2f543d30d'
+            '011584d851c91ca41dcd9e5389d126e11f3c7e4e6dd13a7ac09bec7cf38a383f601de73cdb491de54680a00f5d0aac1657c6d1d49367b7875e2f35da55d0750e')
 
 package() {
   install -Dm755 "${srcdir}/steam-arm-game-launch" "${pkgdir}/usr/bin/steam-arm-game-launch"
+  install -Dm755 "${srcdir}/pipa-game-run" "${pkgdir}/usr/bin/pipa-game-run"
 }

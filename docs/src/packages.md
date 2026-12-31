@@ -67,8 +67,8 @@ any other third-party source: it can change the system.
 - `widevine`, `box64`, `mangohud`, `mangohud-git`, `llvm-mingw`
 - `mesa-pipa`, `turnip-pipa`, `gamescope`: GPU drivers and SteamOS session compositor
 - `fex-emu`, `fex-rootfs`: FEX x86/x86-64 emulator and x86_64 Arch rootfs
-- `steam`, `steam-game-launch`: native ARM64 Steam client installer/launcher and
-  per-game launch wrapper
+- `steam`, `steam-game-launch`: native ARM64 Steam client installer/launcher,
+  per-game launch wrapper, and standalone `pipa-game-run` launcher
 - `proton-ge-dxvk2`, `proton-cachyos`, `proton-arm`: ARM64 Proton compatibility
   tools and ARM Proton plumbing (`proton-ge-dxvk2` uses DXVK 2.7.1 for Adreno 650)
 
