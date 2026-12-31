@@ -42,11 +42,13 @@ jobs:
           chown -R builder:builder "$GITHUB_WORKSPACE"
           runuser -u builder -- env PKGDEST="$GITHUB_WORKSPACE/pkgs" HOME=/home/builder \
             bash -c "cd '$GITHUB_WORKSPACE/uboot-pipa' && makepkg --noconfirm --cleanbuild"
-          ls -lh "$GITHUB_WORKSPACE"/pkgs/*.pkg.tar.zst
+          find "$GITHUB_WORKSPACE/uboot-pipa" "$GITHUB_WORKSPACE/pkgs" \
+            -maxdepth 2 -name '*.pkg.tar.*' -exec cp -a {} "$GITHUB_WORKSPACE/pkgs/" \;
+          ls -lh "$GITHUB_WORKSPACE"/pkgs/*.pkg.tar.*
 
       - name: Upload package
         uses: actions/upload-artifact@v4
         with:
           name: uboot-pipa-${{ github.run_number }}
-          path: ${{ github.workspace }}/pkgs/*.pkg.tar.zst
+          path: ${{ github.workspace }}/pkgs/*.pkg.tar.*
           if-no-files-found: error
