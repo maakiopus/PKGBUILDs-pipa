@@ -217,12 +217,12 @@ A Windows `.exe` can run outside Steam through Proton, gamescope, and FEX.
 The example uses a separate prefix and `proton-cachyos` with DXVK-Sarek:
 
 ```bash
-mkdir -p "$HOME/.local/share/steam-arm/prefixes/ultrakill"
+mkdir -p "$HOME/.local/share/steam-arm/prefixes/example"
 export STEAM_COMPAT_CLIENT_INSTALL_PATH="$HOME/.local/share/Steam"
-export STEAM_COMPAT_DATA_PATH="$HOME/.local/share/steam-arm/prefixes/ultrakill"
-cd "$HOME/Documents/ULTRAKILL"
+export STEAM_COMPAT_DATA_PATH="$HOME/.local/share/steam-arm/prefixes/example"
+cd "$HOME/Documents/example"
 PROTON_DXVK_SAREK=1 gamescope --backend wayland -W 1280 -H 720 -r 60 -- \
-  /usr/share/steam/compatibilitytools.d/proton-cachyos/proton run ./ULTRAKILL.exe
+  /usr/share/steam/compatibilitytools.d/proton-cachyos/proton run ./executable.exe
 ```
 
 Change `-W`, `-H`, and `-r` to the preferred output size and refresh rate.
