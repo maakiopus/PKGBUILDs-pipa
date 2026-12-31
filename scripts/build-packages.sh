@@ -577,6 +577,10 @@ if [[ -n "${REPO_SIGN_KEY:-}" ]]; then
     done
 fi
 
+# Stage the public key beside the repo db. Deployment rsyncs REPO_DIR with
+# --delete, so clients can fetch /repo/pipa-alarm.gpg only if it is staged.
+install -m644 "$SRC_DIR/scripts/pipa-alarm.gpg" "$OUT_DIR/pipa-alarm.gpg"
+
 # ---------------------------------------------------------------------------
 # Refresh the pacman database from the staged artifacts.
 # ---------------------------------------------------------------------------
