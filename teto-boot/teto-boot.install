@@ -1,5 +1,6 @@
 post_install() {
 	_teto_boot_cfg
+	_teto_offer_switch
 }
 
 post_upgrade() {
@@ -15,4 +16,55 @@ _teto_boot_cfg() {
 		cp /usr/share/teto-boot/teto.cfg /boot/teto/teto.cfg
 		echo "Created /boot/teto/teto.cfg"
 	fi
+}
+
+_teto_set_autoflash_teto() {
+	local autoflash=/boot/.autoflash tmp line
+	mkdir -p /boot || return 1
+	tmp="$(mktemp "${autoflash}.XXXXXX")" || return 1
+	if [[ -f "$autoflash" ]]; then
+		while IFS= read -r line || [[ -n "$line" ]]; do
+			case "$line" in
+				bootloader=*|slot=*)
+					;;
+				''|'#'*|kernel=*)
+					printf '%s\n' "$line" >> "$tmp"
+					;;
+				*)
+					;;
+			esac
+		done < "$autoflash"
+	fi
+	printf 'bootloader=teto\n' >> "$tmp"
+	chmod 0644 "$tmp" 2>/dev/null || true
+	mv -f "$tmp" "$autoflash"
+}
+
+_teto_offer_switch() {
+	local autoflash=/boot/.autoflash marker=/boot/.external-bootloader reply
+	if [[ -e "$marker" ]]; then
+		return 0
+	fi
+	if [[ -f "$autoflash" ]] && grep -q '^[[:space:]]*bootloader=teto[[:space:]]*$' "$autoflash" 2>/dev/null; then
+		return 0
+	fi
+	{ : < /dev/tty; } 2>/dev/null || return 0
+	printf '\nSwitch bootloader management to teto-boot? [Y/n] ' > /dev/tty
+	read -r reply < /dev/tty || reply=""
+	case "$reply" in
+		[nN]*)
+			return 0
+			;;
+	esac
+	if [[ -x /usr/bin/pipa-boot-update ]]; then
+		if ! /usr/bin/pipa-boot-update --bootloader teto; then
+			printf 'Warning: failed to switch bootloader management to teto-boot.\n' > /dev/tty
+			return 0
+		fi
+	elif ! _teto_set_autoflash_teto; then
+		printf 'Warning: failed to update %s.\n' "$autoflash" > /dev/tty
+		return 0
+	fi
+	printf 'Bootloader management now uses teto-boot.\n' > /dev/tty
+	printf 'Flash the teto image to boot_b with: sudo teto-flash-bootloader\n' > /dev/tty
 }

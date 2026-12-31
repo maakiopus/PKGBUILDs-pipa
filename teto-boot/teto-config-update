@@ -5,7 +5,7 @@
 #                dtbs/qcom/sm8250-xiaomi-pipa.dtb}
 # Config:        /boot/teto/teto.cfg
 # Test overrides: PIPA_BOOT_ROOT, PIPA_TETO_CFG, PIPA_TETO_TEMPLATE,
-#                 PIPA_AUTOFLASH_FILE
+#                 PIPA_AUTOFLASH_FILE, PIPA_EXTERNAL_MARKER
 
 set -uo pipefail
 export LC_ALL=C
@@ -56,6 +56,7 @@ Keep /boot/teto/teto.cfg entries in sync with installed kernels under /boot.
 Without --default, an interactive terminal is asked which kernel should be
 the default boot entry. Non-interactive runs keep a custom default (such as
 android) or follow the current primary kernel.
+/boot/.external-bootloader disables bootloader management.
 
 Options:
   -d, --default KERNEL   Make KERNEL (or an existing teto entry id) the
@@ -190,6 +191,7 @@ if [[ -n "$AUTOFLASH_OPT" ]]; then
 else
     AUTOFLASH_FILE="$BOOT_ROOT/.autoflash"
 fi
+EXTERNAL_MARKER="${PIPA_EXTERNAL_MARKER:-$BOOT_ROOT/.external-bootloader}"
 
 can_prompt() {
     (( NO_PROMPT == 0 )) || return 1
@@ -288,6 +290,102 @@ discover_kernels() {
     printf '%s\n' "${out[@]}" | sort
 }
 
+autoflash_config_error() {
+    local raw line key val error="" seen_bootloader=0 seen_slot=0 seen_kernel=0
+    [[ -e "$AUTOFLASH_FILE" ]] || return 0
+    if [[ ! -r "$AUTOFLASH_FILE" ]]; then
+        printf 'cannot read %s' "$AUTOFLASH_FILE"
+        return 0
+    fi
+    while IFS= read -r raw || [[ -n "$raw" ]]; do
+        line="${raw%$'\r'}"
+        line="${line#"${line%%[![:space:]]*}"}"
+        line="${line%"${line##*[![:space:]]}"}"
+        [[ -z "$line" || "$line" == \#* ]] && continue
+        if [[ "$line" == *=* ]]; then
+            key="${line%%=*}"
+            val="${line#*=}"
+            key="${key#"${key%%[![:space:]]*}"}"
+            key="${key%"${key##*[![:space:]]}"}"
+            val="${val#"${val%%[![:space:]]*}"}"
+            val="${val%"${val##*[![:space:]]}"}"
+            case "$key" in
+                kernel)
+                    if (( seen_kernel )); then error="${error:+$error; }duplicate kernel= setting"; fi
+                    seen_kernel=1
+                    if [[ -z "$val" ]]; then
+                        error="${error:+$error; }kernel= requires a kernel name"
+                    elif [[ "$val" =~ [[:space:]] ]]; then
+                        error="${error:+$error; }invalid kernel name '$val'"
+                    fi
+                    ;;
+                bootloader)
+                    if (( seen_bootloader )); then error="${error:+$error; }duplicate bootloader= setting"; fi
+                    seen_bootloader=1
+                    if [[ -z "$val" ]]; then
+                        error="${error:+$error; }bootloader= requires teto or uboot"
+                    elif [[ "$val" != teto && "$val" != uboot ]]; then
+                        error="${error:+$error; }unknown bootloader '$val' (expected teto or uboot)"
+                    fi
+                    ;;
+                slot)
+                    if (( seen_slot )); then error="${error:+$error; }duplicate slot= setting"; fi
+                    seen_slot=1
+                    val="${val#_}"
+                    if [[ "$val" != a && "$val" != b ]]; then
+                        error="${error:+$error; }invalid slot value (expected a or b)"
+                    fi
+                    ;;
+                '')
+                    error="${error:+$error; }malformed line '$line'"
+                    ;;
+                *)
+                    error="${error:+$error; }unknown setting '$key'"
+                    ;;
+            esac
+        else
+            case "$line" in
+                a|b|_a|_b)
+                    if (( seen_slot )); then error="${error:+$error; }duplicate slot setting"; fi
+                    seen_slot=1
+                    ;;
+                *)
+                    if [[ ! "$line" =~ ^[A-Za-z0-9._-]+$ ]]; then
+                        error="${error:+$error; }malformed line '$line'"
+                    fi
+                    ;;
+            esac
+        fi
+    done < "$AUTOFLASH_FILE"
+    if (( seen_bootloader && seen_slot )); then
+        error="${error:+$error; }bootloader= cannot be combined with slot="
+    fi
+    printf '%s' "$error"
+}
+
+autoflash_bootloader() {
+    local line value=""
+    [[ -f "$AUTOFLASH_FILE" ]] || return 0
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line%$'\r'}"
+        line="${line#"${line%%[![:space:]]*}"}"
+        line="${line%"${line##*[![:space:]]}"}"
+        case "$line" in
+            bootloader=*)
+                value="${line#bootloader=}"
+                value="${value//[[:space:]]/}"
+                ;;
+        esac
+    done < "$AUTOFLASH_FILE"
+    case "$value" in
+        ''|teto|uboot) printf '%s\n' "$value" ;;
+        *)
+            printf 'unknown bootloader '\''%s'\'' in %s (expected teto or uboot)\n' "$value" "$AUTOFLASH_FILE" >&2
+            return 1
+            ;;
+    esac
+}
+
 autoflash_kernel() {
     local line kernel_val=""
     [[ -f "$AUTOFLASH_FILE" ]] || return 1
@@ -301,10 +399,12 @@ autoflash_kernel() {
                 kernel_val="${line#kernel=}"
                 kernel_val="${kernel_val//[[:space:]]/}"
                 ;;
-            slot=*|a|b|_a|_b)
+            bootloader=*|slot=*|a|b|_a|_b)
+                ;;
+            *=*|'')
                 ;;
             *)
-                kernel_val="${line//[[:space:]]/}"
+                [[ "$line" =~ ^[A-Za-z0-9._-]+$ ]] && kernel_val="$line"
                 ;;
         esac
     done < "$AUTOFLASH_FILE"
@@ -535,7 +635,7 @@ write_autoflash_kernel() {
                         has_kernel=1
                     fi
                     ;;
-                ''|'#'*|slot=*|a|b|_a|_b)
+                ''|'#'*|slot=*|a|b|_a|_b|bootloader=*)
                     lines+=("$line")
                     ;;
                 *)
@@ -868,6 +968,24 @@ sync_teto_cfg() {
 }
 
 main() {
+    if [[ -e "$EXTERNAL_MARKER" ]]; then
+        log "Warning: $EXTERNAL_MARKER exists; bootloader management is disabled."
+        log "Teto configuration was left untouched."
+        log "Update the external bootloader manually, or remove $EXTERNAL_MARKER to re-enable management."
+        return 0
+    fi
+    local bootloader error
+    error="$(autoflash_config_error)"
+    if [[ -n "$error" ]]; then
+        log "Error: invalid $AUTOFLASH_FILE: $error"
+        log "Warning: teto configuration and .autoflash were left untouched; fix the file or repair it with sudo pipa-boot-update."
+        return 0
+    fi
+    bootloader="$(autoflash_bootloader)" || return 0
+    if [[ "$bootloader" == uboot ]]; then
+        log "Warning: $AUTOFLASH_FILE sets bootloader=uboot; teto configuration was left untouched."
+        return 0
+    fi
     mapfile -t ALL_KERNELS < <(discover_kernels)
     if (( ${#ALL_KERNELS[@]} == 0 )); then
         if legacy="$(legacy_kernel_id)"; then
