@@ -214,12 +214,10 @@ FEX /path/to/amd64-binary
 box64 /path/to/amd64-binary
 ```
 
-`FEX` uses `fex-rootfs` and `fex-emu`; `FEXBash` opens an x86_64 shell. `box64`
-uses host libraries and can run simpler binaries without the FEX rootfs.
-
-> **Note:** `proton-arm-guestos.service` (squashfs mount for
-> `/usr/share/guestos/fex-mesa`) fails on `linux-pipa` because
-> `CONFIG_SQUASHFS_ZSTD` is disabled. Standalone `FEX` and `FEXBash` work.
+`FEX` uses `fex-rootfs` and `fex-emu`; `proton-arm-guestos.service` mounts
+the rootfs at `/usr/share/guestos/fex-mesa` for Steam's FEX compatibility
+tool. `FEXBash` opens an x86_64 shell. `box64` uses host libraries and can run
+simpler binaries without the FEX rootfs.
 
 ### Configuring binfmt to auto translate x86_64 binaries
 
