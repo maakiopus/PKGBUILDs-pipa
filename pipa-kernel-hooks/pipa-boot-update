@@ -53,7 +53,7 @@ trap cleanup EXIT
 
 usage() {
     cat <<'EOF'
-Usage: flashkernel.sh [--kernel KERNEL]
+Usage: pipa-boot-update [--kernel KERNEL]
 
 Build the pipa boot image from an installed kernel and flash it when
 /boot/.autoflash enables a slot, or update /boot/teto/teto.cfg when teto is
@@ -264,7 +264,7 @@ choose_kernel() {
         done
         log "No terminal is available (for example, a pacman hook without a TTY); keeping current primary '$primary'."
         log "To choose another kernel, run one of:"
-        log "  sudo flashkernel.sh --kernel <name>"
+        log "  sudo pipa-boot-update --kernel <name>"
         log "  sudo teto-config-update --default <name>"
         return 0
     fi
@@ -277,7 +277,7 @@ choose_kernel() {
         log "Why: teto-boot needs one kernel as its default boot entry."
         log "teto-boot is active, so boot.img is not flashed; boot_a/boot_b stay untouched."
     else
-        log "Why: flashkernel builds boot.img from one kernel and records it as the default."
+        log "Why: pipa-boot-update builds boot.img from one kernel and records it as the default."
     fi
     if (( TETO_ACTIVE )) || teto_present; then
         log "Other kernels stay available in the teto boot menu."
@@ -475,7 +475,7 @@ flash_boot_img() {
     if [[ "$AUTOFLASH_ENABLED" -eq 0 ]]; then
         if ! can_prompt; then
             log "Automatic flashing skipped; no slot configured in $AUTOFLASH_FILE."
-            log "To flash the boot image to the active slot, run: sudo /usr/bin/flashkernel.sh"
+            log "To flash the boot image to the active slot, run: sudo /usr/bin/pipa-boot-update"
             log "To enable automatic flashing, add 'slot=a' or 'slot=b' to $AUTOFLASH_FILE."
             return 0
         fi

@@ -2,7 +2,7 @@
 # The staged pipa-alarm repo is added by scripts/lib/common.sh before this list
 # is used; dependencies are pulled in automatically by pacman.
 
-# Kernel and firmware (flashkernel.sh hooks are stripped, so nothing is flashed)
+# Kernel and firmware (pipa-boot-update hooks are stripped, so nothing is flashed)
 # linux-pipa is the tested 7.4 kernel with the pipa patch series.
 linux-pipa
 linux-firmware-pipa-adreno

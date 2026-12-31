@@ -32,7 +32,7 @@ each kernel with its version and `[current primary]` / `[running]` markers,
 and accepts a number, kernel name, or teto entry id.
 
 ```bash
-sudo /usr/bin/flashkernel.sh --kernel linux-pipa-dev
+sudo /usr/bin/pipa-boot-update --kernel linux-pipa-dev
 ```
 
 `--kernel` (or `-k`) skips the prompt and both builds/flashes that kernel and
@@ -77,14 +77,14 @@ format on the next hook run.
 To flash `boot.img` when auto flashing is off:
 
 ```bash
-sudo /usr/bin/flashkernel.sh
+sudo /usr/bin/pipa-boot-update
 ```
 
 ## teto boot menu
 
 `teto-boot` is optional. When installed, it ships the separate
 `/usr/bin/teto-config-update` helper, which keeps `/boot/teto/teto.cfg` in
-sync with `/boot/<kernel>/`; `flashkernel.sh` calls it after kernel changes.
+sync with `/boot/<kernel>/`; `pipa-boot-update` calls it after kernel changes.
 
 Run it manually to choose the default boot entry:
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Test suite for pipa-kernel-hooks/flashkernel.sh.
+# Test suite for pipa-kernel-hooks/pipa-boot-update.
 # Uses a fake /boot tree and stubbed boot tools; never touches a real device.
 #
 # Usage: bash pipa-kernel-hooks/tests/run-tests.sh
@@ -7,11 +7,11 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-SCRIPT="$REPO_ROOT/pipa-kernel-hooks/flashkernel.sh"
+SCRIPT="$REPO_ROOT/pipa-kernel-hooks/pipa-boot-update"
 TETO_SCRIPT="$REPO_ROOT/teto-boot/teto-config-update"
 TEMPLATE="$REPO_ROOT/teto-boot/teto.cfg"
 export PIPA_TETO_CONFIG_UPDATE="$TETO_SCRIPT"
-TMP="$(mktemp -d "${TMPDIR:-/tmp/opencode}/flashkernel-test.XXXXXX")"
+TMP="$(mktemp -d "${TMPDIR:-/tmp/opencode}/pipa-boot-update-test.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 
 BOOT="$TMP/boot"
@@ -840,7 +840,7 @@ fi
 # 40. --help documents the kernel flag and teto helper does too.
 bash "$SCRIPT" --help > "$TMP/flash-help.out"
 bash "$TETO_SCRIPT" --help > "$TMP/teto-help.out"
-assert_contains 'flashkernel help: --kernel' "$TMP/flash-help.out" '--kernel KERNEL'
+assert_contains 'pipa-boot-update help: --kernel' "$TMP/flash-help.out" '--kernel KERNEL'
 assert_contains 'teto helper help: --default' "$TMP/teto-help.out" '--default KERNEL'
 
 # 41. Non-interactive pacman hook output explains what happened and how to change it.
@@ -852,7 +852,7 @@ run_hook >"$TMP/noninteractive.out" 2>&1
 assert_contains 'noninteractive: kernel list' "$TMP/noninteractive.out" 'Multiple kernels are installed:'
 assert_contains 'noninteractive: version' "$TMP/noninteractive.out" '7.4.0-9-pipa'
 assert_contains 'noninteractive: no tty reason' "$TMP/noninteractive.out" 'No terminal is available'
-assert_contains 'noninteractive: flashkernel hint' "$TMP/noninteractive.out" 'sudo flashkernel.sh --kernel <name>'
+assert_contains 'noninteractive: pipa-boot-update hint' "$TMP/noninteractive.out" 'sudo pipa-boot-update --kernel <name>'
 assert_contains 'noninteractive: teto hint' "$TMP/noninteractive.out" 'sudo teto-config-update --default <name>'
 
 # 42. Global settings after the last managed entry are preserved.
@@ -969,7 +969,7 @@ else
     assert_contains 'empty --default=: error' "$TMP/empty-default.out" 'non-empty kernel or entry id'
 fi
 
-# 47. Helper resolves conflicting .autoflash kernel=/legacy lines like flashkernel.
+# 47. Helper resolves conflicting .autoflash kernel=/legacy lines like pipa-boot-update.
 reset_state
 make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
 make_kernel linux-pipa-dev 7.4.0-10-pipa-dev pipa-dev

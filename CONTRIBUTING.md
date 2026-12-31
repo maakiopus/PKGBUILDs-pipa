@@ -54,7 +54,7 @@ Also:
 - `update-firefox.yml` bumps Firefox daily.
 
 Images are built without mounts or chroots. Pacman hooks are stripped from the staged rootfs so
-`flashkernel.sh` cannot flash a host device during image generation. Flash `boot.img` and the rootfs
+`pipa-boot-update` cannot flash a host device during image generation. Flash `boot.img` and the rootfs
 to their own partitions; do not flash the combined image over a running device.
 
 ## Commit conventions

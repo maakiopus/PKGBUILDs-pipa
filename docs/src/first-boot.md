@@ -118,7 +118,7 @@ boot menu for choosing Android or Linux. Skip this step for single-boot installs
    > corrupted the GPT; do not use it for this step.
 
 After the first Linux boot through teto, `/proc/cmdline` contains
-`bootloader=teto`. Do not run `flashkernel.sh` after flashing teto but before
+`bootloader=teto`. Do not run `pipa-boot-update` after flashing teto but before
 that first reboot through its menu.
 
 ## 7. Create a user

@@ -50,7 +50,7 @@ any other third-party source: it can change the system.
   nuvolta, novatek, hexagonfs, slpi and venus
 - `device-xiaomi-pipa`: device configuration (ALSA UCM, wireplumber, udev
   rules, sensor services)
-- `pipa-kernel-hooks`: pacman hook and `flashkernel.sh`. See
+- `pipa-kernel-hooks`: pacman hook and `pipa-boot-update`. See
   [Kernel and boot configuration](boot.md).
 - `teto-boot`: optional teto boot menu for `boot_b` and `teto-config-update` helper
 - `mkbootimg-pipa`, `qbootctl`: boot image and slot utilities
