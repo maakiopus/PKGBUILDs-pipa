@@ -43,6 +43,8 @@ AUTOFLASH_KERNEL_SEEN=0
 AUTOFLASH_BOOTLOADER_SEEN=0
 AUTOFLASH_SLOT_SEEN=0
 REPAIRED=0
+AUTOFLASH_SNAPSHOT=""
+AUTOFLASH_SNAPSHOT_EXISTED=0
 FILE_ROOT=""
 FLAT_LAYOUT=0
 SET_PRIMARY=0
@@ -73,7 +75,11 @@ warn_external_bootloader() {
 }
 
 cleanup() {
-    local f
+    local status=$? f
+    if (( status != 0 )) && [[ -n "$AUTOFLASH_SNAPSHOT" ]] && \
+        declare -F restore_autoflash_snapshot >/dev/null; then
+        restore_autoflash_snapshot
+    fi
     for f in "${CLEANUP_FILES[@]}"; do
         rm -f "$f"
     done
@@ -167,6 +173,22 @@ read_answer() {
     fi
     [[ -n "$answer" ]] || answer="$default"
     printf '%s\n' "$answer"
+}
+
+confirm_default_yes() {
+    local prompt="$1" answer=""
+    if [[ -t 0 ]]; then
+        read -rp "$prompt" answer || return 1
+    else
+        exec 3<>/dev/tty 2>/dev/null || return 1
+        if ! read -rp "$prompt" answer <&3; then
+            exec 3<&-
+            return 1
+        fi
+        exec 3<&-
+    fi
+    [[ -n "$answer" ]] || answer=Y
+    [[ "$answer" =~ ^[Yy]$ ]]
 }
 
 in_array() {
@@ -510,6 +532,9 @@ write_autoflash_primary() {
     mkdir -p "$BOOT_ROOT"
     if [[ -f "$AUTOFLASH_FILE" ]]; then
         while IFS= read -r line || [[ -n "$line" ]]; do
+            line="${line%$'\r'}"
+            line="${line#"${line%%[![:space:]]*}"}"
+            line="${line%"${line##*[![:space:]]}"}"
             # Replace the old kernel marker and drop bare kernel names so they
             # cannot override the new primary on the next parse.
             [[ "$line" == kernel=* ]] && continue
@@ -544,6 +569,9 @@ migrate_autoflash() {
     [[ -f "$AUTOFLASH_FILE" ]] || return 0
     local kernel="$1" tmp line lines=() has_kernel=0 has_slot=0
     while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line%$'\r'}"
+        line="${line#"${line%%[![:space:]]*}"}"
+        line="${line%"${line##*[![:space:]]}"}"
         case "$line" in
             kernel=*)
                 has_kernel=1
@@ -813,8 +841,34 @@ flash_boot_img() {
     log "Flashed '$SELECTED_KERNEL' to $device"
 }
 
+snapshot_autoflash() {
+    [[ -z "$AUTOFLASH_SNAPSHOT" ]] || return 0
+    local tmp
+    tmp="$(mktemp "${AUTOFLASH_FILE}.backup.XXXXXX")" || die "cannot snapshot $AUTOFLASH_FILE"
+    AUTOFLASH_SNAPSHOT="$tmp"
+    CLEANUP_FILES+=("$AUTOFLASH_SNAPSHOT")
+    if [[ -f "$AUTOFLASH_FILE" ]]; then
+        cp -a "$AUTOFLASH_FILE" "$AUTOFLASH_SNAPSHOT" || die "cannot snapshot $AUTOFLASH_FILE"
+        AUTOFLASH_SNAPSHOT_EXISTED=1
+    else
+        : > "$AUTOFLASH_SNAPSHOT" || die "cannot snapshot $AUTOFLASH_FILE"
+        AUTOFLASH_SNAPSHOT_EXISTED=0
+    fi
+}
+
+restore_autoflash_snapshot() {
+    [[ -n "$AUTOFLASH_SNAPSHOT" ]] || return 0
+    if (( AUTOFLASH_SNAPSHOT_EXISTED )); then
+        cp -a "$AUTOFLASH_SNAPSHOT" "$AUTOFLASH_FILE" 2>/dev/null || true
+    else
+        rm -f "$AUTOFLASH_FILE"
+    fi
+    log "Restored previous $AUTOFLASH_FILE after failed bootloader switch."
+}
+
 write_autoflash_state() {
     local bootloader="$1" kernel="$2" slot="$3" tmp raw line trimmed
+    snapshot_autoflash
     mkdir -p "$(dirname "$AUTOFLASH_FILE")" || die "cannot create directory for $AUTOFLASH_FILE"
     tmp="$(mktemp "${AUTOFLASH_FILE}.XXXXXX")" || die "cannot create temp file for $AUTOFLASH_FILE"
     CLEANUP_FILES+=("$tmp")
@@ -906,10 +960,9 @@ choose_slot_interactively() {
 }
 
 repair_autoflash_interactively() {
-    local reply choice primary slot boot_arg resolved
+    local choice primary slot boot_arg resolved
     log_autoflash_errors
-    reply="$(read_answer "Repair $AUTOFLASH_FILE now? [Y/n]: " "Y")"
-    [[ "$reply" =~ ^[Yy]$ ]] || return 1
+    confirm_default_yes "Repair $AUTOFLASH_FILE now? [Y/n]: " || return 1
     choose_bootloader_interactively "$BOOTLOADER"
     choice="$BOOTLOADER_CHOICE"
     BOOT_MODE="$choice"

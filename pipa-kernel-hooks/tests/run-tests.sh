@@ -1280,5 +1280,65 @@ assert_not_contains 'legacy switch: old slot not enabled' "$PIPA_AUTOFLASH_FILE"
 assert_file 'legacy switch: boot.img built' "$BOOT/boot.img"
 assert_eq 'legacy switch: no dd' '' "$(cat "$LOG/dd" 2>/dev/null || true)"
 
+# 67. Failed --bootloader switch restores .autoflash.
+reset_state
+mkdir -p "$BOOT/dtbs/qcom"
+printf 'flat\n' > "$BOOT/Image.gz"
+printf 'flat\n' > "$BOOT/dtbs/qcom/sm8250-xiaomi-pipa.dtb"
+printf 'kernel=linux-pipa\nslot=a\n' > "$PIPA_AUTOFLASH_FILE"
+before_autoflash="$(sha256sum "$PIPA_AUTOFLASH_FILE")"
+if run_hook --bootloader uboot >"$TMP/switch-fail.out" 2>&1; then
+    FAIL=$((FAIL + 1)); printf 'FAIL failed switch: expected failure\n' >&2
+else
+    assert_contains 'failed switch: error' "$TMP/switch-fail.out" "missing Image for 'linux-pipa'"
+    assert_eq 'failed switch: autoflash restored' "$before_autoflash" "$(sha256sum "$PIPA_AUTOFLASH_FILE")"
+    assert_eq 'failed switch: no backup left' '0' "$(find "$BOOT" -maxdepth 1 -name '.autoflash.backup.*' | wc -l)"
+    assert_eq 'failed switch: no dd' '' "$(cat "$LOG/dd" 2>/dev/null || true)"
+fi
+
+# 67b. Failed teto switch restores .autoflash when teto config validation fails.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+cat > "$PIPA_TETO_CFG" <<'EOF'
+default arch
+
+entry broken
+  title Broken
+  kernel /boot/Image
+  initrd LABEL=arch_rootfs:/boot/initramfs.img
+  dtb LABEL=arch_rootfs:/boot/dtb
+EOF
+printf 'kernel=linux-pipa\nslot=a\n' > "$PIPA_AUTOFLASH_FILE"
+before_autoflash="$(sha256sum "$PIPA_AUTOFLASH_FILE")"
+if run_hook --bootloader teto >"$TMP/switch-teto-fail.out" 2>&1; then
+    FAIL=$((FAIL + 1)); printf 'FAIL failed teto switch: expected failure\n' >&2
+else
+    assert_contains 'failed teto switch: error' "$TMP/switch-teto-fail.out" 'invalid kernel spec'
+    assert_eq 'failed teto switch: autoflash restored' "$before_autoflash" "$(sha256sum "$PIPA_AUTOFLASH_FILE")"
+fi
+
+# 68. Whitespace-padded bootloader= is preserved by both config writers.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+make_kernel linux-pipa-dev 7.4.0-10-pipa-dev pipa-dev
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+printf ' bootloader=teto \n kernel=linux-pipa\n' > "$PIPA_AUTOFLASH_FILE"
+run_hook --kernel linux-pipa-dev >/dev/null
+assert_contains 'padded bootloader: preserved by hook' "$PIPA_AUTOFLASH_FILE" 'bootloader=teto'
+assert_contains 'padded bootloader: kernel updated' "$PIPA_AUTOFLASH_FILE" 'kernel=linux-pipa-dev'
+assert_no_file 'padded bootloader: no boot.img' "$BOOT/boot.img"
+assert_eq 'padded bootloader: no dd' '' "$(cat "$LOG/dd" 2>/dev/null || true)"
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+make_kernel linux-pipa-dev 7.4.0-10-pipa-dev pipa-dev
+cp "$TEMPLATE" "$PIPA_TETO_CFG"
+printf ' bootloader=teto \n kernel=linux-pipa\n' > "$PIPA_AUTOFLASH_FILE"
+bash "$TETO_SCRIPT" --default linux-pipa-dev --no-prompt >/dev/null
+assert_contains 'padded bootloader: preserved by teto helper' "$PIPA_AUTOFLASH_FILE" 'bootloader=teto'
+assert_contains 'padded bootloader: teto helper kernel updated' "$PIPA_AUTOFLASH_FILE" 'kernel=linux-pipa-dev'
+
+# 69. teto install prompt aborts on EOF.
+assert_contains 'teto install: EOF aborts switch' "$REPO_ROOT/teto-boot/teto-boot.install" 'if ! read -r reply < /dev/tty'
+
 printf 'Passed: %d, Failed: %d\n' "$PASS" "$FAIL"
 (( FAIL == 0 ))

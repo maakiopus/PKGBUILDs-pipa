@@ -628,6 +628,8 @@ write_autoflash_kernel() {
         [[ -s "$AUTOFLASH_FILE" ]] && was_empty=0 || was_empty=1
         while IFS= read -r line || [[ -n "$line" ]]; do
             line="${line%$'\r'}"
+            line="${line#"${line%%[![:space:]]*}"}"
+            line="${line%"${line##*[![:space:]]}"}"
             case "$line" in
                 kernel=*)
                     if (( has_kernel == 0 )); then
