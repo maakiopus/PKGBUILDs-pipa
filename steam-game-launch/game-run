@@ -1,0 +1,476 @@
+#!/usr/bin/env python3
+"""Run Windows games with Proton (proton-run) or Linux x86 games with FEX/box64 (x86-run).
+
+Both entry points support gamescope and MangoHud, options menus for installed
+tools, and a dry-run command display.
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import os
+import pathlib
+import re
+import shlex
+import shutil
+import sys
+from typing import Sequence
+
+
+class UserError(Exception):
+    pass
+
+
+@dataclasses.dataclass(frozen=True)
+class ProtonTool:
+    key: str
+    label: str
+    path: pathlib.Path
+    extra_env: dict[str, str]
+
+
+@dataclasses.dataclass(frozen=True)
+class Choice:
+    runner: str
+    proton: str | None
+    gamescope: bool
+    mangohud: bool
+
+    def label(self) -> str:
+        base = PROTON_LABELS.get(self.proton or "", RUNNER_LABELS.get(self.runner, self.runner))
+        extras = []
+        if self.gamescope:
+            extras.append("gamescope")
+        if self.mangohud:
+            extras.append("MangoHud")
+        return f"{base} + {' + '.join(extras)}" if extras else base
+
+
+RUNNER_LABELS = {"fex": "FEX", "box64": "box64"}
+PROTON_LABELS = {"cachyos": "Proton-CachyOS (DXVK-Sarek)", "proton11": "Proton 11.0 (ARM64)"}
+
+
+def proton_path(key: str) -> pathlib.Path:
+    home = pathlib.Path.home()
+    if key == "cachyos":
+        override = os.environ.get("PIPA_PROTON_CACHYOS")
+        return pathlib.Path(override) if override else pathlib.Path("/usr/share/steam/compatibilitytools.d/proton-cachyos/proton")
+    if key == "proton11":
+        override = os.environ.get("PIPA_PROTON11")
+        if override:
+            return pathlib.Path(override)
+        return home / ".local/share/Steam/steamapps/common/Proton 11.0 (ARM64)/proton"
+    raise UserError(f"unknown Proton tool: {key}")
+
+
+def available_protons() -> list[ProtonTool]:
+    tools = []
+    for key in ("cachyos", "proton11"):
+        path = proton_path(key)
+        if not path.is_file():
+            continue
+        env = {"PROTON_DXVK_SAREK": "1"} if key == "cachyos" else {}
+        tools.append(ProtonTool(key=key, label=PROTON_LABELS[key], path=path, extra_env=env))
+    return tools
+
+
+def detect_kind(path: pathlib.Path) -> tuple[str, str]:
+    try:
+        with path.open("rb") as stream:
+            head = stream.read(64)
+    except OSError as exc:
+        raise UserError(f"cannot read {path}: {exc}") from exc
+    if head[:2] == b"MZ":
+        return "windows", "pe"
+    if len(head) >= 20 and head[:4] == b"\x7fELF":
+        endian = "little" if head[5] == 1 else "big"
+        machine = int.from_bytes(head[18:20], endian)
+        if machine == 0x3E:
+            return "linux", "x86_64"
+        if machine == 0x03:
+            return "linux", "x86"
+        if machine == 0xB7:
+            return "linux", "aarch64"
+        return "linux", "other"
+    return "unknown", "unknown"
+
+
+def check_requirements(gamescope: bool, mangohud: bool) -> None:
+    if gamescope and not shutil.which("gamescope"):
+        raise UserError("gamescope requested but not installed")
+    if not mangohud:
+        return
+    if not shutil.which("mangohud"):
+        raise UserError("MangoHud requested but mangohud is not installed")
+    if gamescope and not shutil.which("mangoapp"):
+        raise UserError("gamescope + MangoHud requires mangoapp (mangohud package)")
+
+
+def mode_combinations() -> list[tuple[bool, bool]]:
+    have_gamescope = shutil.which("gamescope") is not None
+    have_mangohud = shutil.which("mangohud") is not None
+    have_mangoapp = shutil.which("mangoapp") is not None
+    combos = []
+    if have_gamescope and have_mangohud and have_mangoapp:
+        combos.append((True, True))
+    if have_gamescope:
+        combos.append((True, False))
+    if have_mangohud:
+        combos.append((False, True))
+    combos.append((False, False))
+    return combos
+
+
+def proton_choices() -> list[Choice]:
+    tools = available_protons()
+    if not tools:
+        raise UserError("no supported Proton found (install proton-cachyos or Steam Proton 11.0 ARM64)")
+    return [
+        Choice("proton", tool.key, gamescope, mangohud)
+        for tool in tools
+        for gamescope, mangohud in mode_combinations()
+    ]
+
+
+def x86_choices() -> list[Choice]:
+    runners = []
+    if shutil.which("FEX"):
+        runners.append("fex")
+    if shutil.which("box64"):
+        runners.append("box64")
+    if not runners:
+        raise UserError("no amd64 emulator installed (install fex-emu or box64)")
+    return [
+        Choice(runner, None, gamescope, mangohud)
+        for runner in runners
+        for gamescope, mangohud in mode_combinations()
+    ]
+
+
+def prompt_choice(choices: Sequence[Choice], executable: pathlib.Path) -> Choice:
+    print(f"Executable: {executable}")
+    print("Available launch options:")
+    for index, choice in enumerate(choices, start=1):
+        print(f"  {index}) {choice.label()}")
+    while True:
+        try:
+            reply = input("Select launch option [1]: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            raise UserError("launch cancelled")
+        reply = reply or "1"
+        if reply.isdigit() and 1 <= int(reply) <= len(choices):
+            return choices[int(reply) - 1]
+        print(f"Enter a number from 1 to {len(choices)}.")
+
+
+def choose_proton(key: str) -> ProtonTool:
+    protons = {tool.key: tool for tool in available_protons()}
+    if not protons:
+        raise UserError("no supported Proton found (install proton-cachyos or Steam Proton 11.0 ARM64)")
+    if key == "auto":
+        return protons.get("cachyos") or next(iter(protons.values()))
+    if key not in protons:
+        raise UserError(f"Proton tool '{key}' is not installed")
+    return protons[key]
+
+
+def resolve_x86_runner(runner: str) -> str:
+    if runner in ("fex", "box64"):
+        if not shutil.which("FEX" if runner == "fex" else "box64"):
+            raise UserError(f"{runner} is not installed")
+        return runner
+    if shutil.which("FEX"):
+        return "fex"
+    if shutil.which("box64"):
+        return "box64"
+    raise UserError("no amd64 emulator installed (install fex-emu or box64)")
+
+
+def validate_numeric_options(resolution: str, refresh: int) -> tuple[int, int]:
+    match = re.fullmatch(r"(\d+)x(\d+)", resolution)
+    if not match:
+        raise UserError("--resolution must use WxH, for example 1280x720")
+    width, height = int(match.group(1)), int(match.group(2))
+    if width < 1 or height < 1 or refresh < 1:
+        raise UserError("resolution and refresh rate must be positive")
+    return width, height
+
+
+def default_prefix_name(executable: pathlib.Path) -> str:
+    name = executable.name
+    if name.lower().endswith(".exe"):
+        name = name[:-4]
+    name = re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("._-")
+    return name or "game"
+
+
+def resolve_prefix(prefix_arg: str | None, executable: pathlib.Path) -> pathlib.Path:
+    if prefix_arg:
+        if prefix_arg.startswith(("/", "~")):
+            return pathlib.Path(prefix_arg).expanduser()
+        if prefix_arg in (".", "..") or not re.fullmatch(r"[A-Za-z0-9._-]+", prefix_arg):
+            raise UserError("--prefix must be a name (letters, digits, ._-) or an absolute path")
+        name = prefix_arg
+    else:
+        name = default_prefix_name(executable)
+    data_home = os.environ.get("XDG_DATA_HOME", "")
+    base = pathlib.Path(data_home) if data_home.startswith("/") else pathlib.Path.home() / ".local/share"
+    return base / "steam-arm" / "prefixes" / name
+
+
+def default_mangohud_config() -> pathlib.Path:
+    override = os.environ.get("PIPA_MANGOHUD_DEFAULT_CONFIG")
+    return pathlib.Path(override) if override else pathlib.Path("/usr/share/steam-game-launch/MangoHud.conf")
+
+
+def apply_default_mangohud(env: dict[str, str], mangohud: bool) -> dict[str, str]:
+    if not mangohud or env.get("MANGOHUD_CONFIGFILE") or env.get("MANGOHUD_CONFIG"):
+        return {}
+    config_home = env.get("XDG_CONFIG_HOME", "")
+    home = pathlib.Path(env.get("HOME", str(pathlib.Path.home())))
+    base = pathlib.Path(config_home) if config_home.startswith("/") else home / ".config"
+    if (base / "MangoHud" / "MangoHud.conf").is_file() or pathlib.Path("/etc/MangoHud.conf").is_file():
+        return {}
+    default_config = default_mangohud_config()
+    if not default_config.is_file():
+        return {}
+    env["MANGOHUD_CONFIGFILE"] = str(default_config)
+    return {"MANGOHUD_CONFIGFILE": str(default_config)}
+
+
+def big_cpus() -> set[int] | None:
+    if os.uname().machine != "aarch64":
+        return None
+    policies = sorted(pathlib.Path("/sys/devices/system/cpu/cpufreq").glob("policy[0-9]*"),
+                      key=lambda p: int(p.name[6:]))
+    if len(policies) < 2:
+        return None
+    try:
+        little = {int(cpu) for cpu in (policies[0] / "related_cpus").read_text().split()}
+    except (OSError, ValueError):
+        return None
+    cpus = {int(p.name[3:]) for p in pathlib.Path("/sys/devices/system/cpu").glob("cpu[0-9]*")}
+    big = cpus - little
+    return big if big and big != cpus else None
+
+
+def target_cpus() -> set[int] | None:
+    mask = os.environ.get("STEAM_LAUNCH_WRAPPER_AFFINITY_LIST", "").strip()
+    if mask:
+        try:
+            bits = int(mask, 0)
+        except ValueError:
+            bits = 0
+        if bits:
+            return {cpu for cpu in range(bits.bit_length()) if bits & (1 << cpu)}
+    return big_cpus()
+
+
+def pin_to_default_cores() -> set[int] | None:
+    target = target_cpus()
+    if not target:
+        return None
+    try:
+        current = set(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return None
+    pinned = current & target
+    if not pinned or pinned == current:
+        return pinned or None
+    try:
+        os.sched_setaffinity(0, pinned)
+    except OSError:
+        return None
+    return pinned
+
+
+def wrap_command(choice: Choice, inner: list[str], args: argparse.Namespace) -> list[str]:
+    if not choice.gamescope:
+        if not choice.mangohud:
+            return inner
+        mangohud = shutil.which("mangohud")
+        if not mangohud:
+            raise UserError("MangoHud requested but mangohud is not installed")
+        return [mangohud, *inner]
+    gamescope = shutil.which("gamescope")
+    if not gamescope:
+        raise UserError("gamescope requested but not installed")
+    width, height = validate_numeric_options(args.resolution, args.refresh)
+    cmd = [gamescope]
+    if args.gamescope_backend != "auto":
+        cmd += ["--backend", args.gamescope_backend]
+    cmd += ["-W", str(width), "-H", str(height), "-r", str(args.refresh)]
+    if choice.mangohud:
+        cmd.append("--mangoapp")
+    cmd += ["--", *inner]
+    return cmd
+
+
+def build_proton(choice: Choice, executable: pathlib.Path, extra: Sequence[str],
+                 args: argparse.Namespace) -> tuple[list[str], pathlib.Path, dict[str, str], dict[str, str], pathlib.Path]:
+    tool = choose_proton(choice.proton or "auto")
+    prefix = resolve_prefix(args.prefix, executable)
+    env = os.environ.copy()
+    shown = {
+        "STEAM_COMPAT_CLIENT_INSTALL_PATH": env.get("STEAM_COMPAT_CLIENT_INSTALL_PATH")
+        or str(pathlib.Path.home() / ".local/share/Steam"),
+    }
+    env["STEAM_COMPAT_CLIENT_INSTALL_PATH"] = shown["STEAM_COMPAT_CLIENT_INSTALL_PATH"]
+    for key, value in tool.extra_env.items():
+        env.setdefault(key, value)
+        shown[key] = env[key]
+    env["STEAM_COMPAT_DATA_PATH"] = str(prefix)
+    shown["STEAM_COMPAT_DATA_PATH"] = str(prefix)
+    inner = [str(tool.path), "run", f"./{executable.name}", *extra]
+    cmd = wrap_command(choice, inner, args)
+    return cmd, executable.parent, env, shown, prefix
+
+
+def build_x86(choice: Choice, executable: pathlib.Path, extra: Sequence[str],
+              args: argparse.Namespace) -> tuple[list[str], pathlib.Path, dict[str, str], dict[str, str]]:
+    runner = resolve_x86_runner(choice.runner)
+    binary = shutil.which("FEX" if runner == "fex" else "box64")
+    if not binary:
+        raise UserError(f"{runner} is not installed")
+    inner = [binary, str(executable), *extra]
+    cmd = wrap_command(choice, inner, args)
+    return cmd, pathlib.Path.cwd(), os.environ.copy(), {}
+
+
+def print_dry_run(cmd: Sequence[str], cwd: pathlib.Path, shown: dict[str, str], prefix: pathlib.Path | None) -> None:
+    if prefix:
+        print(f"Prefix: {prefix}")
+    env_args = " ".join(f"{key}={shlex.quote(value)}" for key, value in shown.items())
+    command = " ".join(shlex.quote(part) for part in cmd)
+    line = f"cd {shlex.quote(str(cwd))} && "
+    if env_args:
+        line += env_args + " "
+    line += command
+    print(line)
+
+
+def add_common_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("executable", help="game executable")
+    parser.add_argument("extra", nargs=argparse.REMAINDER, help="arguments passed to the executable")
+    parser.add_argument("--gamescope", dest="gamescope", action="store_true", default=None)
+    parser.add_argument("--no-gamescope", dest="gamescope", action="store_false")
+    parser.add_argument("--mangohud", dest="mangohud", action="store_true", default=None)
+    parser.add_argument("--no-mangohud", dest="mangohud", action="store_false")
+    parser.add_argument("--resolution", default="1280x720", help="gamescope output size WxH (default: 1280x720)")
+    parser.add_argument("--refresh", type=int, default=60, help="gamescope refresh rate in Hz (default: 60)")
+    parser.add_argument("--gamescope-backend", choices=("wayland", "drm", "auto"), default="wayland")
+    parser.add_argument("--menu", action="store_true", help="show the interactive launch-option menu")
+    parser.add_argument("--dry-run", action="store_true", help="print the command without running it")
+
+
+def parse_args(argv: Sequence[str], prog: str) -> argparse.Namespace:
+    if prog == "proton-run":
+        parser = argparse.ArgumentParser(
+            prog=prog,
+            description="Run a Windows executable with Proton, optionally under gamescope and/or MangoHud.",
+            formatter_class=argparse.RawDescriptionHelpFormatter,
+            epilog=(
+                "examples:\n"
+                "  proton-run --gamescope --mangohud ./executable.exe\n"
+                "  proton-run --prefix example --gamescope ./executable.exe\n"
+                "  proton-run --proton proton11 --dry-run ./executable.exe"
+            ),
+        )
+        add_common_arguments(parser)
+        parser.add_argument("--prefix", help="Proton prefix name (default: executable name) or absolute path")
+        parser.add_argument("--proton", choices=("auto", "cachyos", "proton11"), default="auto",
+                            help="Proton tool (default: auto)")
+    elif prog == "x86-run":
+        parser = argparse.ArgumentParser(
+            prog=prog,
+            description="Run a Linux amd64 executable with FEX or box64, optionally under gamescope and/or MangoHud.",
+            formatter_class=argparse.RawDescriptionHelpFormatter,
+            epilog=(
+                "examples:\n"
+                "  x86-run --gamescope --mangohud ./amd64-binary\n"
+                "  x86-run --runner box64 --gamescope ./amd64-binary"
+            ),
+        )
+        add_common_arguments(parser)
+        parser.add_argument("--runner", choices=("auto", "fex", "box64"), default="auto")
+    else:
+        raise UserError("invoke as proton-run or x86-run")
+    args = parser.parse_args(argv)
+    if args.extra and args.extra[0] == "--":
+        args.extra = args.extra[1:]
+    validate_numeric_options(args.resolution, args.refresh)
+    return args
+
+
+def check_wayland(args: argparse.Namespace, gamescope: bool) -> None:
+    if gamescope and args.gamescope_backend == "wayland" and not os.environ.get("WAYLAND_DISPLAY"):
+        raise UserError("gamescope --backend wayland requires WAYLAND_DISPLAY; run from a Wayland session or use --gamescope-backend auto")
+
+
+def run_mode(prog: str, args: argparse.Namespace, executable: pathlib.Path) -> int:
+    kind, arch = detect_kind(executable)
+    if prog == "proton-run":
+        if kind != "windows":
+            raise UserError("proton-run requires a Windows PE executable (use x86-run for Linux x86 binaries)")
+        interactive = args.menu or (
+            args.proton == "auto" and args.gamescope is None and args.mangohud is None and sys.stdin.isatty()
+        )
+        if interactive:
+            choice = prompt_choice(proton_choices(), executable)
+        else:
+            choice = Choice("proton", args.proton, bool(args.gamescope), bool(args.mangohud))
+        check_requirements(choice.gamescope, choice.mangohud)
+        check_wayland(args, choice.gamescope)
+        cmd, cwd, env, shown, prefix = build_proton(choice, executable, args.extra, args)
+        shown.update(apply_default_mangohud(env, choice.mangohud))
+    else:
+        if kind == "windows":
+            raise UserError("x86-run is for Linux x86/x86_64 binaries; use proton-run for Windows executables")
+        if kind != "linux" or arch not in ("x86_64", "x86"):
+            raise UserError(f"x86-run requires a Linux x86/x86_64 executable (found {kind}/{arch})")
+        interactive = args.menu or (
+            args.runner == "auto" and args.gamescope is None and args.mangohud is None and sys.stdin.isatty()
+        )
+        if interactive:
+            choice = prompt_choice(x86_choices(), executable)
+        else:
+            choice = Choice(resolve_x86_runner(args.runner), None, bool(args.gamescope), bool(args.mangohud))
+        check_requirements(choice.gamescope, choice.mangohud)
+        check_wayland(args, choice.gamescope)
+        cmd, cwd, env, shown = build_x86(choice, executable, args.extra, args)
+        shown.update(apply_default_mangohud(env, choice.mangohud))
+        prefix = None
+
+    if args.dry_run:
+        print_dry_run(cmd, cwd, shown, prefix)
+        return 0
+    pin_to_default_cores()
+    if prefix:
+        prefix.mkdir(parents=True, exist_ok=True)
+        print(f"{prog}: {choice.label()}; prefix {prefix}", file=sys.stderr)
+    else:
+        print(f"{prog}: {choice.label()}", file=sys.stderr)
+    try:
+        os.chdir(cwd)
+        os.execvpe(cmd[0], cmd, env)
+    except OSError as exc:
+        raise UserError(f"failed to run {cmd[0]}: {exc}") from exc
+    return 1
+
+
+def main(argv: Sequence[str]) -> int:
+    prog = pathlib.Path(sys.argv[0]).name
+    args = parse_args(argv, prog)
+    executable = pathlib.Path(args.executable).expanduser().resolve()
+    if not executable.is_file():
+        raise UserError(f"executable not found: {args.executable}")
+    return run_mode(prog, args, executable)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except UserError as exc:
+        print(f"{pathlib.Path(sys.argv[0]).name}: {exc}", file=sys.stderr)
+        sys.exit(1)
