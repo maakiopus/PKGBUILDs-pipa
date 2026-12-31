@@ -83,7 +83,7 @@ Turnip on Adreno 650 reports `storageBuffer8BitAccess=false` and `descriptorInde
 |---|---|
 | `proton-cachyos` | Needs `PROTON_DXVK_SAREK=1`. Its automatic check tests `descriptorIndexing`, so it does not select DXVK-Sarek on this GPU. |
 | Proton 11.0 (ARM64) | Works on Adreno 650 with bundled DXVK 2.7.1. |
-| `proton-ge` 11.19 | Upstream build uses DXVK 3 and fails. Pocknix's SM8250 `proton-ge-dxvk2` pins Valve Proton 11's DXVK 2.7.1 and removes `d7vk`. |
+| `proton-ge-dxvk2` | GE-Proton with Valve Proton 11's DXVK 2.7.1 and `d7vk` removed; replaces `proton-ge`. |
 
 ## Launching without wrappers
 
