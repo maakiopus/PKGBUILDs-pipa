@@ -5,7 +5,7 @@
 ## Installation
 
 ```bash
-sudo pacman -S steam proton-cachyos proton-arm fex-emu fex-rootfs box64 \
+sudo pacman -S steam proton-ge-dxvk2 proton-cachyos proton-arm fex-emu fex-rootfs box64 \
   steam-game-launch gamescope mangohud turnip-pipa
 ```
 
