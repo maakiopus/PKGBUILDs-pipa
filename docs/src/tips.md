@@ -173,12 +173,15 @@ sudo pacman -S steam-game-launch gamescope mangohud turnip-pipa
   `proton-cachyos` into `~/.local/share/Steam/compatibilitytools.d/` (or run
   `proton-arm-prep` once). Select the tool per game under **Properties →
   Compatibility**.
-- **Adreno 650**: Turnip does not advertise `storageBuffer8BitAccess`. DXVK 3
-  builds, including `proton-ge`, fail to create a Direct3D 11 device. Use
-  Steam's `Proton 11.0 (ARM64)`, or `proton-cachyos` with
-  `PROTON_DXVK_SAREK=1` (DXVK-Sarek).
-- **CPU pinning**: `steam` sources `/usr/lib/steam-arm/steam-env` to pin games
-  to SM8250 big cores (`4,5,6,7`, mask `0xf0`).
+- **Adreno 650**: Turnip advertises `descriptorIndexing` but not
+  `storageBuffer8BitAccess`. DXVK 3 builds, including `proton-ge` 11.19, fail
+  to create a Direct3D 11 device. `proton-cachyos` checks
+  `descriptorIndexing` when choosing DXVK-Sarek, so set
+  `PROTON_DXVK_SAREK=1` explicitly. Steam's `Proton 11.0 (ARM64)` works
+  without the override.
+- **CPU pinning**: `steam` sources `/usr/lib/steam-arm/steam-env`. On SM8250
+  it pins games to the big cores `4,5,6,7` (mask `0xf0`, topology
+  `4:4,5,6,7`).
 
 ### Running Windows executables
 
@@ -218,6 +221,27 @@ box64 /path/to/amd64-binary
 the rootfs at `/usr/share/guestos/fex-mesa` for Steam's FEX compatibility
 tool. `FEXBash` opens an x86_64 shell. `box64` uses host libraries and can run
 simpler binaries without the FEX rootfs.
+
+### Launcher wrapper
+
+`pipa-game-run` (from `steam-game-launch`) detects Windows PE and Linux
+executables, creates a Proton prefix under
+`$HOME/.local/share/steam-arm/prefixes/<name>`, and offers the installed
+Proton, FEX, box64, gamescope, and MangoHud combinations.
+
+```bash
+pipa-game-run ./executable.exe
+pipa-game-run --gamescope --mangohud ./executable.exe
+pipa-game-run --proton proton11 --prefix example ./executable.exe
+pipa-game-run --runner fex --gamescope ./amd64-binary
+```
+
+With a terminal and no mode options, it shows the available launch options;
+non-interactive runs use the default mode. `--prefix` accepts a name or
+absolute path. Gamescope defaults to `--backend wayland`, 1280x720 at 60 Hz;
+change it with `--resolution` and `--refresh`. `--dry-run` prints the command,
+`--menu` forces the option menu, and `--help` lists every flag.
+`Proton-CachyOS` runs with `PROTON_DXVK_SAREK=1`.
 
 ### Configuring binfmt to auto translate x86_64 binaries
 
