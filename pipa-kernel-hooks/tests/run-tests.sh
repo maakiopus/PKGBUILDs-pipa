@@ -228,37 +228,38 @@ assert_eq 'primary: boot.img from dev' "$(kernel_hash linux-pipa-dev)" "$(cat "$
 assert_eq 'primary: teto default follows primary' 'default arch-dev' "$(head -n1 "$PIPA_TETO_CFG")"
 assert_contains 'primary: dd target' "$LOG/dd" 'of=/dev/mockboot_a'
 
-# 7. Two kernels: interactive selection updates primary in .autoflash and flashes chosen kernel.
+# 7. Two kernels: .autoflash selects primary without prompting, even on a TTY.
 reset_state
 make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
 make_kernel linux-pipa-dev 7.4.0-10-pipa pipa-dev
 cp "$TEMPLATE" "$PIPA_TETO_CFG"
-printf 'slot=a\n' > "$PIPA_AUTOFLASH_FILE"
-python3 - "$SCRIPT" <<'PY'
+printf 'kernel=linux-pipa-dev\nslot=a\n' > "$PIPA_AUTOFLASH_FILE"
+python3 - "$SCRIPT" "$TMP/tty.out" <<'PY'
 import os, pty, subprocess, sys
-script = sys.argv[1]
+script, outpath = sys.argv[1], sys.argv[2]
 master, slave = pty.openpty()
-p = subprocess.Popen(["bash", script], stdin=slave, stdout=slave,
-                     stderr=slave, close_fds=True, start_new_session=True)
+p = subprocess.Popen(["bash", script], stdin=slave, stdout=subprocess.PIPE,
+                     stderr=subprocess.STDOUT, close_fds=True)
 os.close(slave)
-os.write(master, b"2\nY\n")
-out = b""
-while True:
-    try:
-        chunk = os.read(master, 4096)
-    except OSError:
-        break
-    if not chunk:
-        break
-    out += chunk
-p.wait()
+try:
+    out, _ = p.communicate(timeout=5)
+except subprocess.TimeoutExpired:
+    p.kill()
+    out, _ = p.communicate()
+    raise SystemExit("hook waited for input")
+finally:
+    os.close(master)
+open(outpath, "wb").write(out)
 assert p.returncode == 0, out.decode(errors="replace")
 PY
-assert_contains 'interactive: kernel in .autoflash' "$PIPA_AUTOFLASH_FILE" 'kernel=linux-pipa-dev'
-assert_contains 'interactive: slot preserved' "$PIPA_AUTOFLASH_FILE" 'slot=a'
-assert_contains 'interactive: teto default' "$PIPA_TETO_CFG" 'default arch-dev'
-assert_eq 'interactive: boot.img hash' "$(kernel_hash linux-pipa-dev)" "$(cat "$BOOT/boot.img")"
-assert_contains 'interactive: dd target' "$LOG/dd" 'of=/dev/mockboot_a'
+assert_contains 'tty: pointer' "$TMP/tty.out" "Multiple kernels installed; using 'linux-pipa-dev'"
+assert_contains 'tty: autoflash pointer' "$TMP/tty.out" 'set kernel= in'
+assert_not_contains 'tty: no prompt' "$TMP/tty.out" 'Enter kernel number'
+assert_contains 'tty: kernel in .autoflash' "$PIPA_AUTOFLASH_FILE" 'kernel=linux-pipa-dev'
+assert_contains 'tty: slot preserved' "$PIPA_AUTOFLASH_FILE" 'slot=a'
+assert_contains 'tty: teto default' "$PIPA_TETO_CFG" 'default arch-dev'
+assert_eq 'tty: boot.img hash' "$(kernel_hash linux-pipa-dev)" "$(cat "$BOOT/boot.img")"
+assert_contains 'tty: dd target' "$LOG/dd" 'of=/dev/mockboot_a'
 
 # 8. Custom teto entries and settings are preserved.
 reset_state
@@ -338,33 +339,16 @@ else
     assert_contains 'missing initramfs: error message' "$TMP/err" "missing initramfs.img for 'linux-pipa'"
 fi
 
-# 13. Interactive primary with legacy empty .autoflash keeps auto-flashing enabled.
+# 13. Empty .autoflash keeps legacy auto-flashing enabled without prompting.
 reset_state
 make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
 make_kernel linux-pipa-dev 7.4.0-10-pipa pipa-dev
 cp "$TEMPLATE" "$PIPA_TETO_CFG"
 : > "$PIPA_AUTOFLASH_FILE"
-python3 - "$SCRIPT" <<'PY'
-import os, pty, subprocess, sys
-script = sys.argv[1]
-master, slave = pty.openpty()
-p = subprocess.Popen(["bash", script], stdin=slave, stdout=slave,
-                     stderr=slave, close_fds=True, start_new_session=True)
-os.close(slave)
-os.write(master, b"2\nY\n")
-while True:
-    try:
-        chunk = os.read(master, 4096)
-    except OSError:
-        break
-    if not chunk:
-        break
-p.wait()
-assert p.returncode == 0
-PY
-assert_contains 'legacy empty autoflash: kernel recorded' "$PIPA_AUTOFLASH_FILE" 'kernel=linux-pipa-dev'
-assert_contains 'legacy empty autoflash: slot preserved' "$PIPA_AUTOFLASH_FILE" 'slot=a'
+run_hook >"$TMP/empty.out" 2>&1
+assert_contains 'legacy empty autoflash: pointer' "$TMP/empty.out" "using 'linux-pipa'"
 assert_contains 'legacy empty autoflash: dd target' "$LOG/dd" 'of=/dev/mockboot_a'
+assert_eq 'legacy empty autoflash: boot.img hash' "$(kernel_hash linux-pipa)" "$(cat "$BOOT/boot.img")"
 
 # 14. Never mix a per-kernel root with legacy flat files.
 reset_state
@@ -398,33 +382,16 @@ printf 'root=PARTLABEL=userdata rw panel_orientation=upside_down\n' > "$BOOT/lin
 run_hook >/dev/null
 assert_contains 'cmdline migration: later edits kept' "$LOG/cmdline" 'panel_orientation=upside_down'
 
-# 16. Interactive primary removes stale bare kernel-name lines from .autoflash.
+# 16. Legacy bare kernel line migrates to key=value without prompting.
 reset_state
 make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
 make_kernel linux-pipa-dev 7.4.0-10-pipa pipa-dev
 cp "$TEMPLATE" "$PIPA_TETO_CFG"
 printf 'linux-pipa\nslot=a\n' > "$PIPA_AUTOFLASH_FILE"
-python3 - "$SCRIPT" <<'PY'
-import os, pty, subprocess, sys
-script = sys.argv[1]
-master, slave = pty.openpty()
-p = subprocess.Popen(["bash", script], stdin=slave, stdout=slave,
-                     stderr=slave, close_fds=True, start_new_session=True)
-os.close(slave)
-os.write(master, b"2\nY\n")
-while True:
-    try:
-        chunk = os.read(master, 4096)
-    except OSError:
-        break
-    if not chunk:
-        break
-p.wait()
-assert p.returncode == 0
-PY
-assert_eq 'stale bare line removed' $'kernel=linux-pipa-dev\nslot=a' "$(<"$PIPA_AUTOFLASH_FILE")"
 run_hook >/dev/null
-assert_eq 'stale bare line: next run uses new primary' "$(kernel_hash linux-pipa-dev)" "$(cat "$BOOT/boot.img")"
+assert_eq 'stale bare line removed' $'slot=a\nkernel=linux-pipa' "$(<"$PIPA_AUTOFLASH_FILE")"
+run_hook >/dev/null
+assert_eq 'stale bare line: next run uses migrated primary' "$(kernel_hash linux-pipa)" "$(cat "$BOOT/boot.img")"
 
 # 17. Managed entries keep user-edited title/description while paths are refreshed.
 reset_state
@@ -663,39 +630,35 @@ else
     assert_eq 'sanity check: config untouched' "$(cat "$TEMPLATE")" "$(cat "$PIPA_TETO_CFG")"
 fi
 
-# 31. Interactive pacman/hook prompt explains the choice and shows details.
+# 31. Interactive TTY hook with multiple kernels exits without prompting.
 reset_state
 make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
-make_kernel linux-pipa-dev 7.4.0-10-pipa-dev pipa-dev
+make_kernel linux-pipa-dev 7.4.0-10-pipa pipa-dev
 cp "$TEMPLATE" "$PIPA_TETO_CFG"
 echo 'bootloader=teto' > "$PIPA_CMDLINE_FILE"
 python3 - "$SCRIPT" "$TMP/prompt.out" <<'PY'
 import os, pty, subprocess, sys
 script, outpath = sys.argv[1], sys.argv[2]
 master, slave = pty.openpty()
-p = subprocess.Popen(["bash", script], stdin=slave, stdout=slave,
-                     stderr=slave, close_fds=True, start_new_session=True)
+p = subprocess.Popen(["bash", script], stdin=slave, stdout=subprocess.PIPE,
+                     stderr=subprocess.STDOUT, close_fds=True)
 os.close(slave)
-os.write(master, b"\n")
-out = b""
-while True:
-    try:
-        chunk = os.read(master, 4096)
-    except OSError:
-        break
-    if not chunk:
-        break
-    out += chunk
-p.wait()
+try:
+    out, _ = p.communicate(timeout=5)
+except subprocess.TimeoutExpired:
+    p.kill()
+    p.communicate()
+    raise SystemExit("hook waited for input")
+finally:
+    os.close(master)
 open(outpath, "wb").write(out)
 assert p.returncode == 0, out.decode(errors="replace")
 PY
-assert_contains 'prompt: why' "$TMP/prompt.out" 'Why: teto-boot needs one kernel'
-assert_contains 'prompt: kernel version' "$TMP/prompt.out" '7.4.0-9-pipa'
-assert_contains 'prompt: primary marker' "$TMP/prompt.out" '[current primary]'
-assert_contains 'prompt: what to enter' "$TMP/prompt.out" 'Enter kernel number or name'
-assert_contains 'prompt: teto note' "$TMP/prompt.out" 'boot_a/boot_b stay untouched'
-assert_eq 'prompt: default kept' 'default arch' "$(head -n1 "$PIPA_TETO_CFG")"
+assert_contains 'tty hook: kernel selected' "$TMP/prompt.out" "using 'linux-pipa'"
+assert_contains 'tty hook: autoflash pointer' "$TMP/prompt.out" 'set kernel= in'
+assert_not_contains 'tty hook: no prompt' "$TMP/prompt.out" 'Enter kernel number'
+assert_not_contains 'tty hook: no long explanation' "$TMP/prompt.out" 'Why:'
+assert_eq 'tty hook: default kept' 'default arch' "$(head -n1 "$PIPA_TETO_CFG")"
 
 # 32. --kernel selects the kernel non-interactively and updates defaults.
 reset_state
@@ -754,24 +717,48 @@ make_kernel linux-pipa-dev 7.4.0-10-pipa-dev pipa-dev
 cp "$TEMPLATE" "$PIPA_TETO_CFG"
 printf 'kernel=linux-pipa\nslot=a\n' > "$PIPA_AUTOFLASH_FILE"
 python3 - "$TETO_SCRIPT" "$TMP/teto-prompt.out" <<'PY'
-import os, pty, subprocess, sys
+import fcntl, os, pty, select, subprocess, sys, termios, time
 script, outpath = sys.argv[1], sys.argv[2]
 master, slave = pty.openpty()
-p = subprocess.Popen(["bash", script], stdin=slave, stdout=slave,
-                     stderr=slave, close_fds=True, start_new_session=True)
+def setup():
+    os.setsid()
+    fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+p = subprocess.Popen(["bash", script], stdin=subprocess.DEVNULL,
+                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                     close_fds=True, preexec_fn=setup)
 os.close(slave)
-os.write(master, b"2\n")
 out = b""
-while True:
-    try:
-        chunk = os.read(master, 4096)
-    except OSError:
-        break
+deadline = time.time() + 10
+prompt_seen = False
+while time.time() < deadline and p.poll() is None:
+    ready, _, _ = select.select([p.stdout], [], [], 0.1)
+    if not ready:
+        continue
+    chunk = os.read(p.stdout.fileno(), 4096)
     if not chunk:
         break
     out += chunk
+    if b"Default boot entry" in out:
+        prompt_seen = True
+        os.write(master, b"2\n")
+        break
+if prompt_seen:
+    while time.time() < deadline:
+        ready, _, _ = select.select([p.stdout], [], [], 0.1)
+        if not ready:
+            if p.poll() is not None:
+                break
+            continue
+        chunk = os.read(p.stdout.fileno(), 4096)
+        if not chunk:
+            break
+        out += chunk
+if p.poll() is None:
+    p.kill()
 p.wait()
+os.close(master)
 open(outpath, "wb").write(out)
+assert prompt_seen, "prompt did not appear before input"
 assert p.returncode == 0, out.decode(errors="replace")
 PY
 assert_contains 'teto prompt: kernel list' "$TMP/teto-prompt.out" 'Installed kernels:'
@@ -845,17 +832,16 @@ bash "$TETO_SCRIPT" --help > "$TMP/teto-help.out"
 assert_contains 'pipa-boot-update help: --kernel' "$TMP/flash-help.out" '--kernel KERNEL'
 assert_contains 'teto helper help: --default' "$TMP/teto-help.out" '--default KERNEL'
 
-# 41. Non-interactive pacman hook output explains what happened and how to change it.
+# 41. Non-interactive pacman hook output has a short .autoflash pointer.
 reset_state
 make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
-make_kernel linux-pipa-dev 7.4.0-10-pipa pipa-dev
+make_kernel linux-pipa-dev 7.4.0-10-pipa-dev pipa-dev
 cp "$TEMPLATE" "$PIPA_TETO_CFG"
 run_hook >"$TMP/noninteractive.out" 2>&1
-assert_contains 'noninteractive: kernel list' "$TMP/noninteractive.out" 'Multiple kernels are installed:'
-assert_contains 'noninteractive: version' "$TMP/noninteractive.out" '7.4.0-9-pipa'
-assert_contains 'noninteractive: no tty reason' "$TMP/noninteractive.out" 'No terminal is available'
-assert_contains 'noninteractive: pipa-boot-update hint' "$TMP/noninteractive.out" 'sudo pipa-boot-update --kernel <name>'
-assert_contains 'noninteractive: teto hint' "$TMP/noninteractive.out" 'sudo teto-config-update --default <name>'
+assert_contains 'noninteractive: selected kernel' "$TMP/noninteractive.out" "using 'linux-pipa'"
+assert_contains 'noninteractive: autoflash pointer' "$TMP/noninteractive.out" "set kernel= in $PIPA_AUTOFLASH_FILE to change default"
+assert_not_contains 'noninteractive: no old list' "$TMP/noninteractive.out" 'Multiple kernels are installed:'
+assert_not_contains 'noninteractive: no prompt' "$TMP/noninteractive.out" 'Enter kernel number'
 
 # 42. Global settings after the last managed entry are preserved.
 reset_state
@@ -1193,7 +1179,7 @@ master, slave = pty.openpty()
 p = subprocess.Popen(["bash", script], stdin=slave, stdout=slave,
                      stderr=slave, close_fds=True, start_new_session=True, env=env)
 os.close(slave)
-os.write(master, b"y\n2\n1\n")
+os.write(master, b"y\n2\n")
 out = b""
 while True:
     try:
@@ -1216,6 +1202,39 @@ assert_contains 'repair: kernel written' "$PIPA_AUTOFLASH_FILE" 'kernel=linux-pi
 assert_not_contains 'repair: slot removed' "$PIPA_AUTOFLASH_FILE" 'slot='
 assert_file 'repair: teto cfg created' "$PIPA_TETO_CFG"
 assert_eq 'repair: no dd' '' "$(cat "$LOG/dd" 2>/dev/null || true)"
+
+# 61b. A failure after an interactive question still writes to stderr.
+reset_state
+make_kernel linux-pipa 7.4.0-9-pipa pipa-stable
+printf 'bootloader=grub\n' > "$PIPA_AUTOFLASH_FILE"
+python3 - "$SCRIPT" "$TMP/stderr.out" <<'PY'
+import fcntl, os, pty, subprocess, sys, termios
+script, errpath = sys.argv[1], sys.argv[2]
+env = os.environ.copy()
+env["PIPA_UBOOT_AVAILABLE"] = "0"
+env["PIPA_TETO_AVAILABLE"] = "1"
+env["PIPA_TETO_CONFIG_UPDATE"] = "/nonexistent/teto-config-update"
+master, slave = pty.openpty()
+def setup():
+    os.setsid()
+    fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+p = subprocess.Popen(["bash", script], stdin=subprocess.DEVNULL,
+                     stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                     close_fds=True, preexec_fn=setup, env=env)
+os.close(slave)
+os.write(master, b"y\n2\n")
+try:
+    out, err = p.communicate(timeout=5)
+except subprocess.TimeoutExpired:
+    p.kill()
+    out, err = p.communicate()
+    raise SystemExit("hook timed out")
+finally:
+    os.close(master)
+open(errpath, "wb").write(err)
+assert p.returncode != 0, out.decode(errors="replace")
+PY
+assert_contains 'stderr after prompt: error kept' "$TMP/stderr.out" '/nonexistent/teto-config-update'
 
 # 62. --bootloader switches mode and removes conflicting slot settings.
 reset_state

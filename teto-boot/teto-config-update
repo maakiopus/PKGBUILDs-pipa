@@ -201,18 +201,19 @@ can_prompt() {
     return 0
 }
 
-read_answer() {
+ask() {
     local prompt="$1" default="$2" answer=""
+    log "$prompt"
     if [[ -t 0 ]]; then
-        read -rp "$prompt" answer || answer=""
-    elif exec 3<>/dev/tty 2>/dev/null; then
-        read -rp "$prompt" answer <&3 || answer=""
+        read -r answer || answer=""
+    elif { exec 3<>/dev/tty; } 2>/dev/null; then
+        read -r answer <&3 || answer=""
         exec 3<&-
     else
         answer="$default"
     fi
     [[ -n "$answer" ]] || answer="$default"
-    printf '%s\n' "$answer"
+    ASK_REPLY="$answer"
 }
 
 in_array() {
@@ -702,13 +703,15 @@ choose_default_interactively() {
     default_idx="$(index_of "$primary" "${ALL_KERNELS[@]}" || printf '1')"
     while true; do
         if (( current_custom )); then
-            reply="$(read_answer "Default boot entry (number/name/id, Enter keeps '$current'): " "")"
+            ask "Default boot entry (number/name/id, Enter keeps '$current'): " ""
+            reply="$ASK_REPLY"
             if [[ -z "$reply" ]]; then
                 CHOSEN_DEFAULT="$current"
                 return 0
             fi
         else
-            reply="$(read_answer "Default boot entry [$default_idx] ($primary): " "$default_idx")"
+            ask "Default boot entry [$default_idx] ($primary): " "$default_idx"
+            reply="$ASK_REPLY"
         fi
         if [[ "$reply" =~ ^[0-9]+$ ]] && (( reply >= 1 && reply <= ${#ALL_KERNELS[@]} )); then
             CHOSEN_DEFAULT="${ALL_KERNELS[$((reply - 1))]}"

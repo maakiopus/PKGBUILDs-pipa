@@ -2,7 +2,7 @@
 
 pkgname=pipa-kernel-hooks
 pkgver=1.7
-pkgrel=3
+pkgrel=4
 pkgdesc="Pacman hooks and bootloader management for Xiaomi Pad 6 [Pipa]"
 arch=("any")
 url=""
