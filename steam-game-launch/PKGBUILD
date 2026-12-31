@@ -3,7 +3,7 @@
 pkgname=steam-game-launch
 pkgver=0.1.0
 pkgrel=2
-pkgdesc="Steam per-game launch-option prefix and pipa-game-run standalone launcher"
+pkgdesc="Steam per-game launch-option prefix and standalone proton-run/x86-run launchers"
 arch=('aarch64')
 url="https://github.com/maakiopus/pipa-alarm"
 license=('GPL-2.0-or-later')
@@ -18,11 +18,13 @@ optdepends=('steam: core-pinning defaults from steam-env'
             'mangohud: MangoHud overlay and gamescope --mangoapp'
             'turnip: ARM Vulkan driver for Adreno')
 source=('steam-arm-game-launch'
-        'pipa-game-run')
+        'game-run')
 sha512sums=('37e2b135f1213bd5e0c671756d5bff10d873d25bfcc54cbe834eedb1c59ed82c118adad3b4f2b48ba246fdcf61e5c472afcd0f015fc81f9a833cccd2f543d30d'
-            'b2347abf3e54ee8a8e285e51f1bc2d865822345993623ddf52fb41240f1524ca09839e9f50e8a8efce14a190da02d5de0e7c04c863b6250de540f2f7a3aa7dbc')
+            '7c3fd4bd935c63ae0223d8b463489072ba1584a54dfe5bab7235700fd8d5364aff0aca21260cbaaa135d2551e0e661db34ca055c3b751cfe4f545ce6cd0b9af5')
 
 package() {
   install -Dm755 "${srcdir}/steam-arm-game-launch" "${pkgdir}/usr/bin/steam-arm-game-launch"
-  install -Dm755 "${srcdir}/pipa-game-run" "${pkgdir}/usr/bin/pipa-game-run"
+  install -Dm755 "${srcdir}/game-run" "${pkgdir}/usr/libexec/steam-game-launch/game-run"
+  ln -s /usr/libexec/steam-game-launch/game-run "${pkgdir}/usr/bin/proton-run"
+  ln -s /usr/libexec/steam-game-launch/game-run "${pkgdir}/usr/bin/x86-run"
 }
