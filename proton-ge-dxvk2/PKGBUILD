@@ -1,22 +1,31 @@
 # Maintainer: Hemanth <maaki@duck.com>
-pkgname=proton-ge
-_tag=GE-Proton11-20
-_ver=${_tag#GE-Proton}
+# DXVK 2.7.1 donor from pocknix's proton-ge-dxvk2 variant for GPUs without
+# storageBuffer8BitAccess (Adreno 650 / SM8250). Keep the tool directory and
+# Steam compatibility name "proton-ge" unchanged for existing game selections.
+pkgname=proton-ge-dxvk2
+_srctag=GE-Proton11-18
+_ver=${_srctag#GE-Proton}
 _major=${_ver%%-*}
 pkgver=${_ver//-/.}
 pkgrel=1
-pkgdesc="GE-Proton (official ARM64 build) as a system Steam compatibility tool"
+pkgdesc="GE-Proton (ARM64) with DXVK 2.7.1 for GPUs without 8-bit storage"
 arch=('aarch64')
 url="https://github.com/GloriousEggroll/proton-ge-custom"
 license=('BSD' 'LGPL' 'zlib' 'MIT' 'MPL' 'custom')
 depends=('bash' 'python')
 optdepends=('proton-arm: ARM Proton plumbing')
 options=('!strip' 'emptydirs')
-source=("https://github.com/GloriousEggroll/proton-ge-custom/releases/download/${_tag}/${_tag}-aarch64.tar.gz"
+provides=("proton-ge=${pkgver}")
+conflicts=('proton-ge')
+replaces=('proton-ge')
+_donor=dxvk-arm64-2.7.1-504-valve-proton11
+source=("https://github.com/GloriousEggroll/proton-ge-custom/releases/download/${_srctag}/${_srctag}-aarch64.tar.gz"
+	"https://pocknix.shuuri.net/mirror/${_donor}.tar.xz"
 	'compatibilitytool.vdf.in'
 	'toolmanifest.vdf'
 	'proton-arm-shim')
-sha512sums=('5a6df6321cefea1a84ed3915bb7862f471b61be0b1fb01246fb8e5797e7c8d8805acc5a0b289546d9166b8b947b8704bec4459a37bc29d871341d2c3b489a0eb'
+sha512sums=('471aece482a90d534461022ab9ccd6e3d20f7a2bd58863fc02941b23363c2bd52c56e3c3f80b7e51466f5d988d272682ccacdf5ff7c85fa86fc8806ee424966d'
+	'77271899082514bd69b504e7840c046db5ec7e963e6e27067fddcbbc0b517783e2350dafd8a89714e0405f281b4a61d087b1c75e31be50183c2b457e44ff6b5c'
 	'bfb1616498e5671940f4695684f707de2484f46ae70e428ca4313b5ec408422f6ad39c9e68459d3f209820e5624973b0da4b8b065f3e3fca3b61bbc8428c8ddd'
 	'854b6a725d03286d89002bce81a3571a8ce98f2c49cfb8c68a29da500fadea306bd1f22307ca36113cfdfc3035a8f226c763c620b1b45e87d32c941b04f08628'
 	'0ad956054d174407ee2130613dd646330e2f1f2a3a28b22961ff33084fcf83979647968cb5027996851b3774c804f7befccc7abbcce0a436b588bdce382b118c')
@@ -26,13 +35,21 @@ build() {
 }
 
 package() {
-	local tooldir="usr/share/steam/compatibilitytools.d/${pkgname}"
+	local tooldir="usr/share/steam/compatibilitytools.d/proton-ge"
 	local dist
-	dist="$(find "$srcdir" -maxdepth 1 -mindepth 1 -type d -name 'GE-Proton*' | head -1)"
+	dist="$(find "$srcdir" -maxdepth 1 -mindepth 1 -type d -name "${_srctag}*" | head -1)"
 	[ -n "$dist" ] || { echo "GE-Proton tree not found" >&2; return 1; }
 
 	mkdir -p "$pkgdir/$tooldir"
 	cp -a "$dist/." "$pkgdir/$tooldir/"
+
+	# Replace DXVK 3 with Valve Proton 11's DXVK 2.7.1 DLLs.
+	local dxvk="$pkgdir/$tooldir/files/lib/wine/dxvk"
+	[ -d "$srcdir/dxvk" ] || { echo "DXVK donor tree not found" >&2; return 1; }
+	rm -rf "$dxvk"
+	cp -a "$srcdir/dxvk" "$dxvk"
+	# d7vk also requires storageBuffer8BitAccess; fall back to Wine's ddraw.
+	rm -rf "$pkgdir/$tooldir/files/lib/wine/d7vk"
 
 	install -Dm644 "$srcdir/compatibilitytool.vdf" "$pkgdir/$tooldir/compatibilitytool.vdf"
 	install -Dm644 "$srcdir/toolmanifest.vdf" "$pkgdir/$tooldir/toolmanifest.vdf"

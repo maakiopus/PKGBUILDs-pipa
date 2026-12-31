@@ -56,13 +56,13 @@ PACKAGES = (
         "url": "https://gitlab.postmarketos.org/postmarketOS/swclock-offset/-/archive/{ver}/swclock-offset-{ver}.tar.gz",
     },
     {
-        "dir": "proton-ge",
+        "dir": "proton-ge-dxvk2",
         "kind": "github",
-        "auto": True,
+        "auto": False,
         "repo": "GloriousEggroll/proton-ge-custom",
         "tag_prefix": "",
         "tag_regex": r"^GE-Proton\d+-\d+$",
-        "version_var": "_tag",
+        "version_var": "_srctag",
         "marker": "GloriousEggroll/proton-ge-custom",
         "url": "https://github.com/GloriousEggroll/proton-ge-custom/releases/download/{tag}/{tag}-aarch64.tar.gz",
     },
@@ -382,7 +382,10 @@ def main():
     if manual and not requested and not args.all:
         log(f"manual (not auto-updated): {', '.join(manual)}")
     if not requested and not args.all:
-        log("manual (no updater): " + ", ".join(f"{name} ({why})" for name, why in MANUAL.items()))
+        log(
+            "manual (no updater): "
+            + ", ".join(f"{name} ({why})" for name, why in MANUAL.items())
+        )
 
     failures = []
     for package in selected:

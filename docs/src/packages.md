@@ -69,8 +69,8 @@ any other third-party source: it can change the system.
 - `fex-emu`, `fex-rootfs`: FEX x86/x86-64 emulator and x86_64 Arch rootfs
 - `steam`, `steam-game-launch`: native ARM64 Steam client installer/launcher and
   per-game launch wrapper
-- `proton-ge`, `proton-cachyos`, `proton-arm`: ARM64 Proton compatibility tools
-  and ARM Proton plumbing
+- `proton-ge-dxvk2`, `proton-cachyos`, `proton-arm`: ARM64 Proton compatibility
+  tools and ARM Proton plumbing (`proton-ge-dxvk2` uses DXVK 2.7.1 for Adreno 650)
 
 For missing or outdated packages, open an issue on
 [PKGBUILDs-pipa](https://github.com/maakiopus/PKGBUILDs-pipa) or send a pull request to

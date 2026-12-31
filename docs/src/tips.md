@@ -183,7 +183,7 @@ Firefox and Chromium-based browsers. It does not work for Flatpak browsers.
 Native ARM64 Steam, Proton, FEX, and Turnip are packaged in `pipa-alarm`:
 
 ```bash
-sudo pacman -S steam proton-ge proton-cachyos proton-arm fex-emu fex-rootfs
+sudo pacman -S steam proton-ge-dxvk2 proton-cachyos proton-arm fex-emu fex-rootfs
 ```
 
 Optional:

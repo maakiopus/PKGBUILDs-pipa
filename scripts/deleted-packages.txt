@@ -4,5 +4,6 @@ gamescope
 iio-sensor-proxy-libssc
 bluez-git
 wine-aarch64
+proton-ge
 libssc
 pipa-speakersafetyd
