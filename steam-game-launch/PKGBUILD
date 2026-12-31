@@ -22,7 +22,7 @@ source=('steam-arm-game-launch'
         'MangoHud.conf')
 sha512sums=('37e2b135f1213bd5e0c671756d5bff10d873d25bfcc54cbe834eedb1c59ed82c118adad3b4f2b48ba246fdcf61e5c472afcd0f015fc81f9a833cccd2f543d30d'
             'a49f71d50055c1e32e0edeba3a4dcfec97e29241b3d63ca01c3859130c2ed4bd287b9c0a6035f7b2817d78027889decfd5134cba2ab99f2dfb22016cfc8fe0d5'
-            '8b35f3c262837cab3a98ebfcb7f7e8d76c3394874bd689034dffa537488aa797ab294b528e37223b0eca304a16d8c422d44e282608b8a4febe3ebc1e407d08a1')
+            '80e31d17f7a5235381e10e205b4c2ec72cb07b2d9f692fd9d937b834938c3fcb024557ff78ecb825333e2a150a2e34a1855c5edb1b78dd7a189597a3566c9411')
 
 package() {
   install -Dm755 "${srcdir}/steam-arm-game-launch" "${pkgdir}/usr/bin/steam-arm-game-launch"
