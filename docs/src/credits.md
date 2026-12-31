@@ -25,6 +25,7 @@ people below. If you find an error, it is probably mine, not theirs.
 - [map220v](https://github.com/map220v)
 - [maverickjb](https://github.com/maverickjb)
 - [rmuxnet](https://github.com/rmuxnet)
+- [locoholy](https://github.com/locoholy)
 - nixxiz and nikroks from the pipa Telegram groups
 - Bluebunny, Cvbnm90i, Damillora and Xelef2000 from the Nura wiki contributor list
 - the [postmarketOS team](https://postmarketos.org)

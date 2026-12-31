@@ -123,6 +123,46 @@ case $1/$2 in
 esac
 ```
 
+## Deep suspend-to-idle
+
+The pipa kernel has an opt-in deep suspend-to-idle mode. It offlines secondary
+CPUs during suspend and lets the panel and touch controller enter their full
+suspend paths. Fast s2idle keeps the panel and touch powered for a faster
+resume.
+
+In 20-minute measurements with Wi-Fi and a USB-C Ethernet adapter connected,
+fast s2idle used 782 mW and deep s2idle used 515 mW, about 34% less.
+
+Enable deep mode for subsequent suspends:
+
+```bash
+echo 1 | sudo tee /sys/power/deep_s2idle
+```
+
+Return to fast s2idle:
+
+```bash
+echo 0 | sudo tee /sys/power/deep_s2idle
+```
+
+The setting defaults to `0` and resets to `0` at boot. Check the current value
+with:
+
+```bash
+cat /sys/power/deep_s2idle
+```
+
+Deep mode has a slower resume than fast s2idle. Test suspend and wake before
+relying on it overnight:
+
+```bash
+sudo rtcwake -m mem -s 10
+```
+
+> **Note:** The mode does not handle userspace sleep policy. Stop active sleep
+> inhibitors before testing suspend, and switch PPS charging to fixed charging
+> before long suspends if a policy daemon keeps PPS active.
+
 ## Widevine for Firefox and Chromium
 
 Install the `widevine` package from this repository. It configures the CDM for
