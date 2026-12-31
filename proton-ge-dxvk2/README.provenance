@@ -1,0 +1,12 @@
+# proton-ge-dxvk2
+
+Derived from pocknix-os `packages/gpu/proton-ge-dxvk2`:
+https://github.com/shuuri-labs/pocknix-os/tree/main/packages/gpu/proton-ge-dxvk2
+
+GE-Proton (ARM64) normally bundles DXVK 3, which requires
+`storageBuffer8BitAccess`. Adreno 650 on SM8250 does not provide that feature,
+so this package replaces GE's `files/lib/wine/dxvk` with Valve Proton 11's
+DXVK 2.7.1 DLLs and removes `d7vk` (which also requires 8-bit storage).
+
+Donor: https://pocknix.shuuri.net/mirror/dxvk-arm64-2.7.1-504-valve-proton11.tar.xz
+SHA-512: 77271899082514bd69b504e7840c046db5ec7e963e6e27067fddcbbc0b517783e2350dafd8a89714e0405f281b4a61d087b1c75e31be50183c2b457e44ff6b5c

@@ -33,7 +33,7 @@ device-xiaomi-pipa            # requires: bootmac hexagonrpcd pipa-kernel-hooks 
 box64
 mangohud-git
 widevine
-proton-ge
+proton-ge-dxvk2
 proton-cachyos
 firefox
 mesa
