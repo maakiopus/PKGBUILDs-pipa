@@ -219,6 +219,26 @@ def resolve_prefix(prefix_arg: str | None, executable: pathlib.Path) -> pathlib.
     return base / "steam-arm" / "prefixes" / name
 
 
+def default_mangohud_config() -> pathlib.Path:
+    override = os.environ.get("PIPA_MANGOHUD_DEFAULT_CONFIG")
+    return pathlib.Path(override) if override else pathlib.Path("/usr/share/steam-game-launch/MangoHud.conf")
+
+
+def apply_default_mangohud(env: dict[str, str], mangohud: bool) -> dict[str, str]:
+    if not mangohud or env.get("MANGOHUD_CONFIGFILE") or env.get("MANGOHUD_CONFIG"):
+        return {}
+    config_home = env.get("XDG_CONFIG_HOME", "")
+    home = pathlib.Path(env.get("HOME", str(pathlib.Path.home())))
+    base = pathlib.Path(config_home) if config_home.startswith("/") else home / ".config"
+    if (base / "MangoHud" / "MangoHud.conf").is_file() or pathlib.Path("/etc/MangoHud.conf").is_file():
+        return {}
+    default_config = default_mangohud_config()
+    if not default_config.is_file():
+        return {}
+    env["MANGOHUD_CONFIGFILE"] = str(default_config)
+    return {"MANGOHUD_CONFIGFILE": str(default_config)}
+
+
 def wrap_command(choice: Choice, inner: list[str], args: argparse.Namespace) -> list[str]:
     if not choice.gamescope:
         if not choice.mangohud:
@@ -357,6 +377,7 @@ def run_mode(prog: str, args: argparse.Namespace, executable: pathlib.Path) -> i
         check_requirements(choice.gamescope, choice.mangohud)
         check_wayland(args, choice.gamescope)
         cmd, cwd, env, shown, prefix = build_proton(choice, executable, args.extra, args)
+        shown.update(apply_default_mangohud(env, choice.mangohud))
     else:
         if kind == "windows":
             raise UserError("x86-run is for Linux x86/x86_64 binaries; use proton-run for Windows executables")
@@ -372,6 +393,7 @@ def run_mode(prog: str, args: argparse.Namespace, executable: pathlib.Path) -> i
         check_requirements(choice.gamescope, choice.mangohud)
         check_wayland(args, choice.gamescope)
         cmd, cwd, env, shown = build_x86(choice, executable, args.extra, args)
+        shown.update(apply_default_mangohud(env, choice.mangohud))
         prefix = None
 
     if args.dry_run:

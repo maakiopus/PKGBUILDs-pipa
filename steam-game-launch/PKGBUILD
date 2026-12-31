@@ -18,13 +18,16 @@ optdepends=('steam: core-pinning defaults from steam-env'
             'mangohud: MangoHud overlay and gamescope --mangoapp'
             'turnip: ARM Vulkan driver for Adreno')
 source=('steam-arm-game-launch'
-        'game-run')
+        'game-run'
+        'MangoHud.conf')
 sha512sums=('37e2b135f1213bd5e0c671756d5bff10d873d25bfcc54cbe834eedb1c59ed82c118adad3b4f2b48ba246fdcf61e5c472afcd0f015fc81f9a833cccd2f543d30d'
-            '7c3fd4bd935c63ae0223d8b463489072ba1584a54dfe5bab7235700fd8d5364aff0aca21260cbaaa135d2551e0e661db34ca055c3b751cfe4f545ce6cd0b9af5')
+            'a49f71d50055c1e32e0edeba3a4dcfec97e29241b3d63ca01c3859130c2ed4bd287b9c0a6035f7b2817d78027889decfd5134cba2ab99f2dfb22016cfc8fe0d5'
+            '8b35f3c262837cab3a98ebfcb7f7e8d76c3394874bd689034dffa537488aa797ab294b528e37223b0eca304a16d8c422d44e282608b8a4febe3ebc1e407d08a1')
 
 package() {
   install -Dm755 "${srcdir}/steam-arm-game-launch" "${pkgdir}/usr/bin/steam-arm-game-launch"
   install -Dm755 "${srcdir}/game-run" "${pkgdir}/usr/libexec/steam-game-launch/game-run"
   ln -s /usr/libexec/steam-game-launch/game-run "${pkgdir}/usr/bin/proton-run"
   ln -s /usr/libexec/steam-game-launch/game-run "${pkgdir}/usr/bin/x86-run"
+  install -Dm644 "${srcdir}/MangoHud.conf" "${pkgdir}/usr/share/steam-game-launch/MangoHud.conf"
 }
