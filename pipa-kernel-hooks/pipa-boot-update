@@ -52,6 +52,7 @@ AUTOFLASH_KERNEL=""
 AUTOFLASH_SLOT=""
 AUTOFLASH_ENABLED=0
 AUTOFLASH_LEGACY=0
+ASK_REPLY=""
 BOOTLOADER=""
 BOOT_MODE=""
 TETO_ACTIVE=0
@@ -161,27 +162,29 @@ can_prompt() {
     return 0
 }
 
-read_answer() {
+ask() {
     local prompt="$1" default="$2" answer=""
+    log "$prompt"
     if [[ -t 0 ]]; then
-        read -rp "$prompt" answer || answer=""
-    elif exec 3<>/dev/tty 2>/dev/null; then
-        read -rp "$prompt" answer <&3 || answer=""
+        read -r answer || answer=""
+    elif { exec 3<>/dev/tty; } 2>/dev/null; then
+        read -r answer <&3 || answer=""
         exec 3<&-
     else
         answer="$default"
     fi
     [[ -n "$answer" ]] || answer="$default"
-    printf '%s\n' "$answer"
+    ASK_REPLY="$answer"
 }
 
 confirm_default_yes() {
     local prompt="$1" answer=""
+    log "$prompt"
     if [[ -t 0 ]]; then
-        read -rp "$prompt" answer || return 1
+        read -r answer || return 1
     else
-        exec 3<>/dev/tty 2>/dev/null || return 1
-        if ! read -rp "$prompt" answer <&3; then
+        { exec 3<>/dev/tty; } 2>/dev/null || return 1
+        if ! read -r answer <&3; then
             exec 3<&-
             return 1
         fi
@@ -196,15 +199,6 @@ in_array() {
     shift
     for item in "$@"; do
         [[ "$item" == "$needle" ]] && return 0
-    done
-    return 1
-}
-
-index_of() {
-    local needle="$1" i
-    shift
-    for (( i = 1; i <= $#; i++ )); do
-        [[ "${!i}" == "$needle" ]] && { printf '%s\n' "$i"; return 0; }
     done
     return 1
 }
@@ -461,70 +455,12 @@ resolve_kernel() {
     return 1
 }
 
-kernel_markers() {
-    local kernel="$1" primary="$2" marker=""
-    [[ "$kernel" == "$primary" ]] && marker+=" [current primary]"
-    [[ "$kernel" == "$(running_kernel_id 2>/dev/null || true)" ]] && marker+=" [running]"
-    printf '%s' "$marker"
-}
-
 choose_kernel() {
-    local primary="$1" i kernel reply chosen default_idx
-    if (( ${#ALL_KERNELS[@]} == 1 )); then
-        SELECTED_KERNEL="${ALL_KERNELS[0]}"
-        SET_PRIMARY=0
-        return 0
-    fi
-    SELECTED_KERNEL="$primary"
+    SELECTED_KERNEL="$1"
     SET_PRIMARY=0
-    if ! can_prompt; then
-        log "Multiple kernels are installed:"
-        for i in "${!ALL_KERNELS[@]}"; do
-            kernel="${ALL_KERNELS[$i]}"
-            log "  - $kernel ($(kernel_release "$kernel"))$(kernel_markers "$kernel" "$primary")"
-        done
-        log "No terminal is available (for example, a pacman hook without a TTY); keeping current primary '$primary'."
-        log "To choose another kernel, run one of:"
-        log "  sudo pipa-boot-update --kernel <name>"
-        log "  sudo teto-config-update --default <name>"
-        return 0
+    if (( ${#ALL_KERNELS[@]} > 1 )); then
+        log "Multiple kernels installed; using '$SELECTED_KERNEL' (set kernel= in $AUTOFLASH_FILE to change default)."
     fi
-    log "Multiple kernels are installed:"
-    for i in "${!ALL_KERNELS[@]}"; do
-        kernel="${ALL_KERNELS[$i]}"
-        log "  $((i + 1))) $kernel ($(kernel_release "$kernel"))$(kernel_markers "$kernel" "$primary")"
-    done
-    if [[ "$BOOT_MODE" == uboot ]]; then
-        log "Why: U-Boot needs one kernel as the default extlinux entry."
-        log "U-Boot mode updates $UBOOT_EXTLINUX; boot_a/boot_b stay untouched."
-    elif [[ "$BOOT_MODE" == teto ]]; then
-        log "Why: teto-boot needs one kernel as its default boot entry."
-        log "teto-boot is configured, so boot.img is not flashed; boot_a/boot_b stay untouched."
-    else
-        log "Why: pipa-boot-update builds boot.img from one kernel and records it as the default."
-    fi
-    if [[ "$BOOT_MODE" == uboot ]]; then
-        log "Other kernels stay available in the extlinux menu."
-    elif [[ "$BOOT_MODE" == teto ]] || teto_present; then
-        log "Other kernels stay available in the teto boot menu."
-    fi
-    default_idx="$(index_of "$primary" "${ALL_KERNELS[@]}" || printf '1')"
-    while true; do
-        reply="$(read_answer "Enter kernel number or name [$default_idx] ($primary), or press Enter to keep it: " "$default_idx")"
-        if [[ "$reply" =~ ^[0-9]+$ ]] && (( reply >= 1 && reply <= ${#ALL_KERNELS[@]} )); then
-            chosen="${ALL_KERNELS[$((reply - 1))]}"
-            break
-        fi
-        if chosen="$(resolve_kernel "$reply")"; then
-            break
-        fi
-        log "Invalid choice '$reply': enter a number from 1 to ${#ALL_KERNELS[@]} or an installed kernel name."
-    done
-    SELECTED_KERNEL="$chosen"
-    if [[ "$chosen" != "$primary" ]]; then
-        SET_PRIMARY=1
-    fi
-    return 0
 }
 
 write_autoflash_primary() {
@@ -812,7 +748,8 @@ flash_boot_img() {
             return 0
         fi
         slot="$(active_slot)" || die "failed to detect active slot"
-        reply="$(read_answer "Flash boot.img for '$SELECTED_KERNEL' to active slot '$slot'? [y/N]: " "N")"
+        ask "Flash boot.img for '$SELECTED_KERNEL' to active slot '$slot'? [y/N]: " "N"
+        reply="$ASK_REPLY"
         [[ "$reply" =~ ^[Yy]$ ]] || { log "Aborted by user."; return 1; }
         log "Add 'slot=a' or 'slot=b' to $AUTOFLASH_FILE to enable automatic flashing."
     else
@@ -825,7 +762,8 @@ flash_boot_img() {
         if ! can_prompt; then
             die "teto-boot is installed on boot_b; refusing to auto-flash boot_b (flashing it would wipe teto)"
         fi
-        reply="$(read_answer "Type y to wipe teto-boot and overwrite boot_b with boot.img? [y/N]: " "N")"
+        ask "Type y to wipe teto-boot and overwrite boot_b with boot.img? [y/N]: " "N"
+        reply="$ASK_REPLY"
         [[ "$reply" =~ ^[Yy]$ ]] || die "aborted to protect teto on boot_b"
     elif [[ "$slot" == "a" ]] && teto_present; then
         log "Note: teto-boot is installed on boot_b; flashing boot_a does not erase it."
@@ -931,7 +869,8 @@ choose_bootloader_interactively() {
         log "  $((i + 1))) ${labels[$i]}"
     done
     while true; do
-        reply="$(read_answer "Select bootloader [$default_idx] (${keys[$((default_idx - 1))]}): " "$default_idx")"
+        ask "Select bootloader [$default_idx] (${keys[$((default_idx - 1))]}): " "$default_idx"
+        reply="$ASK_REPLY"
         if [[ "$reply" =~ ^[0-9]+$ ]] && (( reply >= 1 && reply <= ${#keys[@]} )); then
             BOOTLOADER_CHOICE="${keys[$((reply - 1))]}"
             return 0
@@ -948,7 +887,8 @@ choose_slot_interactively() {
     local default="$1" reply
     [[ "$default" == a || "$default" == b ]] || default=none
     while true; do
-        reply="$(read_answer "Flash boot.img automatically to slot a/b/none [$default]: " "$default")"
+        ask "Flash boot.img automatically to slot a/b/none [$default]: " "$default"
+        reply="$ASK_REPLY"
         case "$reply" in
             a|b|none)
                 AUTOFLASH_SLOT_CHOICE="$reply"
@@ -1107,18 +1047,12 @@ main() {
             teto_config_update --primary "$SELECTED_KERNEL" --no-prompt --no-autoflash || exit 1
         fi
         sync
-        if (( TETO_ACTIVE )); then
-            log "teto-boot is active: not flashing boot.img (flashing boot_b would erase teto); boot_a/boot_b left untouched"
-        else
-            log "Bootloader is set to teto-boot: not flashing boot.img; boot_a/boot_b left untouched"
-        fi
         return 0
     fi
 
     if [[ "$BOOT_MODE" == uboot ]]; then
         write_uboot_extlinux "$SELECTED_KERNEL"
         sync
-        log "U-Boot mode: not building or flashing boot.img; boot_a/boot_b left untouched"
         return 0
     fi
 

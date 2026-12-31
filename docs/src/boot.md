@@ -30,29 +30,34 @@ Edit `cmdline.txt` in the folder of the kernel you boot.
 
 ## Choosing a kernel
 
-**One kernel installed:** updates apply to it with no prompt.
+**One kernel installed:** updates apply to it.
 
-**Several kernels installed:** the hook explains why it is asking, lists
-each kernel with its version and `[current primary]` / `[running]` markers,
-and accepts a number, kernel name, or teto entry id.
+**Several kernels installed:** updates keep the kernel selected by
+`kernel=` in `/boot/.autoflash` and print a one-line reminder pointing there.
+
+To change the default, edit `/boot/.autoflash`:
+
+```text
+kernel=linux-pipa-dev
+```
+
+Then run `sudo /usr/bin/pipa-boot-update` to apply it immediately, or wait
+for the next kernel update.
+
+To select a kernel without editing the file manually:
 
 ```bash
 sudo /usr/bin/pipa-boot-update --kernel linux-pipa-dev
 ```
 
-`--kernel` (or `-k`) skips the prompt and updates the default for the
-configured bootloader. Selecting a kernel interactively also makes it the
-default.
-
-> **Note:** A pacman hook without a terminal keeps the current primary and
-> prints the installed kernels plus the `--kernel` / `teto-config-update`
-> commands needed to change it. It does not guess a new default.
+`--kernel` (or `-k`) updates the default for the configured bootloader and
+records it in `/boot/.autoflash`.
 
 ### What primary means
 
 | Target | Effect |
 |---|---|
-| `/boot/.autoflash` | `kernel=<name>` is written |
+| `/boot/.autoflash` | `kernel=<name>` selects the primary kernel |
 | `/boot/teto/teto.cfg` | `default` follows the primary for managed kernel entries |
 | `/boot/extlinux/extlinux.conf` | `DEFAULT` follows the primary |
 | `/boot/boot.img` | Built from that kernel (legacy non-teto boot) |
@@ -93,9 +98,9 @@ are reported. A valid file without `kernel=` uses the running kernel, then
 
 When validation fails, an interactive terminal can repair the file: the prompt
 lists only installed bootloaders (teto only with `teto-boot`, U-Boot only with
-`uboot-pipa` and a valid `/boot` FAT filesystem), asks for the primary kernel,
-and rewrites `/boot/.autoflash`. Without a terminal, the hook prints the
-errors and skips bootloader management without changing `.autoflash`, boot
+`uboot-pipa` and a valid `/boot` FAT filesystem), keeps the selected primary
+kernel, and rewrites `/boot/.autoflash`. Without a terminal, the hook prints
+the errors and skips bootloader management without changing `.autoflash`, boot
 configuration, or boot slots; package installation still completes.
 
 Legacy single-character or bare-kernel files are migrated to `key=value`
