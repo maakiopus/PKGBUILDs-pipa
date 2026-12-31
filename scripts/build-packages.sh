@@ -194,6 +194,14 @@ read_pkg_versions() {
     fi
 }
 
+published_artifact_exists() {
+    local dir="$1" pkg_name="$2" ver_rel="$3" artifact
+    for artifact in "$dir/$pkg_name-$ver_rel-"*.pkg.tar.*; do
+        [[ -f "$artifact" && "$artifact" != *.sig ]] && return 0
+    done
+    return 1
+}
+
 # Every package name the source tree intends to publish. Anything published
 # outside this set is stale and gets removed below.
 declare -A WANTED=()
@@ -239,7 +247,7 @@ else
             versions="$(read_pkg_versions "$SRC_DIR/$name/PKGBUILD")"
             while IFS=' ' read -r pkg_name ver_rel; do
                 [[ -n "$pkg_name" ]] || continue
-                if ! compgen -G "$SEED_DIR/repo/$pkg_name-$ver_rel-*.pkg.tar.*" > /dev/null; then
+                if ! published_artifact_exists "$SEED_DIR/repo" "$pkg_name" "$ver_rel"; then
                     log "Repair $name: no published $pkg_name $ver_rel"
                     REBUILD["$name"]=1
                     break
