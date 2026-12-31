@@ -11,10 +11,12 @@ and Linux with `fastboot set_active`. The optional teto boot menu is recommended
 if you want to choose an OS at every boot without switching slots.
 
 - U-Boot as a secondary bootloader, providing UEFI and a boot menu (used by
-  Nura/postmarketOS)
+  Nura/postmarketOS); the packaged `uboot-pipa` build is described in
+  [Kernel and boot configuration](boot.md#u-boot).
 - teto (`teto-boot`): recommended boot menu for Android and Linux. See
   [Add the teto boot menu](#4-add-the-teto-boot-menu-recommended).
-- other bootloaders discussed in the pipa groups
+- other bootloaders discussed in the pipa groups; create
+  `/boot/.external-bootloader` to stop automatic bootloader management.
 
 > **Warning:** Repartitioning erases all data on the device. Back up first. If a
 > command fails, stop and ask in
