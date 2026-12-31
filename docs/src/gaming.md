@@ -85,7 +85,9 @@ Turnip on Adreno 650 reports `storageBuffer8BitAccess=false` and `descriptorInde
 | Proton 11.0 (ARM64) | Works on Adreno 650 with bundled DXVK 2.7.1. |
 | `proton-ge` 11.19 | Upstream build uses DXVK 3 and fails. Pocknix's SM8250 `proton-ge-dxvk2` pins Valve Proton 11's DXVK 2.7.1 and removes `d7vk`. |
 
-## Launching manually with Proton
+## Launching without wrappers
+
+### Launching manually with Proton
 
 ```bash
 mkdir -p "$HOME/.local/share/steam-arm/prefixes/example"
@@ -98,7 +100,7 @@ PROTON_DXVK_SAREK=1 gamescope --backend wayland -W 1280 -H 720 -r 60 -- \
 
 `proton-run --dry-run` prints the helper equivalent.
 
-## Direct FEX and box64
+### Direct FEX and box64
 
 ```bash
 FEX /path/to/amd64-binary
@@ -107,7 +109,7 @@ box64 /path/to/amd64-binary
 
 `FEX` uses `fex-rootfs` and `fex-emu`; `proton-arm-guestos.service` mounts the rootfs at `/usr/share/guestos/fex-mesa` for Steam's FEX compatibility tool. `FEXBash` opens an x86_64 shell. `box64` uses host libraries.
 
-## Binfmt
+### Binfmt
 
 | Package | Rules |
 |---|---|
