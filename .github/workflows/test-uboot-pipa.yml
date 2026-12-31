@@ -1,0 +1,50 @@
+name: Test build uboot-pipa
+
+on:
+  pull_request:
+    paths:
+      - 'uboot-pipa/**'
+      - '.github/workflows/test-uboot-pipa.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    container:
+      image: menci/archlinuxarm:base-devel
+    steps:
+      - name: Bootstrap container tooling
+        run: |
+          pacman-key --init >/dev/null
+          pacman-key --populate archlinuxarm >/dev/null
+          pacman -Syu --noconfirm --needed --disable-sandbox git curl
+
+      - name: Checkout PKGBUILDs
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          pacman-key --add "$GITHUB_WORKSPACE/scripts/pipa-alarm.gpg" >/dev/null
+          pacman-key --lsign-key EE38C665B60ABB17D5C225E66609F7308409D3AF >/dev/null
+          printf '\n[pipa-alarm]\nSigLevel = Required DatabaseRequired\nServer = https://alarm.maaki.cc/repo/\n' >> /etc/pacman.conf
+          pacman -Sy --noconfirm --disable-sandbox
+          pacman -S --noconfirm --needed --disable-sandbox bc bison flex python mkbootimg-pipa
+
+      - name: Build uboot-pipa
+        run: |
+          set -euo pipefail
+          id -u builder >/dev/null 2>&1 || useradd -m builder
+          chown -R builder:builder "$GITHUB_WORKSPACE"
+          su - builder -c "cd \"$GITHUB_WORKSPACE/uboot-pipa\" && makepkg --noconfirm --cleanbuild"
+          ls -lh uboot-pipa/*.pkg.tar.zst
+
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: uboot-pipa-${{ github.run_number }}
+          path: uboot-pipa/*.pkg.tar.zst
+          if-no-files-found: error
