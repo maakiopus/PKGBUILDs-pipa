@@ -1,0 +1,28 @@
+--- a/board/qualcomm/qcom-phone.env
++++ b/board/qualcomm/qcom-phone.env
+@@ -21,7 +21,7 @@
+ # bootretry will run this command over and over, if we fail once
+ # then bail out to the boot menu instead (with a pause to read
+ # the error message)
+-bootcmd=bootefi bootmgr; pause; run menucmd
++bootcmd=bootflow scan -lb; pause; run menucmd
+ 
+ # When entering the menu (either from button press or failed boot)
+ # remap bootcmd so it will re-open the menu and we won't get stuck
+@@ -29,7 +29,7 @@
+ menucmd=setenv bootcmd run menucmd; bootmenu -1
+ 
+ # Pause is used so the output can be read on the display
+-bootmenu_0=Boot=bootefi bootmgr; pause
++bootmenu_0=Boot Linux=bootflow scan -lb; pause
+ bootmenu_1=Enable serial console gadget=run serial_gadget
+ bootmenu_2=Enable USB mass storage=echo "Press any key to exit UMS mode"; ums 0 scsi 0
+ bootmenu_3=Enable fastboot mode=echo "Press any key to exit fastboot mode"; run fastboot
+@@ -41,6 +41,7 @@
+ bootmenu_8=Board info=bdinfo; pause
+ bootmenu_9=Dump bootargs=fdt addr $fdt_addr_r; fdt print /chosen bootargs; pause
+ bootmenu_10=Power off=poweroff
++bootmenu_11=Boot EFI=bootefi bootmgr; pause
+ 
+ # Allow holding the volume down button while U-Boot loads to enter
+ # the boot menu
