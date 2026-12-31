@@ -156,9 +156,10 @@ The optional `uboot-pipa` package provides a U-Boot image for `boot_b` and
 the `uboot-flash-bootloader` helper. U-Boot boots `/extlinux/extlinux.conf`
 from a FAT32 EFI system partition mounted at `/boot`.
 
-> **Note:** The packaged image is built from upstream U-Boot with the pipa
-> device tree and standard boot enabled. Hardware boot validation has not
-> been performed for this package layout.
+> **Note:** The packaged image was validated on pipa by booting Linux from
+> `/extlinux/extlinux.conf` on the ESP. It includes patches to skip the global
+> EFI bootmgr during standard boot and scan up to 128 GPT partitions, so an
+> ESP at partition 36 is found.
 
 ### Requirements
 
