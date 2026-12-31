@@ -11,18 +11,27 @@ sudo pacman -S steam proton-cachyos proton-arm fex-emu fex-rootfs box64 \
 
 `proton-ge` is packaged, but DXVK 3 fails on Adreno 650. Use `proton-cachyos` with DXVK-Sarek or Steam's `Proton 11.0 (ARM64)`.
 
-## Helpers
+## Running Windows applications
 
-`proton-run` runs Windows games; `x86-run` runs Linux x86/x86_64 binaries. Both select installed tools, create prefixes under `$HOME/.local/share/steam-arm/prefixes/<name>`, and wrap gamescope or MangoHud.
+`proton-run` runs `.exe` files with `proton-cachyos` (default) or Steam `Proton 11.0 (ARM64)`. Prefixes live in `$HOME/.local/share/steam-arm/prefixes/<name>`.
 
 ```bash
+proton-run ./executable.exe
 proton-run --gamescope --mangohud ./executable.exe
 proton-run --proton proton11 --prefix example ./executable.exe
+```
+
+## Running Linux x86 applications
+
+`x86-run` runs Linux x86/x86_64 binaries with FEX (default) or box64.
+
+```bash
+x86-run ./amd64-binary
 x86-run --gamescope --mangohud ./amd64-binary
 x86-run --runner box64 ./amd64-binary
 ```
 
-Run them as the desktop user. Without mode flags in a terminal, a menu lists installed gamescope and MangoHud combinations. `--help` lists options; `--dry-run` prints the command. Gamescope defaults to `--backend wayland` at 1280x720 and 60 Hz (`--resolution`, `--refresh`). Without user MangoHud configuration, both use `/usr/share/steam-game-launch/MangoHud.conf` (top-left, `font_scale=1.8`, switching keybinds disabled).
+Both helpers run as the desktop user. In a terminal without mode flags, they show installed gamescope/MangoHud combinations. `--help` lists options; `--dry-run` prints the command. Gamescope defaults to `--backend wayland`, 1280x720 at 60 Hz (`--resolution`, `--refresh`). Without user MangoHud configuration, both use `/usr/share/steam-game-launch/MangoHud.conf` (top-left, `font_scale=1.8`, switching keybinds disabled).
 
 ## Steam
 
