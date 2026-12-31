@@ -247,6 +247,11 @@ the default mode. Gamescope defaults to `--backend wayland`, 1280x720 at
 60 Hz; change it with `--resolution` and `--refresh`. `--dry-run` prints the
 command, `--menu` forces the menu, and `--help` lists every flag.
 
+When `MANGOHUD_CONFIGFILE` is unset and no user MangoHud configuration exists,
+both commands use `/usr/share/steam-game-launch/MangoHud.conf` as the default.
+The bundled configuration uses the top-left position and removes the HUD
+position and preset switching keybinds.
+
 ### Configuring binfmt to auto translate x86_64 binaries
 
 The packages install systemd-binfmt rules:
