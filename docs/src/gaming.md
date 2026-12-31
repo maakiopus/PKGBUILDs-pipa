@@ -2,8 +2,6 @@
 
 > **Related articles:** [Gaming reference](gaming-advanced.md), [Tips and tricks](tips.md), [Hardware support](hardware.md), [Package repository](packages.md)
 
-`steam-game-launch` provides two launchers: `proton-run` for Windows executables and `x86-run` for Linux x86/x86_64 binaries. They handle prefixes, installed Proton/FEX tools, gamescope, and MangoHud.
-
 ## Installation
 
 ```bash
