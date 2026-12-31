@@ -574,12 +574,19 @@ done
 
 # ---------------------------------------------------------------------------
 # Sign every published artifact. makepkg builds with !sign, but clients use
-# SigLevel = Required, so each package needs a .sig next to it.
+# SigLevel = Required, so each package needs a valid .sig next to it.
 # ---------------------------------------------------------------------------
+# Drop orphan signatures left from a seed where the tarball was missing.
+for sig in "$OUT_DIR"/*.sig; do
+    [[ -e "$sig" ]] || continue
+    [[ -e "${sig%.sig}" ]] || rm -f "$sig"
+done
 if [[ -n "${REPO_SIGN_KEY:-}" ]]; then
     for artifact in "$OUT_DIR"/*.pkg.tar.xz; do
         [[ -e "$artifact" ]] || continue
-        [[ -f "$artifact.sig" ]] && continue
+        if [[ -f "$artifact.sig" ]] && gpg --batch --verify "$artifact.sig" "$artifact" >/dev/null 2>&1; then
+            continue
+        fi
         gpg --batch --yes --detach-sign -u "$REPO_SIGN_KEY" "$artifact" ||
             die "failed to sign $(basename "$artifact")"
     done
