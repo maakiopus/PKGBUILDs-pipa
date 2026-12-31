@@ -222,26 +222,30 @@ the rootfs at `/usr/share/guestos/fex-mesa` for Steam's FEX compatibility
 tool. `FEXBash` opens an x86_64 shell. `box64` uses host libraries and can run
 simpler binaries without the FEX rootfs.
 
-### Launcher wrapper
+### Game launchers
 
-`pipa-game-run` (from `steam-game-launch`) detects Windows PE and Linux
-executables, creates a Proton prefix under
-`$HOME/.local/share/steam-arm/prefixes/<name>`, and offers the installed
-Proton, FEX, box64, gamescope, and MangoHud combinations.
+`proton-run` and `x86-run` (from `steam-game-launch`) run Windows and Linux
+x86 games with an installed launch-option menu.
 
 ```bash
-pipa-game-run ./executable.exe
-pipa-game-run --gamescope --mangohud ./executable.exe
-pipa-game-run --proton proton11 --prefix example ./executable.exe
-pipa-game-run --runner fex --gamescope ./amd64-binary
+proton-run ./executable.exe
+proton-run --gamescope --mangohud ./executable.exe
+proton-run --proton proton11 --prefix example ./executable.exe
+x86-run --gamescope ./amd64-binary
+x86-run --runner box64 --mangohud ./amd64-binary
 ```
 
-With a terminal and no mode options, it shows the available launch options;
-non-interactive runs use the default mode. `--prefix` accepts a name or
-absolute path. Gamescope defaults to `--backend wayland`, 1280x720 at 60 Hz;
-change it with `--resolution` and `--refresh`. `--dry-run` prints the command,
-`--menu` forces the option menu, and `--help` lists every flag.
-`Proton-CachyOS` runs with `PROTON_DXVK_SAREK=1`.
+`proton-run` accepts Windows PE executables, uses Proton-CachyOS (with
+`PROTON_DXVK_SAREK=1`) or Steam Proton 11.0, and creates a prefix under
+`$HOME/.local/share/steam-arm/prefixes/<name>`. `--prefix` accepts a name or
+absolute path. `x86-run` accepts Linux x86/x86_64 binaries and uses FEX or
+box64.
+
+With a terminal and no mode options, both commands show available
+gamescope/MangoHud combinations for installed tools; non-interactive runs use
+the default mode. Gamescope defaults to `--backend wayland`, 1280x720 at
+60 Hz; change it with `--resolution` and `--refresh`. `--dry-run` prints the
+command, `--menu` forces the menu, and `--help` lists every flag.
 
 ### Configuring binfmt to auto translate x86_64 binaries
 
