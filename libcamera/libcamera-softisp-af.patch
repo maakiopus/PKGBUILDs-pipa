@@ -1,5 +1,5 @@
 diff --git a/Documentation/runtime_configuration.rst b/Documentation/runtime_configuration.rst
-index a71b715..4a1931c 100644
+index a71b715a..8b462087 100644
 --- a/Documentation/runtime_configuration.rst
 +++ b/Documentation/runtime_configuration.rst
 @@ -138,6 +138,25 @@ LIBCAMERA_RPI_CONFIG_FILE
@@ -21,7 +21,7 @@ index a71b715..4a1931c 100644
 +   shader; ``dpc`` additionally corrects hot and dead pixels with a
 +   neighbour-based defect pixel correction. The ``unpack`` and ``dpc`` modes
 +   only apply to packed 10/12-bit Bayer input and are ignored otherwise.
-+   Disabled by default.
++   Defaults to ``dpc``.
 +
 +   Example value: ``dpc``
 +
@@ -29,7 +29,7 @@ index a71b715..4a1931c 100644
     Define a custom IPA tuning file to use with the pipeline handler `NAME`.
  
 diff --git a/include/libcamera/internal/egl.h b/include/libcamera/internal/egl.h
-index d6fb6fe..2416855 100644
+index d6fb6fe0..24168551 100644
 --- a/include/libcamera/internal/egl.h
 +++ b/include/libcamera/internal/egl.h
 @@ -94,6 +94,7 @@ public:
@@ -41,7 +41,7 @@ index d6fb6fe..2416855 100644
  private:
  	LIBCAMERA_DISABLE_COPY_AND_MOVE(eGLImage)
 diff --git a/include/libcamera/internal/software_isp/meson.build b/include/libcamera/internal/software_isp/meson.build
-index df7c3b9..6437aa5 100644
+index df7c3b97..6437aa5e 100644
 --- a/include/libcamera/internal/software_isp/meson.build
 +++ b/include/libcamera/internal/software_isp/meson.build
 @@ -6,4 +6,5 @@ libcamera_internal_headers += files([
@@ -51,7 +51,7 @@ index df7c3b9..6437aa5 100644
 +    'swstats_egl.h',
  ])
 diff --git a/include/libcamera/internal/software_isp/software_isp.h b/include/libcamera/internal/software_isp/software_isp.h
-index b649106..3df86a4 100644
+index b6491063..3df86a4b 100644
 --- a/include/libcamera/internal/software_isp/software_isp.h
 +++ b/include/libcamera/internal/software_isp/software_isp.h
 @@ -74,7 +74,7 @@ public:
@@ -78,7 +78,7 @@ index b649106..3df86a4 100644
  	void inputReady(FrameBuffer *input);
  	void outputReady(FrameBuffer *output);
 diff --git a/include/libcamera/internal/software_isp/swisp_stats.h b/include/libcamera/internal/software_isp/swisp_stats.h
-index 65d826f..37c9c88 100644
+index 65d826f6..37c9c881 100644
 --- a/include/libcamera/internal/software_isp/swisp_stats.h
 +++ b/include/libcamera/internal/software_isp/swisp_stats.h
 @@ -17,7 +17,7 @@ namespace libcamera {
@@ -120,7 +120,7 @@ index 65d826f..37c9c88 100644
  
  } /* namespace libcamera */
 diff --git a/include/libcamera/internal/software_isp/swstats_cpu.h b/include/libcamera/internal/software_isp/swstats_cpu.h
-index 5518709..b0dc78e 100644
+index 55187092..b0dc78e4 100644
 --- a/include/libcamera/internal/software_isp/swstats_cpu.h
 +++ b/include/libcamera/internal/software_isp/swstats_cpu.h
 @@ -36,15 +36,7 @@ class SwStatsCpu
@@ -268,8 +268,110 @@ index 5518709..b0dc78e 100644
  	SharedMemObject<SwIspStats> sharedStats_;
  	Benchmark bench_;
  };
+diff --git a/include/libcamera/internal/software_isp/swstats_egl.h b/include/libcamera/internal/software_isp/swstats_egl.h
+new file mode 100644
+index 00000000..affc2499
+--- /dev/null
++++ b/include/libcamera/internal/software_isp/swstats_egl.h
+@@ -0,0 +1,96 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/*
++ * GPU based software statistics implementation
++ */
++
++#pragma once
++
++#include <stdint.h>
++#include <vector>
++
++#include <libcamera/geometry.h>
++
++#include "libcamera/internal/software_isp/swstats_cpu.h"
++
++namespace libcamera {
++
++/*
++ * GPU statistics for the software ISP, selected with
++ * LIBCAMERA_SOFTISP_GPU_STATS=1. Disabled by default.
++ */
++class SwStatsEgl : public SwStatsCpu
++{
++public:
++	SwStatsEgl(const CameraManager &cm);
++	~SwStatsEgl() override;
++
++	static bool enabled();
++
++	int configure(const StreamConfiguration &inputCfg,
++		      unsigned int statsBufferCount = 1) override;
++	void setWindow(const Rectangle &window) override;
++	void processFrame(uint32_t frame, uint32_t bufferId,
++			  MappedFrameBuffer *input) override;
++	bool needsInputMapping() const override;
++	void setInputTexture(unsigned int texture) override;
++
++	void releaseGL() override;
++
++private:
++	struct GpuResult {
++		uint64_t sumR = 0;
++		uint64_t sumG = 0;
++		uint64_t sumB = 0;
++		uint64_t numPixels = 0;
++		uint64_t focusSum = 0;
++		uint64_t focusSamples = 0;
++		double variance = 0.0;
++		SwIspStats::Histogram histogram = {};
++	};
++
++	int initGL();
++	void destroyGL();
++	int runPass(unsigned int mode, std::vector<uint8_t> &data);
++	bool processGpu(MappedFrameBuffer *input, bool accumulate, GpuResult &result);
++	void applyResult(const GpuResult &result, bool accumulate);
++
++	bool initialized_;
++	bool failed_;
++	bool dirty_;
++
++	unsigned int stride_;
++	unsigned int frameHeight_;
++	unsigned int samplesX_;
++	unsigned int samplesY_;
++	unsigned int tilesX_;
++	unsigned int tilesY_;
++
++	/* Bayer format properties used by the shader. */
++	int div_;
++	bool swapLines_;
++	bool packed_;
++	bool packedGbrg_;
++	unsigned int bpp_;
++	unsigned int bitDepth_;
++
++	/* GL objects. */
++	unsigned int program_;
++	unsigned int inputTexture_;
++	unsigned int sharedInputTexture_ = 0;
++	unsigned int currentInputTexture_ = 0;
++	unsigned int tileTexture_;
++	unsigned int histTexture_;
++	unsigned int fbo_;
++	unsigned int vbo_;
++	int attrVertex_;
++	int uniformTex_;
++	int uniformTexSize_;
++	int uniformWindow_;
++	int uniformSamples_;
++	int uniformMode_;
++	int uniformSwap_;
++	int uniformYmul_;
++	int uniformThreshold_;
++};
++
++} /* namespace libcamera */
 diff --git a/include/libcamera/ipa/softisp.mojom b/include/libcamera/ipa/softisp.mojom
-index e42742e..b7c116e 100644
+index e42742ed..b7c116ec 100644
 --- a/include/libcamera/ipa/softisp.mojom
 +++ b/include/libcamera/ipa/softisp.mojom
 @@ -10,6 +10,7 @@ import "include/libcamera/ipa/core.mojom";
@@ -299,7 +401,7 @@ index e42742e..b7c116e 100644
  	metadataReady(uint32 frame, libcamera.ControlList metadata);
  };
 diff --git a/src/ipa/ipu3/algorithms/af.cpp b/src/ipa/ipu3/algorithms/af.cpp
-index e796b06..795f90f 100644
+index e796b06a..795f90fc 100644
 --- a/src/ipa/ipu3/algorithms/af.cpp
 +++ b/src/ipa/ipu3/algorithms/af.cpp
 @@ -59,25 +59,6 @@ namespace ipa::ipu3::algorithms {
@@ -570,7 +672,7 @@ index e796b06..795f90f 100644
  
  REGISTER_IPA_ALGORITHM(Af, "Af")
 diff --git a/src/ipa/ipu3/algorithms/af.h b/src/ipa/ipu3/algorithms/af.h
-index 320b674..c10a9b5 100644
+index 320b6749..c10a9b50 100644
 --- a/src/ipa/ipu3/algorithms/af.h
 +++ b/src/ipa/ipu3/algorithms/af.h
 @@ -13,6 +13,8 @@
@@ -617,7 +719,7 @@ index 320b674..c10a9b5 100644
  
  } /* namespace ipa::ipu3::algorithms */
 diff --git a/src/ipa/ipu3/ipa_context.cpp b/src/ipa/ipu3/ipa_context.cpp
-index 6632c6f..9f628cb 100644
+index 6632c6f4..9f628cb4 100644
 --- a/src/ipa/ipu3/ipa_context.cpp
 +++ b/src/ipa/ipu3/ipa_context.cpp
 @@ -88,22 +88,13 @@ namespace libcamera::ipa::ipu3 {
@@ -648,7 +750,7 @@ index 6632c6f..9f628cb 100644
  
  /**
 diff --git a/src/ipa/ipu3/ipa_context.h b/src/ipa/ipu3/ipa_context.h
-index fde628c..ca3a9fc 100644
+index fde628c2..ca3a9fc9 100644
 --- a/src/ipa/ipu3/ipa_context.h
 +++ b/src/ipa/ipu3/ipa_context.h
 @@ -24,6 +24,7 @@
@@ -674,7 +776,7 @@ index fde628c..ca3a9fc 100644
  	ipa::awb::ActiveState awb;
  	ipa::ccm::ActiveState ccm;
 diff --git a/src/ipa/ipu3/ipu3.cpp b/src/ipa/ipu3/ipu3.cpp
-index e433353..605a57e 100644
+index e4333539..605a57ee 100644
 --- a/src/ipa/ipu3/ipu3.cpp
 +++ b/src/ipa/ipu3/ipu3.cpp
 @@ -554,8 +554,7 @@ void IPAIPU3::setControls(unsigned int frame)
@@ -689,7 +791,7 @@ index e433353..605a57e 100644
  }
 diff --git a/src/ipa/libipa/af.cpp b/src/ipa/libipa/af.cpp
 new file mode 100644
-index 0000000..4380615
+index 00000000..4380615b
 --- /dev/null
 +++ b/src/ipa/libipa/af.cpp
 @@ -0,0 +1,711 @@
@@ -1406,7 +1508,7 @@ index 0000000..4380615
 +} /* namespace libcamera */
 diff --git a/src/ipa/libipa/af.h b/src/ipa/libipa/af.h
 new file mode 100644
-index 0000000..69c0b98
+index 00000000..69c0b98a
 --- /dev/null
 +++ b/src/ipa/libipa/af.h
 @@ -0,0 +1,103 @@
@@ -1514,7 +1616,7 @@ index 0000000..69c0b98
 +
 +} /* namespace libcamera */
 diff --git a/src/ipa/libipa/camera_sensor_helper.cpp b/src/ipa/libipa/camera_sensor_helper.cpp
-index c5c8a44..f585863 100644
+index c5c8a447..f5858635 100644
 --- a/src/ipa/libipa/camera_sensor_helper.cpp
 +++ b/src/ipa/libipa/camera_sensor_helper.cpp
 @@ -775,6 +775,33 @@ public:
@@ -1552,7 +1654,7 @@ index c5c8a44..f585863 100644
  {
  public:
 diff --git a/src/ipa/libipa/meson.build b/src/ipa/libipa/meson.build
-index a38d5d5..b80c3b0 100644
+index a38d5d52..b80c3b01 100644
 --- a/src/ipa/libipa/meson.build
 +++ b/src/ipa/libipa/meson.build
 @@ -1,6 +1,7 @@
@@ -1573,7 +1675,7 @@ index a38d5d5..b80c3b0 100644
      'agc_msv.cpp',
 diff --git a/src/ipa/softisp/algorithms/af.cpp b/src/ipa/softisp/algorithms/af.cpp
 new file mode 100644
-index 0000000..f56f47b
+index 00000000..f56f47b4
 --- /dev/null
 +++ b/src/ipa/softisp/algorithms/af.cpp
 @@ -0,0 +1,80 @@
@@ -1659,7 +1761,7 @@ index 0000000..f56f47b
 +} /* namespace libcamera */
 diff --git a/src/ipa/softisp/algorithms/af.h b/src/ipa/softisp/algorithms/af.h
 new file mode 100644
-index 0000000..ecf85a1
+index 00000000..ecf85a18
 --- /dev/null
 +++ b/src/ipa/softisp/algorithms/af.h
 @@ -0,0 +1,43 @@
@@ -1707,7 +1809,7 @@ index 0000000..ecf85a1
 +
 +} /* namespace libcamera */
 diff --git a/src/ipa/softisp/algorithms/meson.build b/src/ipa/softisp/algorithms/meson.build
-index d98f4b1..7d10771 100644
+index d98f4b1f..7d107711 100644
 --- a/src/ipa/softisp/algorithms/meson.build
 +++ b/src/ipa/softisp/algorithms/meson.build
 @@ -2,6 +2,7 @@
@@ -1719,7 +1821,7 @@ index d98f4b1..7d10771 100644
      'agc.cpp',
      'blc.cpp',
 diff --git a/src/ipa/softisp/data/uncalibrated.yaml b/src/ipa/softisp/data/uncalibrated.yaml
-index fc90ca5..b20ef2d 100644
+index fc90ca52..b20ef2d9 100644
 --- a/src/ipa/softisp/data/uncalibrated.yaml
 +++ b/src/ipa/softisp/data/uncalibrated.yaml
 @@ -4,6 +4,7 @@
@@ -1731,7 +1833,7 @@ index fc90ca5..b20ef2d 100644
    # Color correction matrices can be defined here. The CCM algorithm
    # has a significant performance impact, and should only be enabled
 diff --git a/src/ipa/softisp/ipa_context.h b/src/ipa/softisp/ipa_context.h
-index 62d1ae8..308a7a6 100644
+index 62d1ae84..308a7a6f 100644
 --- a/src/ipa/softisp/ipa_context.h
 +++ b/src/ipa/softisp/ipa_context.h
 @@ -7,7 +7,6 @@
@@ -1781,7 +1883,7 @@ index 62d1ae8..308a7a6 100644
  };
  
 diff --git a/src/ipa/softisp/softisp.cpp b/src/ipa/softisp/softisp.cpp
-index e35f077..bf6cc88 100644
+index e35f0773..bf6cc881 100644
 --- a/src/ipa/softisp/softisp.cpp
 +++ b/src/ipa/softisp/softisp.cpp
 @@ -27,6 +27,7 @@
@@ -1871,7 +1973,7 @@ index e35f077..bf6cc88 100644
  
  std::string IPASoftIsp::logPrefix() const
 diff --git a/src/libcamera/egl.cpp b/src/libcamera/egl.cpp
-index ff9e54a..fd215a8 100644
+index ff9e54a1..fd215a8d 100644
 --- a/src/libcamera/egl.cpp
 +++ b/src/libcamera/egl.cpp
 @@ -19,6 +19,7 @@
@@ -1994,7 +2096,7 @@ index ff9e54a..fd215a8 100644
  		return -ENODEV;
  	}
 diff --git a/src/libcamera/pipeline/simple/simple.cpp b/src/libcamera/pipeline/simple/simple.cpp
-index 2f7f4c8..67bc048 100644
+index 2f7f4c89..67bc048a 100644
 --- a/src/libcamera/pipeline/simple/simple.cpp
 +++ b/src/libcamera/pipeline/simple/simple.cpp
 @@ -34,6 +34,7 @@
@@ -2064,7 +2166,7 @@ index 2f7f4c8..67bc048 100644
  			ret = 0;
  
 diff --git a/src/libcamera/sensor/camera_sensor_properties.cpp b/src/libcamera/sensor/camera_sensor_properties.cpp
-index fbe82d4..7748b1d 100644
+index fbe82d47..7748b1d0 100644
 --- a/src/libcamera/sensor/camera_sensor_properties.cpp
 +++ b/src/libcamera/sensor/camera_sensor_properties.cpp
 @@ -149,7 +149,12 @@ const CameraSensorProperties *CameraSensorProperties::get(const std::string &sen
@@ -2107,22 +2209,456 @@ index fbe82d4..7748b1d 100644
  		{ "mira220", {
  			.unitCellSize = { 2790, 2790 },
  			.testPatternModes = {
+diff --git a/src/libcamera/shaders/dpc.frag b/src/libcamera/shaders/dpc.frag
+new file mode 100644
+index 00000000..480d2697
+--- /dev/null
++++ b/src/libcamera/shaders/dpc.frag
+@@ -0,0 +1,75 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/*
++ * dpc.frag - defect pixel correction on 16-bit Bayer samples
++ *
++ * The input is the width x height RGBA8 texture produced by unpack.frag,
++ * holding each sample as a little-endian 16-bit value in .r/.g.
++ *
++ * Approach inspired by pipa-camera,
++ * https://github.com/DragonEmperor9480/pipa-fedora-packages
++ * (GPL-2.0, DragonEmperor9480). Reimplemented from the idea only, no code
++ * copied.
++ */
++
++#ifdef GL_ES
++precision highp float;
++#endif
++
++uniform sampler2D tex_y;
++uniform vec2 tex_size;
++uniform float dpc_threshold;
++
++varying vec2 textureOut;
++
++/* Fold an out-of-range coordinate back by one Bayer period (4 samples).
++ * Plain clamping would land on the centre pixel itself or on an
++ * opposite-colour pixel, both of which corrupt the neighbour bounds
++ * along the frame edges. */
++float foldCoord(float q, float size)
++{
++	if (q < 0.0)
++		q += 4.0;
++	else if (q > size - 1.0)
++		q -= 4.0;
++	return clamp(q, 0.0, size - 1.0);
++}
++
++/* Fetch a 16-bit sample at integer pixel coordinates. */
++float sampleAt(float x, float y)
++{
++	vec2 p = vec2(foldCoord(x, tex_size.x), foldCoord(y, tex_size.y));
++	vec4 t = texture2D(tex_y, (p + 0.5) / tex_size);
++	float lo = floor(t.r * 255.0 + 0.5);
++	float hi = floor(t.g * 255.0 + 0.5);
++
++	return lo + hi * 256.0;
++}
++
++void main(void)
++{
++	vec2 p = floor(textureOut * tex_size);
++	float value = sampleAt(p.x, p.y);
++
++	/*
++	 * A defective pixel is an outlier beyond the local min/max of its
++	 * same-colour neighbours by more than the threshold. A normal edge
++	 * pixel lies between its neighbours, so it is left alone. Replace
++	 * with the closest neighbour bound, which is less visible than a
++	 * median on a hot/dead pixel.
++	 */
++	float n0 = sampleAt(p.x - 2.0, p.y);
++	float n1 = sampleAt(p.x + 2.0, p.y);
++	float n2 = sampleAt(p.x, p.y - 2.0);
++	float n3 = sampleAt(p.x, p.y + 2.0);
++	float nmin = min(min(n0, n1), min(n2, n3));
++	float nmax = max(max(n0, n1), max(n2, n3));
++
++	if (value > nmax + dpc_threshold)
++		value = nmax;
++	else if (value < nmin - dpc_threshold)
++		value = nmin;
++
++	gl_FragColor = vec4(mod(value, 256.0) / 255.0,
++			    floor(value / 256.0) / 255.0,
++			    0.0, 1.0);
++}
 diff --git a/src/libcamera/shaders/meson.build b/src/libcamera/shaders/meson.build
-index c409ff9..2aa7542 100644
+index c409ff9b..6a28f9f5 100644
 --- a/src/libcamera/shaders/meson.build
 +++ b/src/libcamera/shaders/meson.build
-@@ -7,6 +7,9 @@ shader_files = files([
+@@ -6,7 +6,11 @@ shader_files = files([
+     'bayer_1x_packed.frag',
      'bayer_unpacked.frag',
      'bayer_unpacked.vert',
++    'dpc.frag',
      'identity.vert',
 +    'swstats.frag',
 +    'swstats.vert',
-+    'unpack_dpc.frag',
++    'unpack.frag',
  ])
  
  # Generate header from shaders
+diff --git a/src/libcamera/shaders/swstats.frag b/src/libcamera/shaders/swstats.frag
+new file mode 100644
+index 00000000..924f63b2
+--- /dev/null
++++ b/src/libcamera/shaders/swstats.frag
+@@ -0,0 +1,257 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/*
++ * GPU statistics for the software ISP.
++ *
++ * The fragment shader accumulates statistics for one tile of Bayer samples.
++ * A "sample" is the same 2x2 Bayer block that SwStatsCpu() processes per
++ * iteration of its per-line statistics functions, so the accumulators can be
++ * combined into exactly the same SwIspStats values.
++ *
++ * One fragment is generated per tile. The tile accumulators are rendered into
++ * an RGBA8 texture as 24-bit integers (RGB) plus an optional 8-bit counter in
++ * the alpha channel. Tile sizes are limited to 15x15 samples so that every
++ * integer accumulator stays below 2^24 and is therefore exact in a highp
++ * float, and so that per-tile counters fit in 8 bits.
++ *
++ * Modes:
++ *   0: AWB sums of red with the number of unsaturated samples in alpha
++ *   1: AWB sum of green
++ *   2: AWB sum of blue
++ *   3: AF focus sum with the number of focus samples in alpha
++ *   4: AF variance sum
++ *   5: Luminance histogram, four bins per texel, 16 texels per tile
++ */
++
++#ifdef GL_ES
++precision highp float;
++#endif
++
++uniform sampler2D u_tex;
++uniform vec2 u_texSize;
++uniform vec2 u_window;
++uniform vec2 u_samples;
++uniform int u_mode;
++uniform int u_div;
++uniform int u_swap;
++uniform float u_ymul;
++uniform int u_threshold;
++
++#define TILE 15
++#define HIST_TEXELS 16
++
++/* Fetch one byte of Bayer data. */
++float texel(int x, int y)
++{
++	vec2 uv = vec2((float(x) + 0.5) / u_texSize.x,
++		       (float(y) + 0.5) / u_texSize.y);
++	return floor(texture2D(u_tex, uv).r * 255.0 + 0.5);
++}
++
++/* Fetch one 16-bit little endian pixel of unpacked Bayer data. */
++float texel16(int x, int y)
++{
++	return texel(x, y) + texel(x + 1, y) * 256.0;
++}
++
++/* Byte offset of sample n in the input line. */
++int sampleX(int n)
++{
++#if defined(PACKED10)
++	return int(u_window.x) * 5 / 4 + 5 * n;
++#elif defined(PACKED12)
++	return int(u_window.x) * 3 / 2 + 6 * n;
++#else
++	return (int(u_window.x) + 4 * n) * BAYER_BPP;
++#endif
++}
++
++/*
++ * Process sample n on sample row s, returning (r, g, b, y). Rows and columns
++ * outside the window return zero so that they can be used to prime the AF
++ * filter at the frame borders.
++ */
++vec4 sampleBlock(int n, int s)
++{
++	vec4 res = vec4(0.0);
++
++	if (s < 0 || n < 0)
++		return res;
++
++	int x = sampleX(n);
++	int y0 = int(u_window.y) + 4 * s;
++	int y1 = y0 + 1;
++	float b;
++	float g;
++	float g2;
++	float r;
++
++#if defined(PACKED10) || defined(PACKED12)
++  #if defined(PACKED_GBRG)
++	g = texel(x, y0);
++	b = texel(x + 1, y0);
++	r = texel(x, y1);
++	g2 = texel(x + 1, y1);
++  #else
++	b = texel(x, y0);
++	g = texel(x + 1, y0);
++	g2 = texel(x, y1);
++	r = texel(x + 1, y1);
++  #endif
++#else
++  #if BAYER_BPP == 2
++	b = texel16(x, y0);
++	g = texel16(x + 2, y0);
++	g2 = texel16(x, y1);
++	r = texel16(x + 2, y1);
++  #else
++	b = texel(x, y0);
++	g = texel(x + 1, y0);
++	g2 = texel(x, y1);
++	r = texel(x + 1, y1);
++  #endif
++#endif
++
++	if (u_swap != 0) {
++		float tmp = b;
++		b = g2;
++		g2 = tmp;
++		tmp = g;
++		g = r;
++		r = tmp;
++	}
++
++	g = floor((g + g2) * 0.5);
++
++	return vec4(r, g, b, floor((r * 77.0 + g * 150.0 + b * 29.0) * u_ymul));
++}
++
++/* Luma of sample n on sample row s, clamped like the line cache. */
++float lumaAt(int n, int s)
++{
++	if (s < 0)
++		return 0.0;
++
++	int samplesX = int(u_samples.x);
++	if (n >= samplesX)
++		n = samplesX - 1;
++
++	return sampleBlock(n, s).w;
++}
++
++vec3 encode24(float value)
++{
++	return vec3(mod(value, 256.0),
++		    mod(floor(value / 256.0), 256.0),
++		    floor(value / 65536.0)) / 255.0;
++}
++
++void main(void)
++{
++	int tx = int(gl_FragCoord.x);
++	int ty = int(gl_FragCoord.y);
++
++	if (u_mode == 5) {
++		int tileX = tx / HIST_TEXELS;
++		int group = tx - tileX * HIST_TEXELS;
++		int sampleX0 = tileX * TILE;
++		int sampleY0 = ty * TILE;
++		int bin0 = group * 4;
++		int samplesX = int(u_samples.x);
++		int samplesY = int(u_samples.y);
++		float count0 = 0.0;
++		float count1 = 0.0;
++		float count2 = 0.0;
++		float count3 = 0.0;
++
++		for (int j = 0; j < TILE; j++) {
++			int s = sampleY0 + j;
++			for (int i = 0; i < TILE; i++) {
++				int n = sampleX0 + i;
++				int y;
++
++				if (s >= samplesY || n >= samplesX)
++					continue;
++
++				y = int(sampleBlock(n, s).w);
++				if (y == bin0)
++					count0 += 1.0;
++				if (y == bin0 + 1)
++					count1 += 1.0;
++				if (y == bin0 + 2)
++					count2 += 1.0;
++				if (y == bin0 + 3)
++					count3 += 1.0;
++			}
++		}
++
++		gl_FragColor = vec4(count0, count1, count2, count3) / 255.0;
++		return;
++	}
++
++	int sampleX0 = tx * TILE;
++	int sampleY0 = ty * TILE;
++	int samplesX = int(u_samples.x);
++	int samplesY = int(u_samples.y);
++	float acc0 = 0.0;
++	float acc1 = 0.0;
++	float acc2 = 0.0;
++	float acc3 = 0.0;
++	float threshold = float(u_threshold);
++
++	for (int j = 0; j < TILE; j++) {
++		int s = sampleY0 + j;
++		for (int i = 0; i < TILE; i++) {
++			int n = sampleX0 + i;
++			vec4 v;
++			bool saturated;
++
++			if (s >= samplesY || n >= samplesX)
++				continue;
++
++			if (u_mode == 4) {
++				/*
++				 * The SwStatsCpu() line cache rotates four
++				 * buffers, so each row keeps its horizontal
++				 * difference and the variance is a [1 2 1]
++				 * vertical filter over those differences.
++				 */
++				float var =
++					(lumaAt(n, s - 3) - lumaAt(n + 2, s - 3)) +
++					2.0 * (lumaAt(n, s - 2) - lumaAt(n + 2, s - 2)) +
++					(lumaAt(n, s - 1) - lumaAt(n + 2, s - 1));
++				acc0 += var * var;
++				continue;
++			}
++
++			v = sampleBlock(n, s);
++			saturated = v.x < threshold &&
++				    v.y < threshold &&
++				    v.z < threshold;
++
++			if (u_mode == 0) {
++				if (saturated) {
++					acc0 += v.x;
++					acc1 += v.y;
++					acc2 += v.z;
++					acc3 += 1.0;
++				}
++			} else if (u_mode == 1) {
++				if (saturated)
++					acc0 += v.y;
++			} else if (u_mode == 2) {
++				if (saturated)
++					acc0 += v.z;
++			} else if (u_mode == 3) {
++				acc0 += v.w;
++				acc1 += 1.0;
++			}
++		}
++	}
++
++	if (u_mode == 0)
++		gl_FragColor = vec4(encode24(acc0), acc3 / 255.0);
++	else if (u_mode == 3)
++		gl_FragColor = vec4(encode24(acc0), acc1 / 255.0);
++	else
++		gl_FragColor = vec4(encode24(acc0), 0.0);
++}
+diff --git a/src/libcamera/shaders/swstats.vert b/src/libcamera/shaders/swstats.vert
+new file mode 100644
+index 00000000..28ae37d5
+--- /dev/null
++++ b/src/libcamera/shaders/swstats.vert
+@@ -0,0 +1,11 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/*
++ * Full-screen quad vertex shader for the software ISP GPU statistics.
++ */
++
++attribute vec2 vertexIn;
++
++void main(void)
++{
++	gl_Position = vec4(vertexIn, 0.0, 1.0);
++}
+diff --git a/src/libcamera/shaders/unpack.frag b/src/libcamera/shaders/unpack.frag
+new file mode 100644
+index 00000000..d3e0e991
+--- /dev/null
++++ b/src/libcamera/shaders/unpack.frag
+@@ -0,0 +1,65 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/*
++ * unpack.frag - convert MIPI packed Bayer data to 16-bit samples
++ *
++ * The packed source is a byte texture of stride x height. The output is a
++ * width x height RGBA8 texture holding each raw sample as a little-endian
++ * 16-bit value in the red/green bytes.
++ *
++ * The 16-bit layout matches what bayer_unpacked.frag expects for the
++ * RAW10P/RAW12P unpacking macros.
++ *
++ * All indexing is done in floating point: mobile GPUs are free to implement
++ * the default mediump int precision differently, and this path must give the
++ * same result on every one of them.
++ */
++
++#ifdef GL_ES
++precision highp float;
++#endif
++
++#if defined(RAW10P)
++#define MSB_PER_GROUP 5.0
++#define PIXELS_PER_GROUP 4.0
++#define LSB_BITS 2.0
++#elif defined(RAW12P)
++#define MSB_PER_GROUP 3.0
++#define PIXELS_PER_GROUP 2.0
++#define LSB_BITS 4.0
++#else
++#error Invalid raw format
++#endif
++
++/* Packed input texture, one byte per texel. */
++uniform sampler2D tex_y;
++/* Packed texture size: stride in bytes x height. */
++uniform vec2 tex_size;
++/* Bayer image size: width x height. */
++uniform vec2 img_size;
++
++varying vec2 textureOut;
++
++float byteAt(float x, float y)
++{
++	vec2 uv = vec2((x + 0.5) / tex_size.x,
++		       (y + 0.5) / tex_size.y);
++	return floor(texture2D(tex_y, uv).r * 255.0 + 0.5);
++}
++
++void main(void)
++{
++	float x = floor(textureOut.x * img_size.x);
++	float y = floor(textureOut.y * img_size.y);
++	float group = floor(x / PIXELS_PER_GROUP);
++	float pos = x - group * PIXELS_PER_GROUP;
++	float msb = group * MSB_PER_GROUP + pos;
++	float lsbByte = group * MSB_PER_GROUP + (MSB_PER_GROUP - 1.0);
++	float shift = pos * LSB_BITS;
++	float lo = byteAt(lsbByte, y);
++	float lsb = mod(floor(lo / exp2(shift)), exp2(LSB_BITS));
++	float value = byteAt(msb, y) * exp2(LSB_BITS) + lsb;
++
++	gl_FragColor = vec4(mod(value, 256.0) / 255.0,
++			    floor(value / 256.0) / 255.0,
++			    0.0, 1.0);
++}
 diff --git a/src/libcamera/software_isp/debayer_egl.cpp b/src/libcamera/software_isp/debayer_egl.cpp
-index 33933b1..0660fcf 100644
+index 33933b11..f06c1ba8 100644
 --- a/src/libcamera/software_isp/debayer_egl.cpp
 +++ b/src/libcamera/software_isp/debayer_egl.cpp
 @@ -29,6 +29,20 @@
@@ -2163,7 +2699,7 @@ index 33933b1..0660fcf 100644
  	if (egl_.compileVertexShader(vertexShaderId_, vertexShaderData,
  				     shaderEnv)) {
  		LOG(Debayer, Error) << "Compile vertex shader fail";
-@@ -277,6 +301,95 @@ int DebayerEGL::initBayerShaders(PixelFormat inputFormat, PixelFormat outputForm
+@@ -277,6 +301,184 @@ int DebayerEGL::initBayerShaders(PixelFormat inputFormat, PixelFormat outputForm
  	return getShaderVariableLocations();
  }
  
@@ -2183,7 +2719,10 @@ index 33933b1..0660fcf 100644
 +		demosaicMode_ = DemosaicMode::Dpc;
 +	else if (mode == "unpack")
 +		demosaicMode_ = DemosaicMode::Unpack;
-+	else if (mode != "default")
++	else
++		demosaicMode_ = DemosaicMode::Default;
++
++	if (mode != "dpc" && mode != "unpack" && mode != "default")
 +		LOG(Debayer, Warning)
 +			<< "Unknown LIBCAMERA_SOFTISP_DEMOSAIC value '" << mode
 +			<< "', using the default path";
@@ -2192,7 +2731,7 @@ index 33933b1..0660fcf 100644
 +int DebayerEGL::initUnpackPass()
 +{
 +	BayerFormat bayerFormat = BayerFormat::fromPixelFormat(inputPixelFormat_);
-+	std::span<const unsigned char> fragmentShaderData = unpack_dpc_frag;
++	std::span<const unsigned char> fragmentShaderData = unpack_frag;
 +	std::span<const unsigned char> vertexShaderData = identity_vert;
 +	std::vector<std::string> shaderEnv;
 +	GLuint vertexShaderId = 0;
@@ -2203,26 +2742,31 @@ index 33933b1..0660fcf 100644
 +		egl_.pushEnv(shaderEnv, "#define RAW10P");
 +	else
 +		egl_.pushEnv(shaderEnv, "#define RAW12P");
-+	if (demosaicMode_ == DemosaicMode::Dpc)
-+		egl_.pushEnv(shaderEnv, "#define APPLY_DPC");
-+
-+	if (egl_.compileVertexShader(vertexShaderId, vertexShaderData, shaderEnv))
++	if (egl_.compileVertexShader(vertexShaderId, vertexShaderData, shaderEnv)) {
++		if (vertexShaderId)
++			glDeleteShader(vertexShaderId);
 +		return -ENODEV;
++	}
 +	utils::scope_exit vShaderGuard([&] { glDeleteShader(vertexShaderId); });
 +
-+	if (egl_.compileFragmentShader(fragmentShaderId, fragmentShaderData, shaderEnv))
++	if (egl_.compileFragmentShader(fragmentShaderId, fragmentShaderData, shaderEnv)) {
++		if (fragmentShaderId)
++			glDeleteShader(fragmentShaderId);
 +		return -ENODEV;
++	}
 +	utils::scope_exit fShaderGuard([&] { glDeleteShader(fragmentShaderId); });
 +
-+	if (egl_.linkProgram(unpack_.programId, vertexShaderId, fragmentShaderId))
++	if (egl_.linkProgram(unpack_.programId, vertexShaderId, fragmentShaderId)) {
++		/* linkProgram deleted the program; drop the stale id. */
++		unpack_.programId = 0;
 +		return -ENODEV;
++	}
 +
 +	unpack_.attributeVertex = glGetAttribLocation(unpack_.programId, "vertexIn");
 +	unpack_.attributeTexture = glGetAttribLocation(unpack_.programId, "textureIn");
 +	unpack_.textureUniform = glGetUniformLocation(unpack_.programId, "tex_y");
 +	unpack_.textureSizeUniform = glGetUniformLocation(unpack_.programId, "tex_size");
 +	unpack_.imageSizeUniform = glGetUniformLocation(unpack_.programId, "img_size");
-+	unpack_.thresholdUniform = glGetUniformLocation(unpack_.programId, "dpc_threshold");
 +	unpack_.projMatrixUniform = glGetUniformLocation(unpack_.programId, "proj_matrix");
 +	unpack_.strideFactorUniform = glGetUniformLocation(unpack_.programId, "stride_factor");
 +
@@ -2233,6 +2777,8 @@ index 33933b1..0660fcf 100644
 +	unpack_.eglImage = std::make_unique<eGLImage>(GL_RGBA, width_, height_,
 +						     width_ * 4, GL_TEXTURE3, 3);
 +	egl_.createOutputTexture2D(*unpack_.eglImage);
++	if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
++		return -ENODEV;
 +
 +	return 0;
 +}
@@ -2250,16 +2796,95 @@ index 33933b1..0660fcf 100644
 +	glUniform1i(unpack_.textureUniform, 0);
 +	glUniform2f(unpack_.textureSizeUniform, inputConfig_.stride, height_);
 +	glUniform2f(unpack_.imageSizeUniform, width_, height_);
-+	glUniform1f(unpack_.thresholdUniform, dpcThreshold_);
 +	glUniformMatrix4fv(unpack_.projMatrixUniform, 1, GL_FALSE, identity);
 +	glUniform1f(unpack_.strideFactorUniform, 1.0f);
 +	glUseProgram(programId_);
 +}
 +
++int DebayerEGL::initDpcPass()
++{
++	BayerFormat bayerFormat = BayerFormat::fromPixelFormat(inputPixelFormat_);
++	std::span<const unsigned char> fragmentShaderData = dpc_frag;
++	std::span<const unsigned char> vertexShaderData = identity_vert;
++	std::vector<std::string> shaderEnv;
++	GLuint vertexShaderId = 0;
++	GLuint fragmentShaderId = 0;
++
++	egl_.pushEnv(shaderEnv, "#version 100");
++
++	if (egl_.compileVertexShader(vertexShaderId, vertexShaderData, shaderEnv)) {
++		if (vertexShaderId)
++			glDeleteShader(vertexShaderId);
++		return -ENODEV;
++	}
++	utils::scope_exit vShaderGuard([&] { glDeleteShader(vertexShaderId); });
++
++	if (egl_.compileFragmentShader(fragmentShaderId, fragmentShaderData, shaderEnv)) {
++		if (fragmentShaderId)
++			glDeleteShader(fragmentShaderId);
++		return -ENODEV;
++	}
++	utils::scope_exit fShaderGuard([&] { glDeleteShader(fragmentShaderId); });
++
++	if (egl_.linkProgram(dpc_.programId, vertexShaderId, fragmentShaderId)) {
++		/* linkProgram deleted the program; drop the stale id. */
++		dpc_.programId = 0;
++		return -ENODEV;
++	}
++
++	dpc_.attributeVertex = glGetAttribLocation(dpc_.programId, "vertexIn");
++	dpc_.attributeTexture = glGetAttribLocation(dpc_.programId, "textureIn");
++	dpc_.textureUniform = glGetUniformLocation(dpc_.programId, "tex_y");
++	dpc_.textureSizeUniform = glGetUniformLocation(dpc_.programId, "tex_size");
++	dpc_.thresholdUniform = glGetUniformLocation(dpc_.programId, "dpc_threshold");
++	dpc_.projMatrixUniform = glGetUniformLocation(dpc_.programId, "proj_matrix");
++	dpc_.strideFactorUniform = glGetUniformLocation(dpc_.programId, "stride_factor");
++
++	dpc_.eglImage = std::make_unique<eGLImage>(GL_RGBA, width_, height_,
++						  width_ * 4, GL_TEXTURE3, 3);
++	egl_.createOutputTexture2D(*dpc_.eglImage);
++	if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
++		return -ENODEV;
++
++	/* Keep the threshold at the same fraction of full scale per bit depth. */
++	dpcThreshold_ = 64.0f * static_cast<float>(1 << (bayerFormat.bitDepth - 10));
++
++	return 0;
++}
++
++void DebayerEGL::setDpcShaderValues()
++{
++	GLfloat identity[] = {
++		1, 0, 0, 0,
++		0, 1, 0, 0,
++		0, 0, 1, 0,
++		0, 0, 0, 1,
++	};
++
++	glUseProgram(dpc_.programId);
++	glUniform1i(dpc_.textureUniform, 0);
++	glUniform2f(dpc_.textureSizeUniform, width_, height_);
++	glUniform1f(dpc_.thresholdUniform, dpcThreshold_);
++	glUniformMatrix4fv(dpc_.projMatrixUniform, 1, GL_FALSE, identity);
++	glUniform1f(dpc_.strideFactorUniform, 1.0f);
++	glUseProgram(programId_);
++}
++
++void DebayerEGL::drawQuad(GLint attributeVertex, GLint attributeTexture)
++{
++	glEnableVertexAttribArray(attributeVertex);
++	glVertexAttribPointer(attributeVertex, 2, GL_FLOAT, GL_TRUE,
++			      2 * sizeof(GLfloat), kVertexCoordinates);
++	glEnableVertexAttribArray(attributeTexture);
++	glVertexAttribPointer(attributeTexture, 2, GL_FLOAT, GL_TRUE,
++			      2 * sizeof(GLfloat), kTextureCoordinates);
++	glDrawArrays(GL_TRIANGLE_FAN, 0, DEBAYER_OPENGL_COORDS);
++}
++
  int DebayerEGL::configure(const StreamConfiguration &inputCfg,
  			  const std::vector<std::reference_wrapper<const StreamConfiguration>> &outputCfgs,
  			  [[maybe_unused]] bool ccmEnabled,
-@@ -384,24 +497,36 @@ uint32_t DebayerEGL::preferredInputStride(const PixelFormat &inputFormat, const
+@@ -384,24 +586,36 @@ uint32_t DebayerEGL::preferredInputStride(const PixelFormat &inputFormat, const
  	return info.stride(size.width, 0, 256);
  }
  
@@ -2307,7 +2932,7 @@ index 33933b1..0660fcf 100644
  	GLfloat scale = std::max((GLfloat)outputSize_.width / nativeOutputSize_.width,
  				 (GLfloat)outputSize_.height / nativeOutputSize_.height);
  	GLfloat trans = -(1.0f - scale);
-@@ -411,67 +536,38 @@ void DebayerEGL::setShaderVariableValues(eGLImage &eglImageIn, const DebayerPara
+@@ -411,67 +625,40 @@ void DebayerEGL::setShaderVariableValues(eGLImage &eglImageIn, const DebayerPara
  		0, 0, 1, 0,
  		trans, trans, 0, 1
  	};
@@ -2337,6 +2962,8 @@ index 33933b1..0660fcf 100644
 +
 +	if (usingUnpackPass())
 +		setUnpackShaderValues();
++	if (usingDpcPass())
++		setDpcShaderValues();
 +}
 +
 +void DebayerEGL::setShaderVariableValues(const DebayerParams &params)
@@ -2396,7 +3023,7 @@ index 33933b1..0660fcf 100644
  
  	/* Pre-transpose matrix for GLES 2.0. */
  	Matrix<float, 3, 3> ccm = params.combinedMatrix.transpose();
-@@ -509,56 +605,82 @@ void DebayerEGL::setShaderVariableValues(eGLImage &eglImageIn, const DebayerPara
+@@ -509,56 +696,82 @@ void DebayerEGL::setShaderVariableValues(eGLImage &eglImageIn, const DebayerPara
  	return;
  }
  
@@ -2472,8 +3099,7 @@ index 33933b1..0660fcf 100644
  	else
 -		egl_.updateTexture2D(*eglImageIn, inMapped->value().planes()[0].data());
 +		egl_.updateTexture2D(*entry->image, (*inMapped)->planes()[0].data());
- 
--	return eglImageIn;
++
 +	return entry->image.get();
 +}
 +
@@ -2484,7 +3110,8 @@ index 33933b1..0660fcf 100644
 +	for (auto &buf : eglImageInCache_) {
 +		if (buf.fd != fd)
 +			continue;
-+
+ 
+-	return eglImageIn;
 +		if (!buf.mapped) {
 +			buf.mapped.emplace(input, MappedFrameBuffer::MapFlag::Read);
 +			if (!buf.mapped->isValid()) {
@@ -2500,7 +3127,7 @@ index 33933b1..0660fcf 100644
  }
  
  eGLImage *DebayerEGL::getCachedOutputFrameBuffer(FrameBuffer *output)
-@@ -584,6 +706,7 @@ eGLImage *DebayerEGL::getCachedOutputFrameBuffer(FrameBuffer *output)
+@@ -584,6 +797,7 @@ eGLImage *DebayerEGL::getCachedOutputFrameBuffer(FrameBuffer *output)
  		eglImageOutCache_.emplace_back(fd, std::make_unique<eGLImage>(GL_RGBA, outputSize_.width,
  									      outputSize_.height, outputConfig_.stride, GL_TEXTURE1, 1));
  		eglImageOut = eglImageOutCache_.back().second.get();
@@ -2508,7 +3135,7 @@ index 33933b1..0660fcf 100644
  
  		if (egl_.createOutputDMABufTexture2D(*eglImageOut, output->planes()[0].fd.get())) {
  			eglImageOutCache_.pop_back();
-@@ -594,7 +717,7 @@ eGLImage *DebayerEGL::getCachedOutputFrameBuffer(FrameBuffer *output)
+@@ -594,7 +808,7 @@ eGLImage *DebayerEGL::getCachedOutputFrameBuffer(FrameBuffer *output)
  	return eglImageOut;
  }
  
@@ -2517,25 +3144,34 @@ index 33933b1..0660fcf 100644
  {
  	eGLImage *eglImageIn;
  	eGLImage *eglImageOut;
-@@ -606,8 +729,26 @@ int DebayerEGL::debayerGPU(FrameBuffer *input, FrameBuffer *output, const Debaye
+@@ -606,13 +820,44 @@ int DebayerEGL::debayerGPU(FrameBuffer *input, FrameBuffer *output, const Debaye
  	if (!eglImageOut)
  		return -ENOMEM;
  
 +	*inputTexture = eglImageIn->texture_;
 +
 +	if (usingUnpackPass()) {
++		/* Pass 1: packed Bayer to 16-bit samples. */
 +		egl_.attachTextureToFBO(*unpack_.eglImage);
 +		glUseProgram(unpack_.programId);
 +		glViewport(0, 0, width_, height_);
++		drawQuad(unpack_.attributeVertex, unpack_.attributeTexture);
 +
-+		glEnableVertexAttribArray(unpack_.attributeVertex);
-+		glVertexAttribPointer(unpack_.attributeVertex, 2, GL_FLOAT, GL_TRUE,
-+				      2 * sizeof(GLfloat), kVertexCoordinates);
-+		glEnableVertexAttribArray(unpack_.attributeTexture);
-+		glVertexAttribPointer(unpack_.attributeTexture, 2, GL_FLOAT, GL_TRUE,
-+				      2 * sizeof(GLfloat), kTextureCoordinates);
-+		glDrawArrays(GL_TRIANGLE_FAN, 0, DEBAYER_OPENGL_COORDS);
++		if (usingDpcPass()) {
++			/* Pass 2: defect pixel correction on the samples. */
++			glActiveTexture(GL_TEXTURE0);
++			glBindTexture(GL_TEXTURE_2D, unpack_.eglImage->texture_);
++			egl_.attachTextureToFBO(*dpc_.eglImage);
++			glUseProgram(dpc_.programId);
++			glViewport(0, 0, width_, height_);
++			drawQuad(dpc_.attributeVertex, dpc_.attributeTexture);
++		}
 +
++		/* The demosaic pass samples the last intermediate. */
++		glActiveTexture(GL_TEXTURE3);
++		glBindTexture(GL_TEXTURE_2D,
++			      usingDpcPass() ? dpc_.eglImage->texture_
++					     : unpack_.eglImage->texture_);
 +		glUseProgram(programId_);
 +	}
 +
@@ -2545,7 +3181,16 @@ index 33933b1..0660fcf 100644
  
  	glViewport(0, 0, width_, height_);
  	glClear(GL_COLOR_BUFFER_BIT);
-@@ -635,10 +776,11 @@ void DebayerEGL::process(uint32_t frame, FrameBuffer *input, FrameBuffer *output
+ 	glDrawArrays(GL_TRIANGLE_FAN, 0, DEBAYER_OPENGL_COORDS);
+ 
++	/* The DPC pass bound its input to unit 0, restore the Bayer texture. */
++	if (usingDpcPass())
++		egl_.activateBindTexture(*eglImageIn);
++
+ 	GLenum err = glGetError();
+ 	if (err != GL_NO_ERROR) {
+ 		LOG(eGL, Error) << "Drawing scene fail " << err;
+@@ -635,10 +880,11 @@ void DebayerEGL::process(uint32_t frame, FrameBuffer *input, FrameBuffer *output
  	metadata.sequence = input->metadata().sequence;
  	metadata.timestamp = input->metadata().timestamp;
  
@@ -2559,7 +3204,7 @@ index 33933b1..0660fcf 100644
  		LOG(Debayer, Error) << "debayerGPU failed";
  		goto error;
  	}
-@@ -646,21 +788,23 @@ void DebayerEGL::process(uint32_t frame, FrameBuffer *input, FrameBuffer *output
+@@ -646,21 +892,23 @@ void DebayerEGL::process(uint32_t frame, FrameBuffer *input, FrameBuffer *output
  	metadata.planes()[0].bytesused = output->planes()[0].length;
  
  	/* Calculate stats for the whole frame */
@@ -2595,7 +3240,7 @@ index 33933b1..0660fcf 100644
  	inDmaSyncer.reset();
  
  	egl_.syncOutput();
-@@ -684,6 +828,23 @@ int DebayerEGL::start()
+@@ -684,6 +932,29 @@ int DebayerEGL::start()
  	if (egl_.initEGLContext())
  		return -ENODEV;
  
@@ -2616,10 +3261,16 @@ index 33933b1..0660fcf 100644
 +		demosaicMode_ = DemosaicMode::Default;
 +	}
 +
++	if (usingDpcPass() && initDpcPass()) {
++		LOG(Debayer, Warning)
++			<< "Failed to initialise defect pixel correction, disabling it";
++		demosaicMode_ = DemosaicMode::Unpack;
++	}
++
  	glGetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS, &maxTextureImageUnits);
  
  	LOG(Debayer, Debug) << "Available fragment shader texture units " << maxTextureImageUnits;
-@@ -691,6 +852,13 @@ int DebayerEGL::start()
+@@ -691,6 +962,13 @@ int DebayerEGL::start()
  	if (initBayerShaders(inputPixelFormat_, outputPixelFormat_))
  		return -EINVAL;
  
@@ -2633,7 +3284,7 @@ index 33933b1..0660fcf 100644
  	if (lscEnabled_) {
  		constexpr unsigned int gridSize = DebayerParams::kLscGridSize;
  		constexpr unsigned int stride = gridSize * DebayerParams::kLscBytesPerCell;
-@@ -703,6 +871,8 @@ int DebayerEGL::start()
+@@ -703,6 +981,8 @@ int DebayerEGL::start()
  		egl_.createTexture2D(*eglImageLscLookup_, nullptr, GL_LINEAR);
  	}
  
@@ -2642,7 +3293,7 @@ index 33933b1..0660fcf 100644
  	return 0;
  }
  
-@@ -714,9 +884,17 @@ void DebayerEGL::stop()
+@@ -714,9 +994,23 @@ void DebayerEGL::stop()
  	eglImageLscLookup_.reset();
  	lscLutVersion_.reset();
  
@@ -2651,6 +3302,12 @@ index 33933b1..0660fcf 100644
 +		unpack_.programId = 0;
 +	}
 +	unpack_.eglImage.reset();
++
++	if (dpc_.programId) {
++		glDeleteProgram(dpc_.programId);
++		dpc_.programId = 0;
++	}
++	dpc_.eglImage.reset();
 +
  	if (programId_)
  		glDeleteProgram(programId_);
@@ -2661,7 +3318,7 @@ index 33933b1..0660fcf 100644
  }
  
 diff --git a/src/libcamera/software_isp/debayer_egl.h b/src/libcamera/software_isp/debayer_egl.h
-index cbbc6a4..dafa0f5 100644
+index cbbc6a45..bd668712 100644
 --- a/src/libcamera/software_isp/debayer_egl.h
 +++ b/src/libcamera/software_isp/debayer_egl.h
 @@ -11,6 +11,7 @@
@@ -2672,7 +3329,7 @@ index cbbc6a4..dafa0f5 100644
  #include <stdint.h>
  #include <tuple>
  #include <vector>
-@@ -63,13 +64,30 @@ public:
+@@ -63,13 +64,38 @@ public:
  	SizeRange sizes(PixelFormat inputFormat, const Size &inputSize) override;
  
  private:
@@ -2688,6 +3345,11 @@ index cbbc6a4..dafa0f5 100644
 +		       demosaicMode_ == DemosaicMode::Dpc;
 +	}
 +
++	bool usingDpcPass() const
++	{
++		return demosaicMode_ == DemosaicMode::Dpc;
++	}
++
  	static int getInputConfig(PixelFormat inputFormat, DebayerInputConfig &config);
  	int initBayerShaders(PixelFormat inputFormat, PixelFormat outputFormat);
  	int getShaderVariableLocations();
@@ -2699,7 +3361,10 @@ index cbbc6a4..dafa0f5 100644
 +	void setStaticShaderValues();
 +	void initDemosaicMode();
 +	int initUnpackPass();
++	int initDpcPass();
 +	void setUnpackShaderValues();
++	void setDpcShaderValues();
++	void drawQuad(GLint attributeVertex, GLint attributeTexture);
 +	int debayerGPU(FrameBuffer *input, FrameBuffer *output, const DebayerParams &params, MappedFrameBuffer **mappedInputBuffer, std::optional<DmaSyncer> *inputBufferDmaSyncer, GLuint *inputTexture);
 +
 +	eGLImage *getCachedInputFrameBuffer(FrameBuffer *input, MappedFrameBuffer **inMapped, std::optional<DmaSyncer> *inDmaSyncer);
@@ -2707,7 +3372,7 @@ index cbbc6a4..dafa0f5 100644
  	eGLImage *getCachedOutputFrameBuffer(FrameBuffer *output);
  
  	/* Shader program identifiers */
-@@ -78,7 +96,17 @@ private:
+@@ -78,7 +104,17 @@ private:
  	GLuint programId_ = 0;
  
  	/* Pointer to object representing input texture */
@@ -2726,13 +3391,13 @@ index cbbc6a4..dafa0f5 100644
  	std::deque<std::pair<SharedFD, std::unique_ptr<eGLImage>>> eglImageOutCache_;
  	unsigned int inputBufferCount_;
  	unsigned int outputBufferCount_;
-@@ -128,6 +156,24 @@ private:
+@@ -128,6 +164,35 @@ private:
  	GLint glFormat_;
  	unsigned int bytesPerPixel_;
  	uint32_t shaderStridePixels_;
 +	bool shareStatsTexture_ = false;
 +
-+	/* Optional high-quality packed path: unpack (+DPC) then demosaic. */
++	/* Optional high-quality packed path: unpack, optional DPC, demosaic. */
 +	DemosaicMode demosaicMode_ = DemosaicMode::Default;
 +	struct UnpackPass {
 +		GLuint programId = 0;
@@ -2741,18 +3406,29 @@ index cbbc6a4..dafa0f5 100644
 +		GLint textureUniform = -1;
 +		GLint textureSizeUniform = -1;
 +		GLint imageSizeUniform = -1;
++		GLint projMatrixUniform = -1;
++		GLint strideFactorUniform = -1;
++		std::unique_ptr<eGLImage> eglImage;
++	};
++	struct DpcPass {
++		GLuint programId = 0;
++		GLint attributeVertex = -1;
++		GLint attributeTexture = -1;
++		GLint textureUniform = -1;
++		GLint textureSizeUniform = -1;
 +		GLint thresholdUniform = -1;
 +		GLint projMatrixUniform = -1;
 +		GLint strideFactorUniform = -1;
 +		std::unique_ptr<eGLImage> eglImage;
 +	};
 +	UnpackPass unpack_;
++	DpcPass dpc_;
 +	float dpcThreshold_ = 64.0;
  };
  
  } /* namespace libcamera */
 diff --git a/src/libcamera/software_isp/meson.build b/src/libcamera/software_isp/meson.build
-index 15f9e40..c17fa65 100644
+index 15f9e403..c17fa658 100644
 --- a/src/libcamera/software_isp/meson.build
 +++ b/src/libcamera/software_isp/meson.build
 @@ -32,6 +32,7 @@ if mesa_works
@@ -2764,7 +3440,7 @@ index 15f9e40..c17fa65 100644
      libcamera_deps += [
          libegl,
 diff --git a/src/libcamera/software_isp/software_isp.cpp b/src/libcamera/software_isp/software_isp.cpp
-index 627625b..abaa491 100644
+index 627625b4..abaa491a 100644
 --- a/src/libcamera/software_isp/software_isp.cpp
 +++ b/src/libcamera/software_isp/software_isp.cpp
 @@ -26,6 +26,9 @@
@@ -2820,7 +3496,7 @@ index 627625b..abaa491 100644
  
  void SoftwareIsp::statsReady(uint32_t frame, uint32_t bufferId)
 diff --git a/src/libcamera/software_isp/swstats_cpu.cpp b/src/libcamera/software_isp/swstats_cpu.cpp
-index 7463381..c6be939 100644
+index 74633815..c6be939d 100644
 --- a/src/libcamera/software_isp/swstats_cpu.cpp
 +++ b/src/libcamera/software_isp/swstats_cpu.cpp
 @@ -11,6 +11,8 @@
@@ -3123,111 +3799,9 @@ index 7463381..c6be939 100644
 +}
 +
  } /* namespace libcamera */
-diff --git a/include/libcamera/internal/software_isp/swstats_egl.h b/include/libcamera/internal/software_isp/swstats_egl.h
-new file mode 100644
-index 0000000..1111111
---- /dev/null
-+++ b/include/libcamera/internal/software_isp/swstats_egl.h
-@@ -0,0 +1,96 @@
-+/* SPDX-License-Identifier: LGPL-2.1-or-later */
-+/*
-+ * GPU based software statistics implementation
-+ */
-+
-+#pragma once
-+
-+#include <stdint.h>
-+#include <vector>
-+
-+#include <libcamera/geometry.h>
-+
-+#include "libcamera/internal/software_isp/swstats_cpu.h"
-+
-+namespace libcamera {
-+
-+/*
-+ * GPU statistics for the software ISP, selected with
-+ * LIBCAMERA_SOFTISP_GPU_STATS=1. Disabled by default.
-+ */
-+class SwStatsEgl : public SwStatsCpu
-+{
-+public:
-+	SwStatsEgl(const CameraManager &cm);
-+	~SwStatsEgl() override;
-+
-+	static bool enabled();
-+
-+	int configure(const StreamConfiguration &inputCfg,
-+		      unsigned int statsBufferCount = 1) override;
-+	void setWindow(const Rectangle &window) override;
-+	void processFrame(uint32_t frame, uint32_t bufferId,
-+			  MappedFrameBuffer *input) override;
-+	bool needsInputMapping() const override;
-+	void setInputTexture(unsigned int texture) override;
-+
-+	void releaseGL() override;
-+
-+private:
-+	struct GpuResult {
-+		uint64_t sumR = 0;
-+		uint64_t sumG = 0;
-+		uint64_t sumB = 0;
-+		uint64_t numPixels = 0;
-+		uint64_t focusSum = 0;
-+		uint64_t focusSamples = 0;
-+		double variance = 0.0;
-+		SwIspStats::Histogram histogram = {};
-+	};
-+
-+	int initGL();
-+	void destroyGL();
-+	int runPass(unsigned int mode, std::vector<uint8_t> &data);
-+	bool processGpu(MappedFrameBuffer *input, bool accumulate, GpuResult &result);
-+	void applyResult(const GpuResult &result, bool accumulate);
-+
-+	bool initialized_;
-+	bool failed_;
-+	bool dirty_;
-+
-+	unsigned int stride_;
-+	unsigned int frameHeight_;
-+	unsigned int samplesX_;
-+	unsigned int samplesY_;
-+	unsigned int tilesX_;
-+	unsigned int tilesY_;
-+
-+	/* Bayer format properties used by the shader. */
-+	int div_;
-+	bool swapLines_;
-+	bool packed_;
-+	bool packedGbrg_;
-+	unsigned int bpp_;
-+	unsigned int bitDepth_;
-+
-+	/* GL objects. */
-+	unsigned int program_;
-+	unsigned int inputTexture_;
-+	unsigned int sharedInputTexture_ = 0;
-+	unsigned int currentInputTexture_ = 0;
-+	unsigned int tileTexture_;
-+	unsigned int histTexture_;
-+	unsigned int fbo_;
-+	unsigned int vbo_;
-+	int attrVertex_;
-+	int uniformTex_;
-+	int uniformTexSize_;
-+	int uniformWindow_;
-+	int uniformSamples_;
-+	int uniformMode_;
-+	int uniformSwap_;
-+	int uniformYmul_;
-+	int uniformThreshold_;
-+};
-+
-+} /* namespace libcamera */
 diff --git a/src/libcamera/software_isp/swstats_egl.cpp b/src/libcamera/software_isp/swstats_egl.cpp
 new file mode 100644
-index 0000000..1111111
+index 00000000..49dc0532
 --- /dev/null
 +++ b/src/libcamera/software_isp/swstats_egl.cpp
 @@ -0,0 +1,590 @@
@@ -3821,290 +4395,3 @@ index 0000000..1111111
 +}
 +
 +} /* namespace libcamera */
-diff --git a/src/libcamera/shaders/swstats.frag b/src/libcamera/shaders/swstats.frag
-new file mode 100644
-index 0000000..1111111
---- /dev/null
-+++ b/src/libcamera/shaders/swstats.frag
-@@ -0,0 +1,257 @@
-+/* SPDX-License-Identifier: LGPL-2.1-or-later */
-+/*
-+ * GPU statistics for the software ISP.
-+ *
-+ * The fragment shader accumulates statistics for one tile of Bayer samples.
-+ * A "sample" is the same 2x2 Bayer block that SwStatsCpu() processes per
-+ * iteration of its per-line statistics functions, so the accumulators can be
-+ * combined into exactly the same SwIspStats values.
-+ *
-+ * One fragment is generated per tile. The tile accumulators are rendered into
-+ * an RGBA8 texture as 24-bit integers (RGB) plus an optional 8-bit counter in
-+ * the alpha channel. Tile sizes are limited to 15x15 samples so that every
-+ * integer accumulator stays below 2^24 and is therefore exact in a highp
-+ * float, and so that per-tile counters fit in 8 bits.
-+ *
-+ * Modes:
-+ *   0: AWB sums of red with the number of unsaturated samples in alpha
-+ *   1: AWB sum of green
-+ *   2: AWB sum of blue
-+ *   3: AF focus sum with the number of focus samples in alpha
-+ *   4: AF variance sum
-+ *   5: Luminance histogram, four bins per texel, 16 texels per tile
-+ */
-+
-+#ifdef GL_ES
-+precision highp float;
-+#endif
-+
-+uniform sampler2D u_tex;
-+uniform vec2 u_texSize;
-+uniform vec2 u_window;
-+uniform vec2 u_samples;
-+uniform int u_mode;
-+uniform int u_div;
-+uniform int u_swap;
-+uniform float u_ymul;
-+uniform int u_threshold;
-+
-+#define TILE 15
-+#define HIST_TEXELS 16
-+
-+/* Fetch one byte of Bayer data. */
-+float texel(int x, int y)
-+{
-+	vec2 uv = vec2((float(x) + 0.5) / u_texSize.x,
-+		       (float(y) + 0.5) / u_texSize.y);
-+	return floor(texture2D(u_tex, uv).r * 255.0 + 0.5);
-+}
-+
-+/* Fetch one 16-bit little endian pixel of unpacked Bayer data. */
-+float texel16(int x, int y)
-+{
-+	return texel(x, y) + texel(x + 1, y) * 256.0;
-+}
-+
-+/* Byte offset of sample n in the input line. */
-+int sampleX(int n)
-+{
-+#if defined(PACKED10)
-+	return int(u_window.x) * 5 / 4 + 5 * n;
-+#elif defined(PACKED12)
-+	return int(u_window.x) * 3 / 2 + 6 * n;
-+#else
-+	return (int(u_window.x) + 4 * n) * BAYER_BPP;
-+#endif
-+}
-+
-+/*
-+ * Process sample n on sample row s, returning (r, g, b, y). Rows and columns
-+ * outside the window return zero so that they can be used to prime the AF
-+ * filter at the frame borders.
-+ */
-+vec4 sampleBlock(int n, int s)
-+{
-+	vec4 res = vec4(0.0);
-+
-+	if (s < 0 || n < 0)
-+		return res;
-+
-+	int x = sampleX(n);
-+	int y0 = int(u_window.y) + 4 * s;
-+	int y1 = y0 + 1;
-+	float b;
-+	float g;
-+	float g2;
-+	float r;
-+
-+#if defined(PACKED10) || defined(PACKED12)
-+  #if defined(PACKED_GBRG)
-+	g = texel(x, y0);
-+	b = texel(x + 1, y0);
-+	r = texel(x, y1);
-+	g2 = texel(x + 1, y1);
-+  #else
-+	b = texel(x, y0);
-+	g = texel(x + 1, y0);
-+	g2 = texel(x, y1);
-+	r = texel(x + 1, y1);
-+  #endif
-+#else
-+  #if BAYER_BPP == 2
-+	b = texel16(x, y0);
-+	g = texel16(x + 2, y0);
-+	g2 = texel16(x, y1);
-+	r = texel16(x + 2, y1);
-+  #else
-+	b = texel(x, y0);
-+	g = texel(x + 1, y0);
-+	g2 = texel(x, y1);
-+	r = texel(x + 1, y1);
-+  #endif
-+#endif
-+
-+	if (u_swap != 0) {
-+		float tmp = b;
-+		b = g2;
-+		g2 = tmp;
-+		tmp = g;
-+		g = r;
-+		r = tmp;
-+	}
-+
-+	g = floor((g + g2) * 0.5);
-+
-+	return vec4(r, g, b, floor((r * 77.0 + g * 150.0 + b * 29.0) * u_ymul));
-+}
-+
-+/* Luma of sample n on sample row s, clamped like the line cache. */
-+float lumaAt(int n, int s)
-+{
-+	if (s < 0)
-+		return 0.0;
-+
-+	int samplesX = int(u_samples.x);
-+	if (n >= samplesX)
-+		n = samplesX - 1;
-+
-+	return sampleBlock(n, s).w;
-+}
-+
-+vec3 encode24(float value)
-+{
-+	return vec3(mod(value, 256.0),
-+		    mod(floor(value / 256.0), 256.0),
-+		    floor(value / 65536.0)) / 255.0;
-+}
-+
-+void main(void)
-+{
-+	int tx = int(gl_FragCoord.x);
-+	int ty = int(gl_FragCoord.y);
-+
-+	if (u_mode == 5) {
-+		int tileX = tx / HIST_TEXELS;
-+		int group = tx - tileX * HIST_TEXELS;
-+		int sampleX0 = tileX * TILE;
-+		int sampleY0 = ty * TILE;
-+		int bin0 = group * 4;
-+		int samplesX = int(u_samples.x);
-+		int samplesY = int(u_samples.y);
-+		float count0 = 0.0;
-+		float count1 = 0.0;
-+		float count2 = 0.0;
-+		float count3 = 0.0;
-+
-+		for (int j = 0; j < TILE; j++) {
-+			int s = sampleY0 + j;
-+			for (int i = 0; i < TILE; i++) {
-+				int n = sampleX0 + i;
-+				int y;
-+
-+				if (s >= samplesY || n >= samplesX)
-+					continue;
-+
-+				y = int(sampleBlock(n, s).w);
-+				if (y == bin0)
-+					count0 += 1.0;
-+				if (y == bin0 + 1)
-+					count1 += 1.0;
-+				if (y == bin0 + 2)
-+					count2 += 1.0;
-+				if (y == bin0 + 3)
-+					count3 += 1.0;
-+			}
-+		}
-+
-+		gl_FragColor = vec4(count0, count1, count2, count3) / 255.0;
-+		return;
-+	}
-+
-+	int sampleX0 = tx * TILE;
-+	int sampleY0 = ty * TILE;
-+	int samplesX = int(u_samples.x);
-+	int samplesY = int(u_samples.y);
-+	float acc0 = 0.0;
-+	float acc1 = 0.0;
-+	float acc2 = 0.0;
-+	float acc3 = 0.0;
-+	float threshold = float(u_threshold);
-+
-+	for (int j = 0; j < TILE; j++) {
-+		int s = sampleY0 + j;
-+		for (int i = 0; i < TILE; i++) {
-+			int n = sampleX0 + i;
-+			vec4 v;
-+			bool saturated;
-+
-+			if (s >= samplesY || n >= samplesX)
-+				continue;
-+
-+			if (u_mode == 4) {
-+				/*
-+				 * The SwStatsCpu() line cache rotates four
-+				 * buffers, so each row keeps its horizontal
-+				 * difference and the variance is a [1 2 1]
-+				 * vertical filter over those differences.
-+				 */
-+				float var =
-+					(lumaAt(n, s - 3) - lumaAt(n + 2, s - 3)) +
-+					2.0 * (lumaAt(n, s - 2) - lumaAt(n + 2, s - 2)) +
-+					(lumaAt(n, s - 1) - lumaAt(n + 2, s - 1));
-+				acc0 += var * var;
-+				continue;
-+			}
-+
-+			v = sampleBlock(n, s);
-+			saturated = v.x < threshold &&
-+				    v.y < threshold &&
-+				    v.z < threshold;
-+
-+			if (u_mode == 0) {
-+				if (saturated) {
-+					acc0 += v.x;
-+					acc1 += v.y;
-+					acc2 += v.z;
-+					acc3 += 1.0;
-+				}
-+			} else if (u_mode == 1) {
-+				if (saturated)
-+					acc0 += v.y;
-+			} else if (u_mode == 2) {
-+				if (saturated)
-+					acc0 += v.z;
-+			} else if (u_mode == 3) {
-+				acc0 += v.w;
-+				acc1 += 1.0;
-+			}
-+		}
-+	}
-+
-+	if (u_mode == 0)
-+		gl_FragColor = vec4(encode24(acc0), acc3 / 255.0);
-+	else if (u_mode == 3)
-+		gl_FragColor = vec4(encode24(acc0), acc1 / 255.0);
-+	else
-+		gl_FragColor = vec4(encode24(acc0), 0.0);
-+}
-diff --git a/src/libcamera/shaders/swstats.vert b/src/libcamera/shaders/swstats.vert
-new file mode 100644
-index 0000000..1111111
---- /dev/null
-+++ b/src/libcamera/shaders/swstats.vert
-@@ -0,0 +1,11 @@
-+/* SPDX-License-Identifier: LGPL-2.1-or-later */
-+/*
-+ * Full-screen quad vertex shader for the software ISP GPU statistics.
-+ */
-+
-+attribute vec2 vertexIn;
-+
-+void main(void)
-+{
-+	gl_Position = vec4(vertexIn, 0.0, 1.0);
-+}
-diff --git a/src/libcamera/shaders/unpack_dpc.frag b/src/libcamera/shaders/unpack_dpc.frag
-new file mode 100644
-index 0000000..1111111
---- /dev/null
-+++ b/src/libcamera/shaders/unpack_dpc.frag
-@@ -0,0 +1,1 @@
-+/* Superseded by unpack.frag (decode) and dpc.frag (defect correction). */
