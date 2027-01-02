@@ -194,6 +194,14 @@ read_pkg_versions() {
     fi
 }
 
+published_artifact_exists() {
+    local dir="$1" pkg_name="$2" ver_rel="$3" artifact
+    for artifact in "$dir/$pkg_name-$ver_rel-"*.pkg.tar.*; do
+        [[ -f "$artifact" && "$artifact" != *.sig ]] && return 0
+    done
+    return 1
+}
+
 # Every package name the source tree intends to publish. Anything published
 # outside this set is stale and gets removed below.
 declare -A WANTED=()
@@ -239,7 +247,7 @@ else
             versions="$(read_pkg_versions "$SRC_DIR/$name/PKGBUILD")"
             while IFS=' ' read -r pkg_name ver_rel; do
                 [[ -n "$pkg_name" ]] || continue
-                if ! compgen -G "$SEED_DIR/repo/$pkg_name-$ver_rel-*.pkg.tar.*" > /dev/null; then
+                if ! published_artifact_exists "$SEED_DIR/repo" "$pkg_name" "$ver_rel"; then
                     log "Repair $name: no published $pkg_name $ver_rel"
                     REBUILD["$name"]=1
                     break
@@ -566,12 +574,19 @@ done
 
 # ---------------------------------------------------------------------------
 # Sign every published artifact. makepkg builds with !sign, but clients use
-# SigLevel = Required, so each package needs a .sig next to it.
+# SigLevel = Required, so each package needs a valid .sig next to it.
 # ---------------------------------------------------------------------------
+# Drop orphan signatures left from a seed where the tarball was missing.
+for sig in "$OUT_DIR"/*.sig; do
+    [[ -e "$sig" ]] || continue
+    [[ -e "${sig%.sig}" ]] || rm -f "$sig"
+done
 if [[ -n "${REPO_SIGN_KEY:-}" ]]; then
     for artifact in "$OUT_DIR"/*.pkg.tar.xz; do
         [[ -e "$artifact" ]] || continue
-        [[ -f "$artifact.sig" ]] && continue
+        if [[ -f "$artifact.sig" ]] && gpg --batch --verify "$artifact.sig" "$artifact" >/dev/null 2>&1; then
+            continue
+        fi
         gpg --batch --yes --detach-sign -u "$REPO_SIGN_KEY" "$artifact" ||
             die "failed to sign $(basename "$artifact")"
     done

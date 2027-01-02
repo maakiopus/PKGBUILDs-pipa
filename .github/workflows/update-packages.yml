@@ -257,6 +257,22 @@ jobs:
           done < <(gh release view "$tag" --json assets --jq '.assets[].name')
           find "$REPO_DIR" -maxdepth 1 \( -type f -o -type l \) -print0 | \
             xargs -0 -r gh release upload "$tag" --clobber
+          for attempt in 1 2 3; do
+            uploaded_assets="$(gh release view "$tag" --json assets --jq '.assets[].name')"
+            missing_assets=()
+            for asset in "${!expected_assets[@]}"; do
+              printf '%s\n' "$uploaded_assets" | grep -Fxq -- "$asset" || \
+                missing_assets+=("$asset")
+            done
+            if [[ ${#missing_assets[@]} -eq 0 ]]; then
+              break
+            fi
+            if [[ "$attempt" -eq 3 ]]; then
+              echo "::error::packages-backup is missing assets: ${missing_assets[*]}"
+              exit 1
+            fi
+            sleep 5
+          done
 
       - name: Warn when token is missing
         if: env.HAS_TOKEN != 'true'
